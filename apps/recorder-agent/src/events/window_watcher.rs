@@ -4,7 +4,7 @@ use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowText
 #[cfg(windows)]
 pub fn current_window_title() -> String {
     let hwnd = unsafe { GetForegroundWindow() };
-    if hwnd.0 == 0 {
+    if hwnd.0.is_null() {
         return "unknown".into();
     }
 
