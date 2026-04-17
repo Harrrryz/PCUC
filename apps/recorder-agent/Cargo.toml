@@ -24,3 +24,39 @@ windows = { version = "0.58", features = [
   "Win32_Foundation",
   "Win32_UI_WindowsAndMessaging",
 ] }
+
+[[test]]
+name = "api_smoke"
+path = "tests/api/smoke.rs"
+
+[[test]]
+name = "config_cli"
+path = "tests/config/cli.rs"
+
+[[test]]
+name = "events_process_diff"
+path = "tests/events/process_diff.rs"
+
+[[test]]
+name = "probe_bootstrap"
+path = "tests/probe/bootstrap.rs"
+
+[[test]]
+name = "probe_ingest"
+path = "tests/probe/ingest.rs"
+
+[[test]]
+name = "probe_status"
+path = "tests/probe/status.rs"
+
+[[test]]
+name = "session_export"
+path = "tests/session/export.rs"
+
+[[test]]
+name = "session_sqlite_persistence"
+path = "tests/session/sqlite_persistence.rs"
+
+[[test]]
+name = "support_logging"
+path = "tests/support/logging.rs"

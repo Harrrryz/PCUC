@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use pcuc_contracts::{EventRecord, EventType};
 
-use crate::models::make_event;
+use crate::session::models::make_event;
 
 pub fn diff_processes(
     timestamp_utc: &str,

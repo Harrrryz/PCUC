@@ -13,6 +13,15 @@ pub struct PersistedMetricSample {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SessionTimeline {
     pub session_id: String,
+    pub probe_status: String,
+    pub end_reason: String,
+    pub events: Vec<EventRecord>,
+    pub metric_samples: Vec<PersistedMetricSample>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionExport {
+    pub session: SessionSummary,
     pub events: Vec<EventRecord>,
     pub metric_samples: Vec<PersistedMetricSample>,
 }
@@ -56,10 +65,14 @@ pub fn make_session_summary(
     session_id: String,
     started_at_utc: String,
     ended_at_utc: Option<String>,
+    probe_status: String,
+    end_reason: String,
 ) -> SessionSummary {
     SessionSummary {
         session_id,
         started_at_utc,
         ended_at_utc,
+        probe_status,
+        end_reason,
     }
 }

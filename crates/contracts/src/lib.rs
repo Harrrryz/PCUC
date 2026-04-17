@@ -37,8 +37,20 @@ pub struct SessionSummary {
     pub session_id: String,
     pub started_at_utc: String,
     pub ended_at_utc: Option<String>,
+    #[serde(default = "default_probe_status")]
+    pub probe_status: String,
+    #[serde(default = "default_end_reason")]
+    pub end_reason: String,
 }
 
 fn default_quality_flag() -> String {
     "valid".to_string()
+}
+
+fn default_probe_status() -> String {
+    "unknown".to_string()
+}
+
+fn default_end_reason() -> String {
+    "running".to_string()
 }

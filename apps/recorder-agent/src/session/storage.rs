@@ -1,7 +1,7 @@
 use pcuc_contracts::EventRecord;
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::models::{
+use crate::session::models::{
     make_session_summary,
     parse_event_type,
     PersistedMetricSample,
@@ -12,6 +12,16 @@ pub fn insert_session(conn: &Connection, session_id: &str, started_at_utc: &str)
     conn.execute(
         "INSERT INTO sessions(session_id, started_at_utc) VALUES (?1, ?2)",
         params![session_id, started_at_utc],
+    )?;
+    Ok(())
+}
+
+pub fn update_session_probe_status(conn: &Connection, session_id: &str, probe_status: &str) -> anyhow::Result<()> {
+    conn.execute(
+        "UPDATE sessions
+         SET probe_status = ?2
+         WHERE session_id = ?1",
+        params![session_id, probe_status],
     )?;
     Ok(())
 }
@@ -54,19 +64,32 @@ pub fn mark_session_ended(
     conn: &Connection,
     session_id: &str,
     ended_at_utc: &str,
+    end_reason: &str,
 ) -> anyhow::Result<()> {
     conn.execute(
         "UPDATE sessions
-         SET ended_at_utc = ?2
+         SET ended_at_utc = ?2,
+             end_reason = ?3
          WHERE session_id = ?1",
-        params![session_id, ended_at_utc],
+        params![session_id, ended_at_utc, end_reason],
     )?;
     Ok(())
 }
 
+pub fn recover_incomplete_sessions(conn: &Connection, recovered_at_utc: &str) -> anyhow::Result<usize> {
+    let updated = conn.execute(
+        "UPDATE sessions
+         SET ended_at_utc = ?1,
+             end_reason = 'recovered_after_crash'
+         WHERE ended_at_utc IS NULL",
+        params![recovered_at_utc],
+    )?;
+    Ok(updated)
+}
+
 pub fn list_sessions(conn: &Connection) -> anyhow::Result<Vec<pcuc_contracts::SessionSummary>> {
     let mut statement = conn.prepare(
-        "SELECT session_id, started_at_utc, ended_at_utc
+        "SELECT session_id, started_at_utc, ended_at_utc, probe_status, end_reason
          FROM sessions
          ORDER BY started_at_utc DESC",
     )?;
@@ -77,6 +100,8 @@ pub fn list_sessions(conn: &Connection) -> anyhow::Result<Vec<pcuc_contracts::Se
                 row.get(0)?,
                 row.get(1)?,
                 row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -84,18 +109,51 @@ pub fn list_sessions(conn: &Connection) -> anyhow::Result<Vec<pcuc_contracts::Se
     Ok(sessions)
 }
 
-pub fn load_session_timeline(conn: &Connection, session_id: &str) -> anyhow::Result<Option<SessionTimeline>> {
-    let exists = conn
+pub fn load_session_summary(
+    conn: &Connection,
+    session_id: &str,
+) -> anyhow::Result<Option<pcuc_contracts::SessionSummary>> {
+    let session = conn
         .query_row(
-            "SELECT session_id FROM sessions WHERE session_id = ?1",
+            "SELECT session_id, started_at_utc, ended_at_utc, probe_status, end_reason
+             FROM sessions
+             WHERE session_id = ?1",
             params![session_id],
-            |row| row.get::<_, String>(0),
+            |row| {
+                Ok(make_session_summary(
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )
         .optional()?;
 
-    if exists.is_none() {
+    Ok(session)
+}
+
+pub fn load_session_timeline(conn: &Connection, session_id: &str) -> anyhow::Result<Option<SessionTimeline>> {
+    let session_row = conn
+        .query_row(
+            "SELECT session_id, probe_status, end_reason
+             FROM sessions
+             WHERE session_id = ?1",
+            params![session_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+
+    let Some((session_id, probe_status, end_reason)) = session_row else {
         return Ok(None);
-    }
+    };
 
     let mut event_statement = conn.prepare(
         "SELECT timestamp_utc, event_type, process_name, pid, details
@@ -134,7 +192,9 @@ pub fn load_session_timeline(conn: &Connection, session_id: &str) -> anyhow::Res
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
     Ok(Some(SessionTimeline {
-        session_id: session_id.to_string(),
+        session_id,
+        probe_status,
+        end_reason,
         events,
         metric_samples,
     }))

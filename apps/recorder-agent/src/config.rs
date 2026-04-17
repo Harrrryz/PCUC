@@ -1,3 +1,9 @@
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppMode {
+    Record,
+    ExportSessionJson { session_id: String },
+}
+
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     pub poll_interval_ms: u64,
@@ -8,10 +14,19 @@ pub struct AppConfig {
     pub probe_command: String,
     pub probe_interval_ms: u64,
     pub probe_batch_count: usize,
+    pub mode: AppMode,
 }
 
 impl AppConfig {
     pub fn from_env() -> Self {
+        Self::from_args(std::env::args())
+    }
+
+    pub fn from_args<I, S>(args: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
         let mut config = Self {
             poll_interval_ms: 500,
             print_events: false,
@@ -21,13 +36,19 @@ impl AppConfig {
             probe_command: "dotnet".into(),
             probe_interval_ms: 1000,
             probe_batch_count: 3,
+            mode: AppMode::Record,
         };
 
-        let mut args = std::env::args().skip(1);
+        let mut args = args.into_iter().map(Into::into).skip(1);
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--print-events" => config.print_events = true,
                 "--no-probe" => config.enable_probe = false,
+                "--export-session-json" => {
+                    if let Some(value) = args.next() {
+                        config.mode = AppMode::ExportSessionJson { session_id: value };
+                    }
+                }
                 "--poll-interval-ms" => {
                     if let Some(value) = args.next() {
                         config.poll_interval_ms = value.parse().unwrap_or(config.poll_interval_ms);

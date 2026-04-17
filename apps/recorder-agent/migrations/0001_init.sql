@@ -1,7 +1,9 @@
 CREATE TABLE IF NOT EXISTS sessions (
   session_id TEXT PRIMARY KEY,
   started_at_utc TEXT NOT NULL,
-  ended_at_utc TEXT
+  ended_at_utc TEXT,
+  probe_status TEXT NOT NULL DEFAULT 'unknown',
+  end_reason TEXT NOT NULL DEFAULT 'running'
 );
 
 CREATE TABLE IF NOT EXISTS events (
