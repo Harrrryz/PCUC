@@ -61,7 +61,7 @@ Confirmed working paths:
 
 Still in progress or not yet finalized:
 
-- non-admin AMD SDK initialization is not fully closed
+- AMD CPU 官方采样当前仍按管理员 sidecar 边界看待；首次使用的 SDK/bootstrap 已开始收敛为 bundled 资产 + 启动前 ensure
 - Intel CPU official power path is still under investigation
 - UI, `ActivityWatch`, and `HWiNFO` integration are not part of the current Phase 1 delivery
 

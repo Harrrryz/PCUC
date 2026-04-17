@@ -1,13 +1,13 @@
 # Phase 0 Validation Report
 
-状态：进行中（WSL 部分链路已验证，Windows 最终验证待补）  
-更新时间：2026-04-16
+状态：已完成（当前机器 Windows 单机验证完成）  
+更新时间：2026-04-17
 
 ## Machine Profile
 
 - CPU: AMD Ryzen 9 9900X 12-Core Processor
-- GPU: 待补充（当前会话无法直接访问 Windows 图形侧信息）
-- OS: WSL2 Linux (`Linux 6.6.87.2-microsoft-standard-WSL2`)
+- GPU: NVIDIA GeForce RTX 5070 Ti
+- OS: Windows 主机（2026-04-17 实测） + WSL2 Ubuntu 22.04 开发环境
 
 ## Current Progress
 
@@ -19,8 +19,26 @@
 - SQLite 最小模型、`/health` 路由与事件/指标写入路径已在 WSL 中验证
 - 最小读取出口已扩展到 `/sessions` 与 `/sessions/:session_id/timeline`，并在 WSL 中完成实时读取验证
 - session 生命周期已补齐 `ended_at_utc` 写回，WSL 中已验证 `Ctrl-C` 后正常收口
-- `cargo test --manifest-path apps/recorder-agent/Cargo.toml` 全通过
-- `dotnet test apps/hardware-probe/tests/PCUCHardwareProbe.Tests/PCUCHardwareProbe.Tests.csproj` 全通过（6/6）
+- 2026-04-17 已完成 Windows 原生手工验证：sidecar、recorder、窗口切换、SQLite、`/health`、`/sessions`、timeline、session 收口均成立
+- 2026-04-17 已补 power 收敛基础设施：`MetricSampleComposer`、`IPowerMetricProvider`、`LibreHardwareMonitorPowerMetricProvider`
+- 2026-04-17 已补 `AmdRyzenMasterPowerMetricProvider`、`AmdAdlxPowerMetricProvider`、`NvidiaNvmlPowerMetricProvider` 骨架，其中 `NVML` 已在当前 Windows 主机实机命中
+- 2026-04-17 已修正 `MetricSampleComposer` 的 provider 收敛顺序：当前序 provider 一旦认领原始功耗读数，后续 fallback provider 不再重复处理同一读数，避免同时落 `cpu.ppt.power` 与 `cpu.package.power`
+- 2026-04-17 已把 `AmdRyzenMasterPowerMetricProvider` 的运行时路径发现抽成 `AmdRyzenMasterCsvLocator`，当前按 `env -> C:\Packages -> C:\Qt_Dependancies -> LocalAppData\\AMD -> 用户目录` 搜索候选 CSV 根，而不再只假设 `C:\Program Files\AMD\RyzenMasterMonitoringSDK`
+- 2026-04-17 已把 `quality_flag` 贯通到 `hardware-probe` 输出、`crates/contracts`、SQLite `metric_samples`、`/sessions/:session_id/timeline`
+- 2026-04-17 已按 TDD 增补 `IntelPcmPowerMetricProvider` 最小骨架与测试，Intel CPU 机器后续将先走 Intel 官方能力分支，不再默认套 AMD 路径
+- 2026-04-17 已为 recorder session 增补 `probe_status` / `end_reason`：
+  - `probe` 禁用时显式落 `disabled`
+  - `probe` 不可用、流失败或 0 样本时显式落 `degraded`
+  - 启动时会把上次未正常结束的 session 标成 `recovered_after_crash`
+  - `/sessions` 与 `/sessions/:session_id/timeline` 已能读出这些字段
+  - 该项当前通过 `crates/contracts` 与 `apps/recorder-agent` 测试闭环，不把它误记成新的 Windows 长时间实机证据
+- 2026-04-17 已完成 Windows 原生 `30` 分钟 recorder 稳定性验证，确认长时录制期间 probe 样本持续进入 SQLite，且 `30` 分钟到点时 recorder 进程仍存活
+- 2026-04-17 已补最小会话 JSON 导出能力：`recorder-agent --db-path <db> --export-session-json <session_id>` 会直接把完整会话 JSON 输出到 stdout
+- 2026-04-17 已补最小 `/status` 接口：当前可直接读出采样配置与数据源状态，不再只能从 session 结束态反推
+- 2026-04-17 已补最小统一日志层：当前 recorder 信息日志与错误日志统一带时间 / 级别 / 组件标签，并统一输出到 `stderr`
+- `hardware-probe` 当前在 Windows 主机上使用 `LibreHardwareMonitorLib 0.9.6`，在非 Windows 开发宿主上保留 `0.9.4`，原因是 `0.9.6` NuGet 仅提供 Windows 运行时资产
+- `cargo test --manifest-path apps/recorder-agent/Cargo.toml` 全通过；2026-04-17 Windows 临时镜像宿主实跑也已全通过
+- `dotnet test apps/hardware-probe/tests/PCUCHardwareProbe.Tests/PCUCHardwareProbe.Tests.csproj` 当前代码基线已全通过（`40/40`）；2026-04-17 Windows 临时镜像宿主实跑为当时基线 `16/16`
 
 ## Verified
 
@@ -28,13 +46,14 @@
 - [x] C# hardware probe starts
 - [x] Recorder ingests probe samples
 - [x] Process start/exit events captured
-- [ ] Foreground window changes captured
+- [x] Foreground window changes captured
 - [x] SQLite write succeeds
 - [x] `/health` endpoint works
 
 ## WSL Evidence
 
 - `hardware-probe --once` 已输出合法 JSON，样本数 58
+- 在当前代码基线下，WSL `hardware-probe --once` 已不再输出 `raw.power.package=0`
 - `recorder-agent` 实际打印 `probe sample batch: 58` 两次
 - `/health` 返回 `{"status":"ok"}`
 - `/sessions` 返回 2 条实际 session 记录
@@ -44,11 +63,348 @@
 - SQLite 实际计数：
   - `events: 861`
   - `metric_samples: 116`
+- 2026-04-17 已补 recorder resilience 的 WSL 实跑验证：
+  - 持续采样短跑：
+    - 命令：`timeout -s INT 12s target/debug/recorder-agent --db-path /tmp/pcuc-continuous-2.db --api-port 8791 --poll-interval-ms 1000 --probe-interval-ms 500`
+    - 结果：
+      - `metric_samples = 1197`
+      - `distinct metric timestamps = 21`
+      - `first = 2026-04-17T21:00:37.9559265+00:00`
+      - `last = 2026-04-17T21:00:48.0944183+00:00`
+      - session 行：
+        - `probe_status = healthy`
+        - `end_reason = completed`
+    - 结论：当前 recorder 已不再只吃启动时固定几批 probe 行，WSL 下已能持续摄入多批样本
+  - probe 不可用降级短跑：
+    - 命令：`target/debug/recorder-agent --db-path /tmp/pcuc-degraded.db --api-port 8792 --poll-interval-ms 1000 --probe-command false`
+    - 结果：
+      - `metric_samples = 0`
+      - session 行：
+        - `probe_status = degraded`
+        - `end_reason = completed`
+    - 结论：probe 失败时 recorder 本身仍能继续存活并正常结束，会话状态明确降级
+  - crash recovery 短跑：
+    - 第一次：`timeout -s KILL 3s target/debug/recorder-agent --db-path /tmp/pcuc-recover.db --api-port 8793 --no-probe`
+    - 第二次：重新启动同一 `db-path`，随后正常发送 `SIGINT` 收口
+    - 结果：
+      - 第一条 session：
+        - `probe_status = disabled`
+        - `end_reason = recovered_after_crash`
+      - 第二条 session：
+        - `probe_status = disabled`
+        - `end_reason = completed`
+    - 结论：当前 recorder 启动时已经会自动回收上次未正常结束的 session
+- 2026-04-17 已补最小会话 JSON 导出验证：
+  - 新 CLI：
+    - `target/debug/recorder-agent --db-path /tmp/pcuc-continuous-2.db --export-session-json 7f9fef26-5000-42ea-b505-f24baa8327a3`
+  - 导出结构：
+    - 顶层包含 `session`、`events`、`metric_samples`
+    - `session` 内包含：
+      - `session_id`
+      - `started_at_utc`
+      - `ended_at_utc`
+      - `probe_status`
+      - `end_reason`
+  - 实际命中：
+    - `session.session_id = 7f9fef26-5000-42ea-b505-f24baa8327a3`
+    - `session.probe_status = healthy`
+    - `session.end_reason = completed`
+  - 当前结论：
+    - 录制结束后，现有 SQLite 会话已可通过 CLI 直接导出为完整 JSON
+    - 当前先只做 JSON，CSV 继续后置
+- 2026-04-17 已补最小采样配置 / 数据源状态验证：
+  - 新接口：
+    - `GET /status`
+  - 当前返回结构：
+    - `sampling.poll_interval_ms`
+    - `sampling.probe_enabled`
+    - `sampling.probe_interval_ms`
+    - `data_sources.process_events`
+    - `data_sources.foreground_window`
+    - `data_sources.hardware_probe`
+  - 新增 TDD 测试：
+    - `apps/recorder-agent/tests/api/smoke.rs::status_endpoint_returns_sampling_config_and_data_source_statuses`
+  - 手工验证：
+    - 命令：`target/debug/recorder-agent --db-path /tmp/pcuc-status-check.db --api-port 8801 --no-probe`
+    - 请求：`curl http://127.0.0.1:8801/status`
+    - 实际返回：
+      - `poll_interval_ms = 500`
+      - `probe_enabled = false`
+      - `probe_interval_ms = null`
+      - `process_events = healthy`
+      - `foreground_window = healthy`
+      - `hardware_probe = disabled`
+  - 当前结论：
+    - Phase 1 里“采样配置和数据源状态”已补到最小可用闭环
+    - 当前状态模型仍然保持克制，只覆盖 recorder 当前主链路需要的三个数据源
+- 2026-04-17 已补最小日志 / 错误处理验证：
+  - 新日志格式：
+    - `<timestamp_utc> [LEVEL] [component] message`
+  - 当前行为：
+    - `print-events` 打开的信息日志改为输出到 `stderr`
+    - 运行期错误与降级日志始终输出到 `stderr`
+    - `stdout` 继续留给显式数据输出，例如 `--export-session-json`
+  - 新增 TDD 测试：
+    - `apps/recorder-agent/tests/support/logging.rs`
+  - 手工验证：
+    - 命令：`target/debug/recorder-agent --db-path /tmp/pcuc-log-check.db --api-port 8802 --no-probe --print-events >/tmp/pcuc-log-check.out 2>/tmp/pcuc-log-check.err`
+    - 实际结果：
+      - `/tmp/pcuc-log-check.out` 大小为 `0`
+      - `/tmp/pcuc-log-check.err` 实际出现：
+        - `2026-04-17T22:53:28.710505728+00:00 [INFO] [recorder] session started: ...`
+        - `2026-04-17T22:53:52.716802524+00:00 [INFO] [recorder] session ended: ...`
+  - 当前结论：
+    - Phase 1 里的“基础日志和错误处理”已补到最小闭环
+    - 当前先不引入外部日志库、文件滚动或诊断包，避免超出 Phase 1 范围
+
+## Windows Evidence
+
+- `dotnet run --project ".\apps\hardware-probe\PCUCHardwareProbe.csproj" -- --once` 已输出合法 JSON，且 `samples` 明显非空
+- 2026-04-17 已用 Windows 临时镜像目录 `C:\Temp\PCUC-phase1-verify` 复测：
+  - `dotnet test apps/hardware-probe/tests/PCUCHardwareProbe.Tests/PCUCHardwareProbe.Tests.csproj`：
+    - `16/16` 通过
+  - `C:\Users\harry\.cargo\bin\cargo.exe test --manifest-path apps/recorder-agent/Cargo.toml`：
+    - `api_smoke / probe_ingest / process_diff / sqlite_persistence` 全通过
+- 当前机器 `NVML`/驱动链已确认存在：
+  - `C:\Windows\System32\nvml.dll`
+  - `C:\Windows\System32\nvidia-smi.exe`
+- 2026-04-17 已从 AMD 官方开发者页面下载并安装 `AMD Ryzen Master Monitoring SDK 3.0.1.4971`
+  - 官方下载页：`https://www.amd.com/en/developer/ryzen-master-monitoring-sdk.html`
+  - 官方安装包：`amd-ryzen-master-monitoring-sdk_3.0.1.4971.exe`
+  - 发布日期：`2026-02-12`
+  - 本地下载文件：`C:\Temp\pcuc-amd-sdk\amd-ryzen-master-monitoring-sdk_3.0.1.4971.exe`
+  - 安装器静默参数已由二进制字符串确认：`/S /v/qn`
+  - 卸载注册表信息显示：
+    - `DisplayName = AMD Ryzen Master Monitoring SDK`
+    - `DisplayVersion = 3.0.1.4971`
+    - `InstallLocation = C:\Program Files\`
+    - `InstallSource = C:\Users\harry\AppData\Local\AMD\RyzenMasterMonitorSDKExtracted\{DFAA0876-35CB-47B5-BD14-643847076ECF}\`
+  - MSI 实际落盘路径与原先假设不一致：
+    - `C:\Packages\AMDRyzenMasterMonitoringSDK.exe`
+    - `C:\Qt_Dependancies\Setup.exe`
+    - `C:\Qt_Dependancies\*.dll`
+- `nvidia-smi --query-gpu=name,power.draw --format=csv,noheader` 实际返回：
+  - `NVIDIA GeForce RTX 5070 Ti, 34.92 W`
+- 2026-04-17 Windows `hardware-probe --once` 最新实测的功耗相关输出：
+  - `gpu.package.power = 40.656 W, quality_flag = valid`
+  - `raw.load.gpu_power = 13.010000228881836`
+  - `raw.load.gpu_board_power = 14.383000373840332`
+  - 当前同批输出未出现 `cpu.ppt.power`
+- `Test-Path "C:\Program Files\AMD\RyzenMasterMonitoringSDK"` 实际返回：
+  - `False`
+- 2026-04-17 针对官方 CPU SDK 做最小运行时探测：
+  - 以 `PATH=C:\Qt_Dependancies;%PATH%` 启动 `C:\Packages\AMDRyzenMasterMonitoringSDK.exe -L 1 1`
+  - 75 秒内未在以下目录发现新的 CSV：
+    - `C:\Packages`
+    - `C:\Qt_Dependancies`
+    - `C:\Users\harry\Documents`
+    - `C:\Users\harry\Desktop`
+    - `C:\Users\harry\Downloads`
+  - 该进程在 75 秒后仍未自然退出
+  - 结论：当前 `3.0.1.4971` 包在本机上的运行形态，尚未被证实等同于 AMD 页面示例里“可直接 `-L` 产出 CSV 的 sample app”
+- 2026-04-17 已对当前安装物进一步做静态与运行时核实：
+  - `C:\Packages\AMDRyzenMasterMonitoringSDK.exe` 启动后实际出现的主窗口标题为：
+    - `AMD Ryzen Master Monitoring SDK - InstallShield Wizard`
+  - `C:\Qt_Dependancies\Setup.exe` 二进制字符串中可见：
+    - `C:\Program Files\AMD\RyzenMasterMonitoringSDK`
+    - `HKLM\SOFTWARE\AMD\RyzenMasterMonitoringSDK`
+    - `C:\AMD_RMMONITORSDK.log`
+  - 当前机器实际状态：
+    - `HKLM\SOFTWARE\AMD\RyzenMasterMonitoringSDK` key 已存在，但当前未见有效属性值
+    - `C:\Program Files\AMD\RyzenMasterMonitoringSDK` 不存在
+    - `C:\AMD_RMMONITORSDK.log` 不存在
+  - 已用 Windows Installer COM 查询 `AMDRyzenMasterMonitoringSDK.msi` 的 `File` table，当前包内仅看到：
+    - `AMDRyzenMasterMonitoringSDK.exe`
+    - `Setup.exe`
+    - `Qt6*.dll`、QML plugin、`vc_redist.x64.exe`
+  - 同次查询未看到 AMD 页面描述里应随 SDK 提供的这些资产：
+    - `AMDRyzenMasterMonitoringSampleApp.exe`
+    - `readme.html`
+    - 头文件 / `.lib`
+    - `.sln` / sample source
+  - 结论：当前机器已注册的 `3.0.1.4971` 更像“一级 bootstrapper + 二级 installer 资产”，而不是 AMD 页面描述里已经落出 sample app / API / 文档的可编程 SDK 目录
+- 2026-04-17 在运行 `C:\Qt_Dependancies\Setup.exe` 后，真实 SDK 资产已落盘到：
+  - `C:\Program Files\AMD\RyzenMasterMonitoringSDK\bin\Platform.dll`
+  - `C:\Program Files\AMD\RyzenMasterMonitoringSDK\bin\Device.dll`
+  - `C:\Program Files\AMD\RyzenMasterMonitoringSDK\include\*.h`
+  - `C:\Program Files\AMD\RyzenMasterMonitoringSDK\RyzenMasterMonitoringSampleApp\bin-prebuilt\AMDRyzenMasterMonitoringSampleApp.exe`
+  - `C:\Program Files\AMD\RyzenMasterMonitoringSDK\RyzenMasterMonitoringSampleApp\src\sampleApp.cpp`
+- 2026-04-17 已确认官方 sample app 的真实管理员与驱动行为：
+  - [sampleApp.cpp](</mnt/c/Program Files/AMD/RyzenMasterMonitoringSDK/RyzenMasterMonitoringSampleApp/src/sampleApp.cpp:1145>) 在 `main()` 开头强制检查 `IsUserAnAdmin()`
+  - 若 `AMDRyzenMasterDriverV31` 不存在，sample app 会尝试安装并启动 `AMDRyzenMasterDriver.sys`
+  - 当前机器 bootstrap 完成后，`HKLM\SYSTEM\CurrentControlSet\Services\AMDRyzenMasterDriverV31` 已存在，且
+    - `Status = Running`
+    - `StartType = Automatic`
+    - `ImagePath = \??\C:\Program Files\AMD\RyzenMasterMonitoringSDK\bin\AMDRyzenMasterDriver.sys`
+- 2026-04-17 已用 AMD 官方 sample app 在当前机器上实测命中 CPU 官方功耗：
+  - 无参管理员运行输出：
+    - `PPT Current Limit : 115.0 W`
+    - `PPT Current Value : 65.3 W`
+  - 管理员运行 `AMDRyzenMasterMonitoringSampleApp.exe -L 1 1 pcuc` 后，实际生成：
+    - `C:\Program Files\AMD\RyzenMasterMonitoringSDK\RyzenMasterMonitoringSampleApp\bin-prebuilt\RMSDK_Parameter_log_pcuc_2026-04-17-03-49-09.csv`
+  - 同次日志文件实际大小：
+    - `2092 bytes`
+- 2026-04-17 已把 `AmdRyzenMasterPowerMetricProvider` 改为“官方 SDK 直连优先，CSV 回退次之”，并补了：
+  - `AmdRyzenMasterSdkLocator`
+  - `ChainedAmdRyzenMasterAccessor`
+  - `AmdRyzenMasterCsvLocator` 的访问拒绝防御，避免扫描 `C:\Users\harry\Application Data` 这类目录时直接把 sidecar 打崩
+- 2026-04-17 Windows 当前机对 `hardware-probe` 的 AMD CPU 官方路径实测结论：
+  - 非管理员运行 `PCUCHardwareProbe.exe --once`：
+    - sidecar 不再因目录权限异常崩溃
+    - `AmdRyzenMasterPowerMetricProvider` 仍打印 `Ryzen Master platform init failed`
+    - 同批输出不出现 `cpu.ppt.power`
+  - 管理员运行 `PCUCHardwareProbe.exe --once`：
+    - 当前机器已稳定输出 `cpu.ppt.power`
+    - 示例值：`58.09565734863281 W`
+    - `quality_flag = valid`
+  - 结论：
+    - 当前机器上，AMD 官方 DLL 路径已在 sidecar 中打通
+    - 但 `Platform.Init()` 在当前机器的非管理员进程中仍失败，因此“当前机器 CPU 官方功耗闭环成立”应限定为“sidecar 以管理员权限运行时成立”
+- 2026-04-17 已用管理员 sidecar 在当前机器做三档 CPU 官方功耗趋势验证：
+  - `idle`：
+    - `timestamp_utc = 2026-04-17T07:55:15.7673275+00:00`
+    - `cpu.ppt.power = 57.78268051147461 W`
+    - `raw.load.cpu_total = 9.163552284240724`
+  - `light_load`（`1` 个 burn worker）：
+    - `timestamp_utc = 2026-04-17T07:55:24.3243498+00:00`
+    - `cpu.ppt.power = 63.178409576416016 W`
+    - `raw.load.cpu_total = 8.513069152832031`
+  - `heavy_load`（`24` 个 burn worker）：
+    - `timestamp_utc = 2026-04-17T07:55:32.9314405+00:00`
+    - `cpu.ppt.power = 73.29608917236328 W`
+    - `raw.load.cpu_total = 13.38474178314209`
+  - 结论：
+    - `cpu.ppt.power` 随负载级别呈单调上升，已满足当前机器 Phase 1 的“非 0、可变化、来自官方链路”闭环要求
+    - `raw.load.cpu_total` 与 `PPT` 增幅不完全同步，说明现有 generic CPU load 读数不适合作为 AMD 官方功耗准确性的主验证锚点
+- 2026-04-17 已用当前最新代码基线再次执行管理员 `PCUCHardwareProbe.exe --once`，输出落盘到 `C:\Temp\pcuc-hardware-probe-admin-once.json`：
+  - 本次最新 AMD 官方 CPU 指标已实际进入 NDJSON：
+    - `cpu.ppt.power = 53.03055191040039 W`
+    - `cpu.package.temp = 55.338924407958984 C`
+    - `cpu.effective_clock = 553.1001410484314 MHz`
+    - `cpu.vcore = 0.6951075420871665 V`
+  - 本次最新 AMD 官方 per-core 原始观察值已实际进入 NDJSON，覆盖 `core_0..core_11`：
+    - `raw.clock.cpu_core_0_current = 5375.000476837158 MHz`
+    - `raw.clock.cpu_core_0_effective = 2203.35205078125 MHz`
+    - `raw.load.cpu_core_0_c0_residency = 40.994178771972656 Percent`
+    - `raw.temperature.cpu_core_0 = 44.31377410888672 C`
+    - `raw.clock.cpu_core_11_current = 3710.193395614624 MHz`
+    - `raw.clock.cpu_core_11_effective = 33.39039993286133 MHz`
+    - `raw.load.cpu_core_11_c0_residency = 2.263333559036255 Percent`
+    - `raw.temperature.cpu_core_11 = 36.39158248901367 C`
+  - “之前已有 raw info 不丢”在同批次继续成立：
+    - `raw.load.cpu_total = 3.493303060531616`
+    - `raw.load.cpu_core_max = 37.34673309326172`
+    - `raw.voltage.core_#_vid = 1.5499999523162842`
+    - `gpu.package.power = 33.951 W`
+    - `raw.load.gpu_power = 12.041000366210938`
+    - `raw.load.gpu_board_power = 10.973999977111816`
+  - 结论：
+    - 当前机的 AMD 官方 CPU 指标不只剩 `cpu.ppt.power`，`cpu.package.temp` / `cpu.effective_clock` / `cpu.vcore` 与 per-core `raw.*` 家族也已实机进入 NDJSON
+    - `MetricSampleComposer` 当前“官方优先、fallback 次之、generic raw 保留”的语义在本次管理员实测中仍成立
+- 2026-04-17 已按“用户不手动下载 AMD SDK、首次使用再做管理员 bootstrap”的约束补运行时编排：
+  - `PCUCHardwareProbe --check-amd-sdk` 已落地，只检查当前机器是否已有可用的 `Platform.dll + AMDRyzenMasterDriverV31`
+  - `PCUCHardwareProbe --bootstrap-amd-sdk` 已落地，只负责在管理员上下文执行 bundled `Setup.exe` 并在结束后复检
+  - `recorder-agent` 现在会在拉起 probe 前先看 CPU vendor；AMD 机器先跑 `--check-amd-sdk`，缺失时再触发一次管理员 bootstrap
+  - bundled AMD 资产默认搜索根已覆盖：
+    - `vendor/amd/ryzen-master-sdk`
+    - `vendor/amd`
+    - `PCUC_RYZEN_MASTER_BUNDLED_ASSET_ROOT`
+  - 2026-04-17 在当前 Windows 机器上执行：
+    - `dotnet run --project apps/hardware-probe/PCUCHardwareProbe.csproj -- --check-amd-sdk`
+    - 实际退出码为 `0`
+  - 当前结论：
+    - 这次新增闭环解决的是“AMD SDK 不再要求终端用户自己下载”的启动准备问题
+    - 它没有改变当前机器上 `Platform.Init()` 仍需按管理员 sidecar 边界处理的事实；本轮不再继续追非管理员采样
+- 2026-04-17 已完成 Windows 原生 `30` 分钟录制稳定性验证：
+  - 运行方式：
+    - `C:\Temp\pcuc-win-target\debug\recorder-agent.exe --db-path C:\Temp\pcuc-phase1-wincheck30m.db --api-port 8799 --poll-interval-ms 1000 --probe-interval-ms 1000 --print-events`
+    - recorder 与 probe 全程在 Windows 内运行；`30` 分钟到点后的 SQLite 查询也改为 Windows 本机 Python 执行，不再从 WSL 侧读取活跃数据库
+  - `30` 分钟到点时，Windows 脚本实际返回：
+    - `HAS_EXITED = False`
+    - `sessions = 1`
+    - `metric_samples = 161294`（到点瞬时读取）
+    - `distinct metric timestamps = 1537`
+    - session 行：
+      - `probe_status = healthy`
+      - `end_reason = running`
+      - `ended_at_utc = NULL`
+    - `metric span = 2026-04-17T21:54:47.6812424+00:00 .. 2026-04-17T22:24:36.5946460+00:00`
+  - 进程收尾后再次读取同一 SQLite 文件，最终落盘计数为：
+    - `metric_samples = 161385`
+    - `distinct metric timestamps = 1537`
+    - 与 stdout 中 `probe sample batch: 105` 的 `1537` 行完全对齐
+  - 日志状态：
+    - `pcuc-phase1-wincheck30m.err.txt` 行数为 `0`
+    - stdout 末尾持续出现 `probe sample batch: 105`
+  - 结论：
+    - 当前 Windows 原生 recorder 在 `30` 分钟窗口内未提前退出，probe 摄入持续推进
+    - 这次长跑的会话之所以仍显示 `end_reason = running`，是因为验证脚本在拿到 `30` 分钟证据后用强制终止收尾，而不是 recorder 自己收到 `Ctrl-C`
+  - 验证注意事项：
+    - 首次尝试曾用 WSL 直接读取 `C:\Temp` 下正在被 Windows recorder 写入的 SQLite 文件，期间同时触发了 reader / writer 侧的 `database disk image is malformed`
+    - 当前验证结论只采信“Windows 本机读取活跃 DB”或“进程停止后再读 DB”的结果；后续不要再用 WSL 直接读取活跃 Windows SQLite 作为长跑观测手段
+- Windows 原生 sidecar 输出中已确认可见：
+  - `gpu.core.temp = 43 C`
+  - `gpu.core.clock = 1732 MHz`
+  - `gpu.load = 13 Percent`
+  - `raw.power.gpu_package = 45.2130012512207`
+  - `raw.load.cpu_total = 19.83273696899414`
+  - `raw.voltage.core_#_vid = 1.5499999523162842`
+- `recorder-agent` Windows 实跑期间已确认：
+  - 进程启动/退出事件持续出现
+  - 前台窗口切换事件成立
+  - 当前实现采集的是“窗口标题字符串”，不是“窗口标题 + 宿主进程名”组合；因此以下仅能作为标题样例，不能单独据此判断窗口归属：
+    - `title="PCUC"`：当前语义有歧义，可能是某个宿主窗口标题，不能在报告中直接解释为 PowerShell 或 VS Code
+    - `title="PowerShell"`
+    - `title="LauncherSearchWindow"`
+    - `title="autodesk_backup_code.txt - Notepad"`
+    - `title="pcuc-phase0-windows.db - PCUC - Visual Studio Code"`
+- `Invoke-RestMethod "http://127.0.0.1:8787/health"` 返回：
+  - `status = ok`
+- `/sessions` 实际返回 2 条 session，其中最新 session 为进行中、前一条 session 已写回 `ended_at_utc`
+- `/sessions/<session_id>/timeline` 实际返回：
+  - `events.Count = 509`
+  - `metric_samples.Count = 276`
+- `Ctrl-C` 停止 recorder 后，控制台实际打印：
+  - `session ended: 1ee5ea0f-57d2-41a4-b9a6-5e50d27621c7`
+- 2026-04-17 Windows 临时镜像下以 `recorder-agent.exe --print-events --db-path "C:\Temp\pcuc-phase1-power.db" --api-port 8788 --probe-batch-count 2` 做短时录制验证：
+  - `session_id = ee10fddb-6abb-4703-ae6e-c881bf06b092`
+  - `/sessions/<session_id>/timeline` 返回：
+    - `events = 0`
+    - `metric_samples = 210`
+  - timeline 中已实际看到：
+    - `gpu.package.power = 45.5 W, quality_flag = valid`
+  - 该次为了有限时长验证使用 `Stop-Process -Force` 停止，不是优雅收口，因此不把这次结果用于 `ended_at_utc` 结论
 
 ## Stable Metrics
 
 - 在 WSL 中可稳定输出一组 `raw.*` 指标，不再出现 `NaN/Infinity` 导致的 JSON 序列化崩溃
+- 在 Windows 原生运行中，当前机器已确认稳定可用的高价值指标包括：
+  - 管理员 sidecar 下的 `cpu.ppt.power`（当前机器来源：`Ryzen Master Monitoring SDK`，`quality_flag=valid`）
+  - 管理员 sidecar 下的 `cpu.package.temp`（当前机器来源：`Ryzen Master Monitoring SDK`，`quality_flag=valid`）
+  - 管理员 sidecar 下的 `cpu.effective_clock`（当前机器来源：`Ryzen Master Monitoring SDK`，`quality_flag=valid`）
+  - 管理员 sidecar 下的 `cpu.vcore`（当前机器来源：`Ryzen Master Monitoring SDK`，`quality_flag=valid`）
+  - 管理员 sidecar 下的 `raw.clock.cpu_core_<n>_current`（当前机器实测覆盖 `core_0..core_11`）
+  - 管理员 sidecar 下的 `raw.clock.cpu_core_<n>_effective`（当前机器实测覆盖 `core_0..core_11`）
+  - 管理员 sidecar 下的 `raw.load.cpu_core_<n>_c0_residency`（当前机器实测覆盖 `core_0..core_11`）
+  - 管理员 sidecar 下的 `raw.temperature.cpu_core_<n>`（当前机器实测覆盖 `core_0..core_11`）
+  - `gpu.core.temp`
+  - `gpu.core.clock`
+  - `gpu.load`
+  - `gpu.package.power`（当前机器来源：`NVML`，`quality_flag=valid`）
+  - `raw.load.cpu_total`
+  - `raw.load.cpu_core_max`
+  - `raw.voltage.core_#_vid`
+  - `raw.data.memory_used`
+  - `raw.data.memory_available`
+  - `raw.load.memory`
 - 当前观测到的稳定输出示例：
+  - `cpu.package.temp`
+  - `cpu.effective_clock`
+  - `cpu.vcore`
+  - `raw.clock.cpu_core_0_current`
+  - `raw.clock.cpu_core_0_effective`
+  - `raw.load.cpu_core_0_c0_residency`
+  - `raw.temperature.cpu_core_0`
   - `raw.voltage.core_1_vid`
   - `raw.data.memory_used`
   - `raw.data.memory_available`
@@ -56,18 +412,107 @@
 
 ## Missing / Unreliable Metrics
 
-- 当前会话不是 Windows 原生运行环境，无法验证真实前台窗口切换采集；当前只得到 `unsupported-non-windows` 占位事件
-- 当前会话不是 Windows 原生运行环境，当前 sidecar 输出的 `raw.*` 指标只能证明链路成立，不能作为最终 Windows 传感器能力结论
-- GPU 型号、GPU 温度/利用率/功耗覆盖率仍待 Windows 环境补录
-- 指标规范化仍偏保守，当前大量样本落在 `raw.<type>.<name>`，后续需要在 Windows 实机输出上补充映射
+- `raw.temperature.core_(tctl_tdie)` 当前机器返回 `0`，不能作为稳定 CPU 温度指标
+- 旧版 Windows 实测中的 `raw.power.package` 与 `raw.power.core_#_(smu)` 返回 `0`，不能作为稳定 CPU 功耗指标
+- 当前代码已经在 sidecar 内过滤 `Package=0` 这一类明显无效的包功耗读数，但这只解决“坏值不继续污染样本流”，并不等于已经获得准确 CPU 功耗
+- 当前 Windows 主机虽然已经注册安装 `Ryzen Master Monitoring SDK 3.0.1.4971`，且当前机器在管理员 sidecar 中已命中 `cpu.ppt.power`，但仍需明确记录这些限制：
+  - `C:\Packages\AMDRyzenMasterMonitoringSDK.exe` 是 bootstrapper / maintenance wizard，不是 AMD 页面示例里的 `AMDRyzenMasterMonitoringSampleApp.exe`
+  - `C:\Qt_Dependancies\Setup.exe` 是真正把 SDK 资产落到 `C:\Program Files\AMD\RyzenMasterMonitoringSDK` 的二级 installer
+  - `AmdRyzenMasterPowerMetricProvider` 已改成 SDK 直连优先，并在 CSV fallback 扫描时吞掉访问拒绝异常，不再把目录权限问题升级为 sidecar 进程崩溃
+  - 当前机器上非管理员 sidecar 仍会在 `Platform.Init()` 处失败，因此“无需提权即可稳定命中 `cpu.ppt.power`”这件事，在 2026-04-17 的当前机器上仍未成立
+  - 当前仓库代码已经改成“优先吃 bundled AMD 安装资产并在启动前 ensure”，但仓库本身还没有提交 AMD 官方二进制；发布包必须把 `Setup.exe` 一并带上
+- `AmdAdlxPowerMetricProvider` 已落代码，但当前机器 GPU 是 `NVIDIA GeForce RTX 5070 Ti`，因此这条 AMD GPU 官方路径在当前机型上不适用，不能用来作为当前机的闭环证据
+- `gpu.board.power` 当前机器仍未冻结：最新 Windows 实测只拿到了 `NVML` 的 `gpu.package.power`，而 `raw.load.gpu_board_power` 仍是单位未规范的观察值
+- `raw.temperature.gpu_memory_junction` 在 2026-04-17 最新 Windows `--once` 中观测到 `48`，但历史 Phase 0 观察曾出现 `255` sentinel，因此该 key 仍视为不稳定观察值，不冻结为稳定契约
+- `raw.load.gpu_power` / `raw.load.gpu_board_power` 有值，但仍处于 `raw.*` 且单位未规范，暂不作为冻结后的稳定契约
+- 指标规范化仍偏保守，当前大量样本仍落在 `raw.<type>.<name>`，Phase 1 需要在 Windows 实机输出基础上继续补映射
+- 当前仓库已落 `Ryzen Master Monitoring SDK` / `ADLX` / `NVML` provider 路径；其中 `NVML` 已在当前机器上完成 GPU 官方功耗闭环，`Ryzen Master Monitoring SDK` 也已在当前机器上完成“管理员 sidecar”条件下的 CPU 官方功耗闭环；只有 AMD GPU 的 `ADLX` 官方路径因当前机型为 NVIDIA 而未在当前机器上闭环
+- 当前 Windows 事件流里存在明显噪声源：
+  - `WMIC.exe`
+  - `conhost.exe`
+  - `docker.exe`
+  Phase 1 需要考虑过滤或降噪策略
+
+## Intel CPU Official Route Investigation
+
+- `Intel Power Gadget`
+  - Intel 官方旧文档（Windows API 文，更新时间 `2014-01-07`）明确写明可通过 `EnergyLib32.dll` / `EnergyLib64.dll` 读取 processor/package power、frequency、temperature、package power limit，并在 `IntelEnergyLibInitialize()` 时加载 driver。
+  - 但 Intel Community 中，`2023-08-14` 有 Intel 员工明确回复：`Power Gadget (the tool or API) is not supported anymore`。
+  - 结论：
+    - 它仍然是“曾经存在过的 Intel 官方可编程 API”，但不是当前仓库应默认接入的受支持路径。
+    - 当前仓库不把 `Power Gadget` 放入默认 provider 优先级链；如未来需要，也只能作为 legacy diagnostics 备选，不作为首选 Intel 官方链路。
+- `Intel PCM`
+  - Intel 官方 `Intel PCM` 文章已把后续版本发布迁移到 Intel 官方 GitHub；当前官方 `intel/pcm` 仓库在 `2025-09-12` 仍有 `202509` release。
+  - Intel 官方 README/Windows 文档明确说明：
+    - `Intel PCM` 是官方 API + tools
+    - Windows 支持 `pcm-sensor-server`
+    - Windows 运行需要管理员权限
+    - 需要 `msr.sys` MSR driver
+    - 二进制与 driver 应放在受保护目录，不能放在用户可写目录
+    - Windows 上 `pcm-sensor-server` 仅支持前台运行，不支持 daemon mode
+  - 结论：
+    - `Intel PCM` 是当前更合理的 Intel 官方路径。
+    - 它更适合作为“Intel CPU 机器上的 sidecar 专线 / opt-in 官方 provider”，而不是“零依赖默认链路”。
+    - 当前仓库已补 `IntelPcmPowerMetricProvider` 最小骨架：若本机存在 Intel CPU 且本地 `pcm-sensor-server` JSON 端点可用，则优先尝试产出 `cpu.package.power`，并保留 `raw.clock.cpu_active_average`、`raw.temperature.cpu_package_thermal_headroom` 作为官方 raw 观察值。
+    - 当前 Intel 分支仍未冻结为稳定契约，阻塞点是：当前机器为 AMD、没有 Intel Windows 实机闭环、也没有现成的 `pcm-sensor-server + msr.sys` 运行环境可验证。
 
 ## IPC Decision
 
 - Chosen: `NDJSON over stdout`
 - Why: 执行计划已冻结该方案；当前代码已按该协议实现 probe 输出解析与 recorder 消费路径，复杂度最低，满足 Phase 0 单机验证目标
 
+## Phase 0 Conclusion
+
+- Decision: `Go`
+- Result: `Rust 主录制器 + C# hardware sidecar + NDJSON over stdout + SQLite + 本地 HTTP API` 在当前这台 Windows 机器上已经证明主链路成立，可进入 Phase 1 工程化实现
+- Scope:
+  - 本结论只覆盖当前机器单机验证
+  - 不覆盖多机兼容性结论
+  - 不覆盖 UI、ActivityWatch、HWiNFO、安装器、托盘等范围外能力
+- Why this is enough:
+  - sidecar 可启动并输出真实硬件样本
+  - recorder 可采集进程启动/退出与前台窗口切换
+  - recorder 可消费 sidecar 输出并写入 SQLite
+  - `/health`、`/sessions`、`/sessions/:session_id/timeline` 均可读取实际结果
+  - session 可正常开始、录制、查询与收口
+
+## Exit Criteria Answers
+
+1. 当前机器上，`Rust + C# sidecar` 路线是否成立
+   - 成立。Phase 1 可以继续沿用这条主路线。
+2. 哪些 CPU/GPU 指标在当前机器上稳定可用
+   - CPU 侧当前稳定可见：
+     - 管理员 sidecar 下的 `cpu.ppt.power`（来源：`Ryzen Master Monitoring SDK`, `quality_flag=valid`）
+     - 管理员 sidecar 下的 `cpu.package.temp`、`cpu.effective_clock`、`cpu.vcore`（来源：`Ryzen Master Monitoring SDK`, `quality_flag=valid`）
+     - 管理员 sidecar 下的 `raw.clock.cpu_core_<n>_current`、`raw.clock.cpu_core_<n>_effective`、`raw.load.cpu_core_<n>_c0_residency`、`raw.temperature.cpu_core_<n>`（当前机器实测覆盖 `core_0..core_11`）
+     - `raw.load.cpu_total`、`raw.load.cpu_core_max`、`raw.voltage.core_#_vid`
+   - 内存侧当前稳定可见：`raw.data.memory_used`、`raw.data.memory_available`、`raw.load.memory`
+   - GPU 侧当前稳定可见：`gpu.core.temp`、`gpu.core.clock`、`gpu.load`、`gpu.package.power`（来源：`NVML`，`quality_flag=valid`）
+   - 当前不应视为稳定：`raw.temperature.core_(tctl_tdie)=0`、旧版实测中的 `raw.power.package=0`、非管理员 sidecar 下的 AMD CPU 官方路径、`gpu.board.power`（当前机仍未冻结）、`raw.temperature.gpu_memory_junction`（历史曾出现 `255`）
+3. `NDJSON over stdout` 是否足够支撑 Phase 1
+   - 足够。对当前单机默认 sidecar 链路，复杂度最低、调试最直接、已被 Windows 实测证明可用。
+   - Phase 1 不需要为了 IPC 先重构成更复杂的通用通信层。
+4. 当前 PoC 哪些代码可以直接复用，哪些需要在 Phase 1 重写
+   - 可直接复用：
+     - `crates/contracts` 当前共享契约
+     - `apps/hardware-probe` 的 `ProbeEnvelope`、`HardwareReader`、`MetricKeyNormalizer`、`MetricSampleComposer`、`IPowerMetricProvider` 骨架
+     - `apps/recorder-agent` 的 session / event / probe / SQLite / API / timeline 基础骨架
+     - 当前迁移、测试骨架与 `NDJSON` 解析路径
+   - 需要重做或明显增强：
+     - 前台窗口事件模型：补 `window_process_name + pid + title`
+     - 指标映射：把高价值 `raw.*` 收敛成冻结后的规范 key / unit
+     - 功耗 provider：当前机 CPU 已把 `Ryzen Master Monitoring SDK` 的管理员 NDJSON 指标接线扩到 `cpu.ppt.power` / `cpu.package.temp` / `cpu.effective_clock` / `cpu.vcore` 与 per-core `raw.*`；下一步应把 Intel CPU 机器的 `Intel PCM` 官方路径做实机闭环，并继续围绕当前机的 `NVML` 扩展；`ADLX` 保留给 AMD GPU 机器
+     - 样本质量：把 `invalid_zero` / `sentinel_value` / `fallback` 等质量信息从 sidecar 传到存储层
+     - 事件降噪：过滤或压低 `WMIC.exe`、`conhost.exe`、`docker.exe` 等噪声源
+     - probe 发现与启动策略：减少对当前工作目录和默认 `dotnet` 命令的隐式依赖
+   - 当前应放弃的思路：
+     - 把“仅窗口标题字符串”当作可解释的前台窗口语义模型
+     - 把当前全部 `raw.*` 指标直接当作最终稳定契约
+
 ## Phase 1 Recommendation
 
 - Continue: `contracts` 契约、`hardware-probe` 模型/归一化器、`recorder-agent` 事件采集/SQLite/API 骨架
-- Rework: 在可执行 Windows 环境下复核真实窗口采集、CPU/GPU 传感器映射、以及 recorder 默认 probe 命令发现策略
-- Drop: 暂无
+- Rework: 补齐 Windows 实机上的 CPU/GPU 指标映射、继续推进 `Ryzen Master Monitoring SDK` 的当前机 CPU 闭环、围绕当前机的 `NVML` 路径补更多 NVIDIA 功耗证据、处理 `WMIC/conhost/docker` 事件噪声、明确 recorder 默认 probe 命令发现策略
+- Drop:
+  - 仅依赖窗口标题文本解释前台窗口归属
+  - 将全部 `raw.*` 直接暴露为长期稳定数据契约

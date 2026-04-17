@@ -17,6 +17,22 @@
 > 3. Phase 0 不做 UI、不做 `ActivityWatch`/`HWiNFO` 适配器、不做 AI。
 > 4. PoC 代码必须直接落在正式目录，不允许散落在临时脚本路径。
 
+> **当前目录说明（2026-04-17）**
+>
+> 本文保留了 Phase 0 编写时的原始文件路径，用来反映当时的执行上下文。当前仓库代码目录后来按功能重组过，查现行代码时请优先使用下面这些新路径：
+>
+> - `apps/hardware-probe/Services/MetricKeyNormalizer.cs` -> `apps/hardware-probe/Services/Normalization/MetricKeyNormalizer.cs`
+> - `apps/hardware-probe/Services/HardwareReader.cs` -> `apps/hardware-probe/Services/Reading/HardwareReader.cs`
+> - `apps/recorder-agent/src/app.rs` -> `apps/recorder-agent/src/app/mod.rs`
+> - `apps/recorder-agent/src/models.rs` -> `apps/recorder-agent/src/session/models.rs`
+> - `apps/recorder-agent/src/probe_client.rs` -> `apps/recorder-agent/src/probe/client.rs`
+> - `apps/recorder-agent/src/storage.rs` -> `apps/recorder-agent/src/session/storage.rs`
+> - `apps/recorder-agent/src/api.rs` -> `apps/recorder-agent/src/api/mod.rs`
+> - `apps/recorder-agent/tests/process_diff.rs` -> `apps/recorder-agent/tests/events/process_diff.rs`
+> - `apps/recorder-agent/tests/probe_ingest.rs` -> `apps/recorder-agent/tests/probe/ingest.rs`
+> - `apps/recorder-agent/tests/sqlite_persistence.rs` -> `apps/recorder-agent/tests/session/sqlite_persistence.rs`
+> - `apps/recorder-agent/tests/api_smoke.rs` -> `apps/recorder-agent/tests/api/smoke.rs`
+
 ## Planned File Structure
 
 在开始任务前，先锁定本阶段要出现的文件和职责：

@@ -2,7 +2,7 @@
 
 版本：v0.1  
 状态：草案  
-更新时间：2026-04-16
+更新时间：2026-04-17
 
 ## 1. 文档目标
 
@@ -101,6 +101,7 @@
 - 运行时：`.NET 10 LTS`
 - 进程形态：独立 sidecar 进程
 - 核心依赖：`LibreHardwareMonitorLib`
+- 功耗精度增强：`AMD Ryzen Master Monitoring SDK`、`AMD ADLX`、`NVIDIA NVML`
 - 对外协议：本地 `HTTP`、命名管道或 `stdio` JSON-RPC
 
 选择理由：
@@ -109,6 +110,7 @@
 2. 将硬件探针独立成 sidecar，可把硬件兼容性风险从主录制器中隔离出来。
 3. 即使 sidecar 异常，也可以让 Rust 主链路保持存活并进入降级模式。
 4. 未来若要替换为纯 Rust 探针或厂商 SDK 适配器，也能保持主链路稳定。
+5. 对功耗这类精度敏感指标，不应只依赖 `LibreHardwareMonitor` 的单一路径；更稳妥的策略是在 sidecar 内建立 provider 优先级链，优先使用厂商 SDK，`LibreHardwareMonitor` 只做 fallback。
 
 ## 4.3 桌面壳与前端
 
@@ -235,17 +237,31 @@
 增强方案：
 
 - `HWiNFO Shared Memory Adapter`
+- `Vendor Power Providers`
+  - AMD CPU：`Ryzen Master Monitoring SDK`
+  - AMD GPU：`ADLX`
+  - NVIDIA GPU：`NVML`
 
 选择理由：
 
 1. 通过 sidecar 复用 LibreHardwareMonitor 可以覆盖温度、风扇、负载、电压、时钟等关键指标。
 2. HWiNFO 在部分主板和高级传感器维度更强，但不能成为默认强依赖。
+3. 功耗指标应区分“通用可读”和“高精度可信”两层：前者可由 `LibreHardwareMonitor` 提供，后者优先走厂商 SDK。
 
 注意事项：
 
 1. 不同硬件可读指标不一致，数据层必须允许缺失。
 2. 同一指标可能存在多个候选来源，必须建立优先级和来源标识。
 3. sidecar 输出必须被标准化为统一指标模型，不能把 .NET 类型细节泄漏给 Rust 主链路。
+4. 对 `0`、`255` 这类明显可疑值，sidecar 需要做质量判定，不能直接作为稳定功耗或温度样本输出。
+5. Phase 1 应冻结 power provider 优先级链：
+   - AMD CPU：`Ryzen Master Monitoring SDK`，稳定 key 优先为 `cpu.ppt.power`
+   - AMD GPU：`ADLX`，稳定 key 优先为 `gpu.package.power` / `gpu.board.power`
+   - NVIDIA GPU：`NVML`，稳定 key 优先为 `gpu.package.power`
+   - Fallback：`LibreHardwareMonitor`，保留 `quality_flag=fallback`
+6. Phase 1 的 `quality_flag` 最小枚举冻结为：`valid`、`fallback`、`invalid_zero`、`sentinel_value`、`unsupported`。
+7. `0` 不自动视为有效功耗值，`255` 视为 sentinel value，`NaN/Infinity` 与非法范围值应直接丢弃，不进入稳定样本流。
+8. 2026-04-17 当前验证机型实际为 `AMD CPU + NVIDIA GPU`，因此当前机的 GPU 高精度功耗路径应优先走 `NVML`，而不是 `ADLX`。
 
 ## 5.4 ActivityWatch 适配
 
@@ -404,6 +420,7 @@ pcuc/
 1. `LibreHardwareMonitorLib` 的复用价值非常高。
 2. 首发真正难的是高质量硬件指标覆盖，而不是普通业务代码。
 3. sidecar 方案可以把硬件兼容风险和主链路稳定性解耦。
+4. 同一个 sidecar 内部可以逐步接入 `Ryzen Master`、`ADLX`、`NVML` 等 provider，而不需要重写 Rust 主录制器。
 
 ## 10.3 为什么 UI 选择 Tauri + React
 
@@ -443,7 +460,7 @@ pcuc/
 如果现在立项，建议采用以下基线：
 
 - 核心服务：`Rust + Tokio + Axum`
-- 默认硬件采集：`C#/.NET 10 + LibreHardwareMonitorLib sidecar`
+- 默认硬件采集：`C#/.NET 10 sidecar + provider 优先级链（厂商 SDK 优先，LibreHardwareMonitor fallback）`
 - 外部适配：`ActivityWatch`、`HWiNFO Shared Memory`
 - 存储：`SQLite`
 - 桌面壳：`Tauri 2`
