@@ -5,6 +5,7 @@ namespace PCUCHardwareProbe.Services;
 
 public sealed class HardwareReader : IDisposable
 {
+    private readonly MetricSampleComposer _composer = new();
     private readonly Computer _computer = new()
     {
         IsCpuEnabled = true,
@@ -20,17 +21,17 @@ public sealed class HardwareReader : IDisposable
 
     public ProbeEnvelope ReadOnce()
     {
-        var samples = new List<MetricSample>();
+        var readings = new List<SensorReading>();
 
         foreach (var hardware in _computer.Hardware)
         {
-            CollectHardwareSamples(hardware, samples);
+            CollectHardwareReadings(hardware, readings);
         }
 
         return new ProbeEnvelope(
             DateTimeOffset.UtcNow.ToString("O"),
             "hardware-probe",
-            samples
+            _composer.Compose(readings)
         );
     }
 
@@ -39,7 +40,7 @@ public sealed class HardwareReader : IDisposable
         _computer.Close();
     }
 
-    private static void CollectHardwareSamples(IHardware hardware, ICollection<MetricSample> samples)
+    private static void CollectHardwareReadings(IHardware hardware, ICollection<SensorReading> readings)
     {
         hardware.Update();
 
@@ -50,15 +51,17 @@ public sealed class HardwareReader : IDisposable
                 continue;
             }
 
-            if (TryCreateSample(sensor.Name, sensor.SensorType.ToString(), sensor.Value.Value, out var sample) && sample is not null)
-            {
-                samples.Add(sample);
-            }
+            readings.Add(new SensorReading(
+                hardware.HardwareType.ToString(),
+                hardware.Name,
+                sensor.SensorType.ToString(),
+                sensor.Name,
+                sensor.Value.Value));
         }
 
         foreach (var child in hardware.SubHardware)
         {
-            CollectHardwareSamples(child, samples);
+            CollectHardwareReadings(child, readings);
         }
     }
 
