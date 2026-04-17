@@ -1,6 +1,18 @@
 using System.Text.Json;
 using PCUCHardwareProbe.Services;
 
+if (args.Contains("--check-amd-sdk"))
+{
+    Environment.ExitCode = (int)AmdRyzenMasterBootstrapLocator.ResolveRuntimeStatus().State;
+    return;
+}
+
+if (args.Contains("--bootstrap-amd-sdk"))
+{
+    Environment.ExitCode = AmdRyzenMasterBootstrapLocator.BootstrapBundledSdk(Console.Error);
+    return;
+}
+
 var once = args.Contains("--once");
 var intervalMs = GetIntervalMs(args);
 var serializerOptions = new JsonSerializerOptions
