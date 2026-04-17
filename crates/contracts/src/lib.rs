@@ -5,6 +5,8 @@ pub struct MetricSample {
     pub key: String,
     pub value: f64,
     pub unit: String,
+    #[serde(default = "default_quality_flag")]
+    pub quality_flag: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -35,4 +37,8 @@ pub struct SessionSummary {
     pub session_id: String,
     pub started_at_utc: String,
     pub ended_at_utc: Option<String>,
+}
+
+fn default_quality_flag() -> String {
+    "valid".to_string()
 }

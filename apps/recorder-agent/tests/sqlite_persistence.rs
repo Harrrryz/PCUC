@@ -32,6 +32,7 @@ fn persists_session_event_and_metric_sample() {
         "cpu.package.temp",
         67.5,
         "C",
+        "valid",
     )
     .unwrap();
 }
@@ -59,6 +60,7 @@ fn loads_session_timeline_by_session_id() {
         "cpu.package.temp",
         67.5,
         "C",
+        "fallback",
     )
     .unwrap();
 
@@ -71,6 +73,7 @@ fn loads_session_timeline_by_session_id() {
     assert_eq!(timeline.events[0].process_name, "notepad.exe");
     assert_eq!(timeline.metric_samples.len(), 1);
     assert_eq!(timeline.metric_samples[0].metric_key, "cpu.package.temp");
+    assert_eq!(timeline.metric_samples[0].quality_flag, "fallback");
 }
 
 #[test]

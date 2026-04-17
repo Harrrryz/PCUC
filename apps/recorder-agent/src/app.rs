@@ -67,6 +67,7 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
                                     &sample.key,
                                     sample.value,
                                     &sample.unit,
+                                    &sample.quality_flag,
                                 )?;
                             }
                         }

@@ -40,6 +40,7 @@ async fn timeline_endpoint_returns_session_data() {
         "cpu.package.temp",
         67.5,
         "C",
+        "fallback",
     )
     .unwrap();
 
@@ -61,4 +62,5 @@ async fn timeline_endpoint_returns_session_data() {
     assert_eq!(payload["session_id"], "session-1");
     assert_eq!(payload["events"][0]["process_name"], "notepad.exe");
     assert_eq!(payload["metric_samples"][0]["metric_key"], "cpu.package.temp");
+    assert_eq!(payload["metric_samples"][0]["quality_flag"], "fallback");
 }

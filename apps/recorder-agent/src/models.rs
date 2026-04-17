@@ -7,6 +7,7 @@ pub struct PersistedMetricSample {
     pub metric_key: String,
     pub metric_value: f64,
     pub unit: String,
+    pub quality_flag: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

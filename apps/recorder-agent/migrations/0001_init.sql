@@ -20,5 +20,6 @@ CREATE TABLE IF NOT EXISTS metric_samples (
   timestamp_utc TEXT NOT NULL,
   metric_key TEXT NOT NULL,
   metric_value REAL NOT NULL,
-  unit TEXT NOT NULL
+  unit TEXT NOT NULL,
+  quality_flag TEXT NOT NULL DEFAULT 'valid'
 );

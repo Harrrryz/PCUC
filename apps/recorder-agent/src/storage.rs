@@ -40,11 +40,12 @@ pub fn insert_metric_sample(
     metric_key: &str,
     metric_value: f64,
     unit: &str,
+    quality_flag: &str,
 ) -> anyhow::Result<()> {
     conn.execute(
-        "INSERT INTO metric_samples(session_id, timestamp_utc, metric_key, metric_value, unit)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![session_id, timestamp_utc, metric_key, metric_value, unit],
+        "INSERT INTO metric_samples(session_id, timestamp_utc, metric_key, metric_value, unit, quality_flag)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![session_id, timestamp_utc, metric_key, metric_value, unit, quality_flag],
     )?;
     Ok(())
 }
@@ -115,7 +116,7 @@ pub fn load_session_timeline(conn: &Connection, session_id: &str) -> anyhow::Res
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
     let mut metric_statement = conn.prepare(
-        "SELECT timestamp_utc, metric_key, metric_value, unit
+        "SELECT timestamp_utc, metric_key, metric_value, unit, quality_flag
          FROM metric_samples
          WHERE session_id = ?1
          ORDER BY timestamp_utc ASC, id ASC",
@@ -127,6 +128,7 @@ pub fn load_session_timeline(conn: &Connection, session_id: &str) -> anyhow::Res
                 metric_key: row.get(1)?,
                 metric_value: row.get(2)?,
                 unit: row.get(3)?,
+                quality_flag: row.get(4)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
