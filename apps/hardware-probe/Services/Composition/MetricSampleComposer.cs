@@ -8,6 +8,7 @@ public sealed class MetricSampleComposer(IEnumerable<IPowerMetricProvider>? powe
         powerMetricProviders?.ToList() ??
         [
             new AmdRyzenMasterPowerMetricProvider(),
+            new IntelPcmPowerMetricProvider(),
             new AmdAdlxPowerMetricProvider(),
             new NvidiaNvmlPowerMetricProvider(),
             new LibreHardwareMonitorPowerMetricProvider(),

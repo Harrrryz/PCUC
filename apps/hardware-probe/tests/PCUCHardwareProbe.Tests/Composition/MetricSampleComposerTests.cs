@@ -151,6 +151,40 @@ public class MetricSampleComposerTests
         Assert.Contains(samples, sample => sample.Key == "raw.temperature.cpu_core_0" && sample.Value == 51.7);
     }
 
+    [Fact]
+    public void Prefers_official_intel_pcm_cpu_power_while_preserving_generic_temp_clock_and_voltage_samples()
+    {
+        var composer = new MetricSampleComposer(
+        [
+            new IntelPcmPowerMetricProvider(
+                new StubIntelPcmAccessor(
+                    new IntelPcmSnapshot(
+                        PackageEnergyJoules: 82.5,
+                        IntervalMicroseconds: 1_000_000,
+                        CpuActiveAverageFrequencyHertz: 4_920_000_000,
+                        PackageThermalHeadroomCelsius: 24))),
+            new LibreHardwareMonitorPowerMetricProvider(),
+        ]);
+
+        var samples = composer.Compose(
+        [
+            new SensorReading("Cpu", "Intel Core Ultra 9 285K", "Power", "CPU Package", 66.0),
+            new SensorReading("Cpu", "Intel Core Ultra 9 285K", "Temperature", "CPU Package", 74.0),
+            new SensorReading("Cpu", "Intel Core Ultra 9 285K", "Clock", "Core Effective Clocks", 4680.0),
+            new SensorReading("Cpu", "Intel Core Ultra 9 285K", "Voltage", "CPU VCore", 1.19),
+        ]);
+
+        Assert.Contains(samples, sample => sample.Key == "cpu.package.power" && sample.Value == 82.5);
+        Assert.DoesNotContain(samples, sample => sample.Key == "cpu.package.power" && sample.Value == 66.0);
+
+        Assert.Contains(samples, sample => sample.Key == "raw.clock.cpu_active_average" && sample.Value == 4920.0);
+        Assert.Contains(samples, sample => sample.Key == "raw.temperature.cpu_package_thermal_headroom" && sample.Value == 24);
+
+        Assert.Contains(samples, sample => sample.Key == "cpu.package.temp" && sample.Value == 74.0);
+        Assert.Contains(samples, sample => sample.Key == "cpu.effective_clock" && sample.Value == 4680.0);
+        Assert.Contains(samples, sample => sample.Key == "cpu.vcore" && sample.Value == 1.19);
+    }
+
     private sealed class StubPowerMetricProvider(MetricSample sample) : IPowerMetricProvider
     {
         public IEnumerable<PowerMetricResult> GetMetrics(IReadOnlyList<SensorReading> readings)
@@ -162,6 +196,15 @@ public class MetricSampleComposerTests
     private sealed class StubRyzenMasterAccessor(AmdRyzenMasterSnapshot snapshot) : IAmdRyzenMasterAccessor
     {
         public bool TryReadCurrentSnapshot(out AmdRyzenMasterSnapshot currentSnapshot)
+        {
+            currentSnapshot = snapshot;
+            return true;
+        }
+    }
+
+    private sealed class StubIntelPcmAccessor(IntelPcmSnapshot snapshot) : IIntelPcmAccessor
+    {
+        public bool TryReadCurrentSnapshot(out IntelPcmSnapshot currentSnapshot)
         {
             currentSnapshot = snapshot;
             return true;
