@@ -1,0 +1,31 @@
+namespace PCUCHardwareProbe.Services;
+
+public static class MetricKeyNormalizer
+{
+    public static (string Key, string Unit) Normalize(string sensorName, string sensorType)
+    {
+        return (sensorName, sensorType) switch
+        {
+            ("CPU Package", "Temperature") => ("cpu.package.temp", "C"),
+            ("Core Effective Clocks", "Clock") => ("cpu.effective_clock", "MHz"),
+            ("CPU Package", "Power") => ("cpu.package.power", "W"),
+            ("CPU VCore", "Voltage") => ("cpu.vcore", "V"),
+            ("GPU Core", "Load") => ("gpu.load", "Percent"),
+            ("GPU Core", "Temperature") => ("gpu.core.temp", "C"),
+            ("GPU Core", "Clock") => ("gpu.core.clock", "MHz"),
+            ("GPU Core", "Power") => ("gpu.core.power", "W"),
+            ("Memory", "Data") => ("memory.used", "GB"),
+            _ => ($"raw.{NormalizeToken(sensorType)}.{NormalizeToken(sensorName)}", "Unknown")
+        };
+    }
+
+    private static string NormalizeToken(string value)
+    {
+        return value
+            .Trim()
+            .ToLowerInvariant()
+            .Replace(' ', '_')
+            .Replace('/', '_')
+            .Replace('-', '_');
+    }
+}

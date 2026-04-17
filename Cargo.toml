@@ -1,0 +1,6 @@
+[workspace]
+members = [
+  "crates/contracts",
+  "apps/recorder-agent",
+]
+resolver = "2"

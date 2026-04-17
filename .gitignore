@@ -1,0 +1,5 @@
+/target/
+/apps/hardware-probe/**/bin/
+/apps/hardware-probe/**/obj/
+*.db
+.DS_Store
