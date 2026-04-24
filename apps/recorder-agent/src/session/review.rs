@@ -1,0 +1,772 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use pcuc_contracts::{EventRecord, EventType, SessionSummary};
+
+use crate::session::models::{
+    AnalysisAnomalyCandidate, AnalysisBundle, AnalysisEvidenceRef, AnalysisMetricSummary,
+    AppLane, AppLaneCollection, AppLaneSegment, PersistedProcessSample,
+    PersistedTelemetrySample,
+    RankingEntry, RankingGroup, RankingPanel, ReviewAnomalySpan, ReviewMarker, ReviewMetricPoint,
+    ReviewMetricSeries, ReviewMetricSummary, ReviewOverview, ReviewTimeBounds, ReviewWindow,
+    SessionTimeline,
+};
+
+pub use crate::session::models::ReviewTimeRange;
+
+const MINIMAP_PREFERRED_KEYS: [&str; 5] = [
+    "cpu.package.temp",
+    "raw.temperature.core_(tctl_tdie)",
+    "gpu.core.temp",
+    "gpu.package.power",
+    "raw.power.package",
+];
+
+pub fn build_review_overview(session: &SessionSummary, timeline: &SessionTimeline) -> ReviewOverview {
+    let bounds = resolve_range(session, timeline, &ReviewTimeRange::default());
+    let metric_series = build_metric_series(&timeline.telemetry, &bounds);
+    let metric_summaries = build_metric_summaries(&metric_series);
+
+    ReviewOverview {
+        session_id: timeline.session_id.clone(),
+        probe_status: timeline.probe_status.clone(),
+        end_reason: timeline.end_reason.clone(),
+        started_at_utc: session.started_at_utc.clone(),
+        ended_at_utc: session.ended_at_utc.clone(),
+        bounds,
+        minimap_metric: pick_minimap_metric(&metric_series),
+        metric_summaries,
+    }
+}
+
+pub fn build_review_window(
+    session: &SessionSummary,
+    timeline: &SessionTimeline,
+    requested_range: &ReviewTimeRange,
+) -> ReviewWindow {
+    let bounds = resolve_range(session, timeline, requested_range);
+    let metric_series = build_metric_series(&timeline.telemetry, &bounds);
+    let metric_summaries = build_metric_summaries(&metric_series);
+    let markers = build_review_markers(timeline, &bounds);
+    let anomaly_spans = build_anomaly_spans(&metric_series, &metric_summaries);
+
+    ReviewWindow {
+        session_id: timeline.session_id.clone(),
+        bounds,
+        metric_series,
+        metric_summaries,
+        markers,
+        anomaly_spans,
+    }
+}
+
+pub fn build_app_lane_collection(
+    session: &SessionSummary,
+    timeline: &SessionTimeline,
+    process_samples: &[PersistedProcessSample],
+    requested_range: &ReviewTimeRange,
+) -> AppLaneCollection {
+    let bounds = resolve_range(session, timeline, requested_range);
+    let full_bounds = resolve_range(session, timeline, &ReviewTimeRange::default());
+    let process_app_like_hints = build_process_app_like_hints(&timeline.events, process_samples);
+    let mut process_lanes = BTreeMap::<String, AppLane>::new();
+    let mut process_instances = BTreeMap::<String, BTreeSet<u32>>::new();
+    let mut open_processes = BTreeMap::<String, String>::new();
+
+    for event in &timeline.events {
+        match event.event_type {
+            EventType::ProcessStarted => {
+                process_instances
+                    .entry(event.process_name.clone())
+                    .or_default()
+                    .insert(event.pid);
+                open_processes.insert(process_key(&event.process_name, event.pid), event.timestamp_utc.clone());
+            }
+            EventType::ProcessExited => {
+                let key = process_key(&event.process_name, event.pid);
+                let start_at_utc = open_processes
+                    .remove(&key)
+                    .unwrap_or_else(|| event.timestamp_utc.clone());
+                append_lane_segment(
+                    &mut process_lanes,
+                    format!("process:{}", event.process_name),
+                    event.process_name.clone(),
+                    "process",
+                    maybe_clip_segment(
+                        &bounds,
+                        &start_at_utc,
+                        &event.timestamp_utc,
+                        "background",
+                    ),
+                );
+            }
+            EventType::ForegroundWindowChanged => {}
+        }
+    }
+
+    for (key, start_at_utc) in open_processes {
+        let process_name = key.split(':').next().unwrap_or_default().to_string();
+        append_lane_segment(
+            &mut process_lanes,
+            format!("process:{process_name}"),
+            process_name,
+            "process",
+            maybe_clip_segment(
+                &bounds,
+                &start_at_utc,
+                &full_bounds.end_at_utc,
+                "background",
+            ),
+        );
+    }
+
+    for lane in process_lanes.values_mut() {
+        lane.instance_count = process_instances
+            .get(&lane.label)
+            .map(|instances| instances.len() as u32);
+        lane.is_app_like = process_app_like_hints.get(&lane.label).copied().flatten();
+    }
+
+    let mut focus_lanes = BTreeMap::<String, AppLane>::new();
+    let focus_events = timeline
+        .events
+        .iter()
+        .filter_map(|event| {
+            if event.event_type != EventType::ForegroundWindowChanged {
+                return None;
+            }
+
+            focus_display_label(event).map(|label| (event, label))
+        })
+        .collect::<Vec<_>>();
+    for (index, (event, label)) in focus_events.iter().enumerate() {
+        let end_at_utc = focus_events
+            .get(index + 1)
+            .map(|(next, _)| next.timestamp_utc.clone())
+            .unwrap_or_else(|| full_bounds.end_at_utc.clone());
+        append_lane_segment(
+            &mut focus_lanes,
+            format!("focus:{label}"),
+            label.clone(),
+            "focus",
+            maybe_clip_segment(
+                &bounds,
+                &event.timestamp_utc,
+                &end_at_utc,
+                "in_focus",
+            ),
+        );
+    }
+
+    let mut lanes = process_lanes
+        .into_values()
+        .chain(focus_lanes.into_values())
+        .collect::<Vec<_>>();
+    lanes.sort_by(|left, right| left.label.cmp(&right.label));
+
+    AppLaneCollection {
+        session_id: timeline.session_id.clone(),
+        bounds,
+        lanes,
+    }
+}
+
+pub fn build_ranking_panel(
+    session: &SessionSummary,
+    timeline: &SessionTimeline,
+    process_samples: &[PersistedProcessSample],
+    requested_range: &ReviewTimeRange,
+) -> RankingPanel {
+    let bounds = resolve_range(session, timeline, requested_range);
+    let window = build_review_window(session, timeline, requested_range);
+    let thermal_entry = build_thermal_ranking_entry(&window);
+    let cpu_entries = build_cpu_ranking_entries(process_samples);
+    let memory_entries = build_memory_ranking_entries(process_samples);
+
+    RankingPanel {
+        session_id: timeline.session_id.clone(),
+        bounds,
+        groups: vec![
+            RankingGroup {
+                id: "cpu".to_string(),
+                title: "CPU Top".to_string(),
+                status: if cpu_entries.is_empty() {
+                    "insufficient_data".to_string()
+                } else {
+                    "available".to_string()
+                },
+                empty_state: "当前后端还没有提供进程级 CPU 连续样本。".to_string(),
+                entries: cpu_entries,
+            },
+            RankingGroup {
+                id: "memory".to_string(),
+                title: "内存 Top".to_string(),
+                status: if memory_entries.is_empty() {
+                    "insufficient_data".to_string()
+                } else {
+                    "available".to_string()
+                },
+                empty_state: "当前后端还没有提供进程级内存连续样本。".to_string(),
+                entries: memory_entries,
+            },
+            RankingGroup {
+                id: "thermal".to_string(),
+                title: "温度关联候选".to_string(),
+                status: if thermal_entry.is_some() {
+                    "available".to_string()
+                } else {
+                    "insufficient_data".to_string()
+                },
+                empty_state: "当前窗口内没有足够的温度异常证据。".to_string(),
+                entries: thermal_entry.into_iter().collect(),
+            },
+            RankingGroup {
+                id: "frequency".to_string(),
+                title: "频率下滑候选".to_string(),
+                status: "insufficient_data".to_string(),
+                empty_state: "当前窗口内没有频率下滑关联样本。".to_string(),
+                entries: vec![],
+            },
+        ],
+    }
+}
+
+pub fn build_analysis_bundle(
+    session: &SessionSummary,
+    overview: &ReviewOverview,
+    window: &ReviewWindow,
+    app_lanes: &AppLaneCollection,
+    rankings: &RankingPanel,
+) -> AnalysisBundle {
+    let mut evidence_refs = window
+        .metric_summaries
+        .iter()
+        .map(|summary| AnalysisEvidenceRef {
+            id: format!("metric-summary:{}", summary.key),
+            kind: "metric_summary".to_string(),
+            source: "review_window.metric_summaries".to_string(),
+            label: summary.display_label.clone(),
+            start_at_utc: Some(window.bounds.start_at_utc.clone()),
+            end_at_utc: Some(window.bounds.end_at_utc.clone()),
+            metric_key: Some(summary.key.clone()),
+            process_name: None,
+            pid: None,
+        })
+        .collect::<Vec<_>>();
+
+    evidence_refs.extend(window.markers.iter().map(|marker| AnalysisEvidenceRef {
+        id: format!("marker:{}", marker.id),
+        kind: "marker".to_string(),
+        source: "review_window.markers".to_string(),
+        label: marker.label.clone(),
+        start_at_utc: Some(marker.timestamp_utc.clone()),
+        end_at_utc: Some(marker.timestamp_utc.clone()),
+        metric_key: None,
+        process_name: Some(marker.process_name.clone()),
+        pid: marker.pid,
+    }));
+
+    evidence_refs.extend(app_lanes.lanes.iter().map(|lane| AnalysisEvidenceRef {
+        id: format!("app-lane:{}", lane.id),
+        kind: "app_lane".to_string(),
+        source: "app_lanes".to_string(),
+        label: lane.label.clone(),
+        start_at_utc: lane.segments.first().map(|segment| segment.start_at_utc.clone()),
+        end_at_utc: lane.segments.last().map(|segment| segment.end_at_utc.clone()),
+        metric_key: None,
+        process_name: Some(lane.label.clone()),
+        pid: None,
+    }));
+
+    evidence_refs.extend(rankings.groups.iter().flat_map(|group| {
+        group.entries.iter().map(|entry| AnalysisEvidenceRef {
+            id: format!("ranking:{}:{}", group.id, entry.id),
+            kind: "ranking_entry".to_string(),
+            source: format!("rankings.{}", group.id),
+            label: entry.label.clone(),
+            start_at_utc: Some(rankings.bounds.start_at_utc.clone()),
+            end_at_utc: Some(rankings.bounds.end_at_utc.clone()),
+            metric_key: None,
+            process_name: Some(entry.label.clone()),
+            pid: None,
+        })
+    }));
+
+    let anomaly_candidates = window
+        .anomaly_spans
+        .iter()
+        .map(|span| AnalysisAnomalyCandidate {
+            id: span.id.clone(),
+            label: span.label.clone(),
+            severity: span.severity.clone(),
+            start_at_utc: span.start_at_utc.clone(),
+            end_at_utc: span.end_at_utc.clone(),
+            evidence_ref_ids: collect_anomaly_evidence_ref_ids(span, window),
+        })
+        .collect();
+
+    AnalysisBundle {
+        session_summary: session.clone(),
+        metric_summary: AnalysisMetricSummary {
+            bounds: window.bounds.clone(),
+            items: overview.metric_summaries.clone(),
+        },
+        anomaly_candidates,
+        evidence_refs,
+    }
+}
+
+fn resolve_range(
+    session: &SessionSummary,
+    timeline: &SessionTimeline,
+    requested_range: &ReviewTimeRange,
+) -> ReviewTimeBounds {
+    let full_bounds = derive_session_bounds(session, timeline);
+    let start_at_utc = requested_range
+        .start_at_utc
+        .clone()
+        .unwrap_or_else(|| full_bounds.start_at_utc.clone());
+    let end_at_utc = requested_range
+        .end_at_utc
+        .clone()
+        .unwrap_or_else(|| full_bounds.end_at_utc.clone());
+
+    ReviewTimeBounds {
+        start_at_utc,
+        end_at_utc,
+    }
+}
+
+fn derive_session_bounds(session: &SessionSummary, timeline: &SessionTimeline) -> ReviewTimeBounds {
+    let mut timestamps = vec![session.started_at_utc.clone()];
+    if let Some(ended_at_utc) = &session.ended_at_utc {
+        timestamps.push(ended_at_utc.clone());
+    }
+    timestamps.extend(timeline.events.iter().map(|event| event.timestamp_utc.clone()));
+    timestamps.extend(
+        timeline
+            .telemetry
+            .iter()
+            .map(|sample| sample.timestamp_utc.clone()),
+    );
+    timestamps.sort();
+
+    ReviewTimeBounds {
+        start_at_utc: timestamps
+            .first()
+            .cloned()
+            .unwrap_or_else(|| session.started_at_utc.clone()),
+        end_at_utc: timestamps
+            .last()
+            .cloned()
+            .or_else(|| session.ended_at_utc.clone())
+            .unwrap_or_else(|| session.started_at_utc.clone()),
+    }
+}
+
+fn build_metric_series(samples: &[PersistedTelemetrySample], bounds: &ReviewTimeBounds) -> Vec<ReviewMetricSeries> {
+    let mut grouped = BTreeMap::<String, ReviewMetricSeries>::new();
+
+    for sample in samples
+        .iter()
+        .filter(|sample| sample.timestamp_utc >= bounds.start_at_utc && sample.timestamp_utc <= bounds.end_at_utc)
+    {
+        grouped
+            .entry(sample.key.clone())
+            .and_modify(|series| {
+                series.points.push(ReviewMetricPoint {
+                    timestamp_utc: sample.timestamp_utc.clone(),
+                    value: sample.value,
+                });
+            })
+            .or_insert_with(|| ReviewMetricSeries {
+                key: sample.key.clone(),
+                unit: normalize_metric_unit(&sample.key, &sample.unit),
+                points: vec![ReviewMetricPoint {
+                    timestamp_utc: sample.timestamp_utc.clone(),
+                    value: sample.value,
+                }],
+            });
+    }
+
+    grouped.into_values().collect()
+}
+
+fn pick_minimap_metric(metric_series: &[ReviewMetricSeries]) -> Option<ReviewMetricSeries> {
+    for key in MINIMAP_PREFERRED_KEYS {
+        if let Some(series) = metric_series.iter().find(|series| series.key == key) {
+            return Some(series.clone());
+        }
+    }
+
+    metric_series.first().cloned()
+}
+
+fn build_metric_summaries(metric_series: &[ReviewMetricSeries]) -> Vec<ReviewMetricSummary> {
+    metric_series
+        .iter()
+        .filter_map(|series| {
+            let values = series.points.iter().map(|point| point.value).collect::<Vec<_>>();
+            let latest_value = values.last().copied()?;
+            let descriptor = describe_metric(&series.key);
+
+            Some(ReviewMetricSummary {
+                key: series.key.clone(),
+                unit: series.unit.clone(),
+                display_label: descriptor.0.to_string(),
+                category_label: descriptor.1.to_string(),
+                latest_value,
+                min_value: values.iter().copied().fold(f64::INFINITY, f64::min),
+                max_value: values.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+            })
+        })
+        .collect()
+}
+
+fn build_review_markers(timeline: &SessionTimeline, bounds: &ReviewTimeBounds) -> Vec<ReviewMarker> {
+    timeline
+        .events
+        .iter()
+        .filter(|event| event.timestamp_utc >= bounds.start_at_utc && event.timestamp_utc <= bounds.end_at_utc)
+        .filter_map(|event| {
+            let (kind, label) = match event.event_type {
+                EventType::ProcessStarted => ("start", format!("{} 启动", event.process_name)),
+                EventType::ProcessExited => ("stop", format!("{} 退出", event.process_name)),
+                EventType::ForegroundWindowChanged => {
+                    let Some(label) = focus_display_label(event) else {
+                        return None;
+                    };
+                    ("focus", label)
+                }
+            };
+
+            Some(ReviewMarker {
+                id: format!("{}-{}-{}", event.timestamp_utc, event.process_name, event.pid),
+                kind: kind.to_string(),
+                label,
+                details: event.details.clone(),
+                process_name: event.process_name.clone(),
+                pid: if event.pid == 0 { None } else { Some(event.pid) },
+                timestamp_utc: event.timestamp_utc.clone(),
+                severity: if event.event_type == EventType::ProcessExited {
+                    "warning".to_string()
+                } else {
+                    "info".to_string()
+                },
+            })
+        })
+        .collect()
+}
+
+fn build_anomaly_spans(
+    metric_series: &[ReviewMetricSeries],
+    metric_summaries: &[ReviewMetricSummary],
+) -> Vec<ReviewAnomalySpan> {
+    let temperature_summary = metric_summaries
+        .iter()
+        .find(|summary| summary.category_label == "温度");
+    let Some(temperature_summary) = temperature_summary else {
+        return vec![];
+    };
+    let Some(series) = metric_series
+        .iter()
+        .find(|series| series.key == temperature_summary.key) else {
+        return vec![];
+    };
+    if series.points.len() < 2 {
+        return vec![];
+    }
+
+    let mut strongest_rise: Option<(&ReviewMetricPoint, &ReviewMetricPoint, f64)> = None;
+    for window in series.points.windows(2) {
+        let previous = &window[0];
+        let current = &window[1];
+        let delta = current.value - previous.value;
+        if delta <= 0.0 {
+            continue;
+        }
+
+        match strongest_rise {
+            Some((_, _, existing_delta)) if existing_delta >= delta => {}
+            _ => strongest_rise = Some((previous, current, delta)),
+        }
+    }
+
+    let Some((start, end, _)) = strongest_rise else {
+        return vec![];
+    };
+
+    vec![ReviewAnomalySpan {
+        id: format!("{}-{}", temperature_summary.key, start.timestamp_utc),
+        label: format!("{} 抬升", temperature_summary.display_label),
+        start_at_utc: start.timestamp_utc.clone(),
+        end_at_utc: end.timestamp_utc.clone(),
+        severity: "warning".to_string(),
+    }]
+}
+
+fn build_thermal_ranking_entry(window: &ReviewWindow) -> Option<RankingEntry> {
+    let anomaly = window.anomaly_spans.first()?;
+    let candidate = window
+        .markers
+        .iter()
+        .filter(|marker| marker.kind == "start" || marker.kind == "stop")
+        .min_by_key(|marker| distance_ms(&marker.timestamp_utc, &anomaly.start_at_utc))?;
+
+    Some(RankingEntry {
+        id: format!("thermal-{}", candidate.id),
+        label: candidate.process_name.clone(),
+        value_label: anomaly.label.clone(),
+        reason: "该进程事件最接近当前窗口内的温度抬升区间。".to_string(),
+    })
+}
+
+fn collect_anomaly_evidence_ref_ids(span: &ReviewAnomalySpan, window: &ReviewWindow) -> Vec<String> {
+    let mut evidence_ref_ids = window
+        .metric_summaries
+        .iter()
+        .filter(|summary| span.label.starts_with(&summary.display_label))
+        .map(|summary| format!("metric-summary:{}", summary.key))
+        .collect::<Vec<_>>();
+
+    evidence_ref_ids.extend(
+        window
+            .markers
+            .iter()
+            .filter(|marker| marker.timestamp_utc >= span.start_at_utc && marker.timestamp_utc <= span.end_at_utc)
+            .map(|marker| format!("marker:{}", marker.id)),
+    );
+
+    evidence_ref_ids.sort();
+    evidence_ref_ids.dedup();
+    evidence_ref_ids
+}
+
+fn build_cpu_ranking_entries(process_samples: &[PersistedProcessSample]) -> Vec<RankingEntry> {
+    let process_samples = preferred_rankable_samples(process_samples);
+    let mut aggregated = BTreeMap::<(String, u32), PersistedProcessSample>::new();
+    for sample in process_samples {
+        let key = (sample.process_name.clone(), sample.pid);
+        aggregated
+            .entry(key)
+            .and_modify(|current| {
+                if sample.cpu_percent > current.cpu_percent {
+                    *current = (*sample).clone();
+                }
+            })
+            .or_insert_with(|| (*sample).clone());
+    }
+
+    let mut ordered = aggregated.into_values().collect::<Vec<_>>();
+    ordered.sort_by(|left, right| {
+        right
+            .cpu_percent
+            .partial_cmp(&left.cpu_percent)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| left.process_name.cmp(&right.process_name))
+    });
+
+    ordered
+        .into_iter()
+        .take(5)
+        .map(|sample| RankingEntry {
+            id: format!("cpu-{}-{}", sample.process_name, sample.pid),
+            label: format!("{} ({})", sample.process_name, sample.pid),
+            value_label: format!("{:.1} %", sample.cpu_percent),
+            reason: format!("窗口内记录到 {} 的 CPU 峰值样本。", sample.sample_reason),
+        })
+        .collect()
+}
+
+fn build_memory_ranking_entries(process_samples: &[PersistedProcessSample]) -> Vec<RankingEntry> {
+    let process_samples = preferred_rankable_samples(process_samples);
+    let mut aggregated = BTreeMap::<(String, u32), PersistedProcessSample>::new();
+    for sample in process_samples {
+        let key = (sample.process_name.clone(), sample.pid);
+        aggregated
+            .entry(key)
+            .and_modify(|current| {
+                if sample.rss_bytes > current.rss_bytes {
+                    *current = (*sample).clone();
+                }
+            })
+            .or_insert_with(|| (*sample).clone());
+    }
+
+    let mut ordered = aggregated.into_values().collect::<Vec<_>>();
+    ordered.sort_by(|left, right| {
+        right
+            .rss_bytes
+            .cmp(&left.rss_bytes)
+            .then_with(|| left.process_name.cmp(&right.process_name))
+    });
+
+    ordered
+        .into_iter()
+        .take(5)
+        .map(|sample| RankingEntry {
+            id: format!("memory-{}-{}", sample.process_name, sample.pid),
+            label: format!("{} ({})", sample.process_name, sample.pid),
+            value_label: format_bytes_as_gib(sample.rss_bytes),
+            reason: format!("窗口内记录到 {} 的内存峰值样本。", sample.sample_reason),
+        })
+        .collect()
+}
+
+fn format_bytes_as_gib(value: u64) -> String {
+    let gib = value as f64 / 1024_f64 / 1024_f64 / 1024_f64;
+    format!("{gib:.1} GiB")
+}
+
+fn preferred_rankable_samples(process_samples: &[PersistedProcessSample]) -> Vec<&PersistedProcessSample> {
+    if !process_samples
+        .iter()
+        .any(|sample| sample.has_window.is_some())
+    {
+        return process_samples.iter().collect();
+    }
+
+    process_samples
+        .iter()
+        .filter(|sample| sample.has_window == Some(true))
+        .collect()
+}
+
+fn append_lane_segment(
+    lanes: &mut BTreeMap<String, AppLane>,
+    id: String,
+    label: String,
+    kind: &str,
+    segment: Option<AppLaneSegment>,
+) {
+    let Some(segment) = segment else {
+        return;
+    };
+
+    lanes.entry(id.clone())
+        .and_modify(|lane| lane.segments.push(segment.clone()))
+        .or_insert(AppLane {
+            id,
+            label,
+            kind: kind.to_string(),
+            instance_count: if kind == "process" { Some(1) } else { None },
+            is_app_like: if kind == "focus" { Some(true) } else { None },
+            segments: vec![segment],
+        });
+}
+
+fn build_process_app_like_hints(
+    events: &[EventRecord],
+    process_samples: &[PersistedProcessSample],
+) -> BTreeMap<String, Option<bool>> {
+    let mut hints = BTreeMap::<String, Option<bool>>::new();
+
+    for sample in process_samples {
+        match sample.has_window {
+            Some(true) => {
+                hints.insert(sample.process_name.clone(), Some(true));
+            }
+            Some(false) => {
+                hints.entry(sample.process_name.clone()).or_insert(Some(false));
+            }
+            None => {}
+        }
+    }
+
+    for event in events {
+        if event.event_type == EventType::ForegroundWindowChanged
+            && event.pid != 0
+            && !is_placeholder_foreground_process_name(&event.process_name)
+        {
+            hints.insert(event.process_name.clone(), Some(true));
+        }
+    }
+
+    hints
+}
+
+fn is_placeholder_foreground_process_name(process_name: &str) -> bool {
+    process_name.trim().eq_ignore_ascii_case("foreground-window")
+}
+
+fn focus_display_label(event: &EventRecord) -> Option<String> {
+    let label = if event.details.trim().is_empty() {
+        event.process_name.trim().to_string()
+    } else {
+        event.details.trim().to_string()
+    };
+
+    let normalized = label.to_ascii_lowercase();
+    if label.is_empty()
+        || normalized == "foreground-window"
+        || normalized == "unsupported-non-windows"
+        || normalized == "unknown"
+    {
+        return None;
+    }
+
+    Some(label)
+}
+
+fn maybe_clip_segment(
+    bounds: &ReviewTimeBounds,
+    start_at_utc: &str,
+    end_at_utc: &str,
+    state: &str,
+) -> Option<AppLaneSegment> {
+    if end_at_utc < bounds.start_at_utc.as_str() || start_at_utc > bounds.end_at_utc.as_str() {
+        return None;
+    }
+
+    let clipped_start = if start_at_utc < bounds.start_at_utc.as_str() {
+        bounds.start_at_utc.clone()
+    } else {
+        start_at_utc.to_string()
+    };
+    let clipped_end = if end_at_utc > bounds.end_at_utc.as_str() {
+        bounds.end_at_utc.clone()
+    } else {
+        end_at_utc.to_string()
+    };
+
+    Some(AppLaneSegment {
+        id: format!("{clipped_start}-{clipped_end}-{state}"),
+        start_at_utc: clipped_start,
+        end_at_utc: clipped_end,
+        state: state.to_string(),
+    })
+}
+
+fn process_key(process_name: &str, pid: u32) -> String {
+    format!("{process_name}:{pid}")
+}
+
+fn distance_ms(left_utc: &str, right_utc: &str) -> i64 {
+    let left = chrono::DateTime::parse_from_rfc3339(left_utc)
+        .map(|value| value.timestamp_millis())
+        .unwrap_or_default();
+    let right = chrono::DateTime::parse_from_rfc3339(right_utc)
+        .map(|value| value.timestamp_millis())
+        .unwrap_or_default();
+    (left - right).abs()
+}
+
+fn describe_metric(metric_key: &str) -> (&'static str, &'static str) {
+    match metric_key {
+        "cpu.package.temp" | "raw.temperature.core_(tctl_tdie)" => ("CPU 温度", "温度"),
+        "gpu.package.power" | "raw.power.package" => ("GPU 功耗", "功耗"),
+        "cpu.effective_clock" => ("CPU 频率", "频率"),
+        _ => ("未知指标", "其他"),
+    }
+}
+
+fn normalize_metric_unit(metric_key: &str, unit: &str) -> String {
+    if unit != "Unknown" {
+        return unit.to_string();
+    }
+
+    if metric_key.contains("memory") {
+        return "GiB".to_string();
+    }
+
+    unit.to_string()
+}

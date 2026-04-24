@@ -13,6 +13,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo = "0.30"
 tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["cors"] }
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
@@ -38,6 +39,10 @@ name = "events_process_diff"
 path = "tests/events/process_diff.rs"
 
 [[test]]
+name = "events_process_resources"
+path = "tests/events/process_resources.rs"
+
+[[test]]
 name = "probe_bootstrap"
 path = "tests/probe/bootstrap.rs"
 
@@ -52,6 +57,10 @@ path = "tests/probe/status.rs"
 [[test]]
 name = "session_export"
 path = "tests/session/export.rs"
+
+[[test]]
+name = "session_review"
+path = "tests/session/review.rs"
 
 [[test]]
 name = "session_sqlite_persistence"

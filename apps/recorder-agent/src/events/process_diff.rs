@@ -2,33 +2,34 @@ use std::collections::BTreeMap;
 
 use pcuc_contracts::{EventRecord, EventType};
 
+use crate::events::process_watcher::ProcessSnapshot;
 use crate::session::models::make_event;
 
 pub fn diff_processes(
     timestamp_utc: &str,
-    previous: &BTreeMap<u32, String>,
-    current: &BTreeMap<u32, String>,
+    previous: &BTreeMap<u32, ProcessSnapshot>,
+    current: &BTreeMap<u32, ProcessSnapshot>,
 ) -> Vec<EventRecord> {
     let mut events = Vec::new();
 
-    for (pid, name) in previous {
+    for (pid, process) in previous {
         if !current.contains_key(pid) {
             events.push(make_event(
                 timestamp_utc,
                 EventType::ProcessExited,
-                name.clone(),
+                process.process_name.clone(),
                 *pid,
                 "process disappeared from snapshot".into(),
             ));
         }
     }
 
-    for (pid, name) in current {
+    for (pid, process) in current {
         if !previous.contains_key(pid) {
             events.push(make_event(
                 timestamp_utc,
                 EventType::ProcessStarted,
-                name.clone(),
+                process.process_name.clone(),
                 *pid,
                 "process appeared in snapshot".into(),
             ));

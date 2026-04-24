@@ -1,13 +1,191 @@
 use pcuc_contracts::{EventRecord, EventType, SessionSummary};
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct ReviewTimeRange {
+    pub start_at_utc: Option<String>,
+    pub end_at_utc: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReviewTimeBounds {
+    pub start_at_utc: String,
+    pub end_at_utc: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct PersistedMetricSample {
+pub struct ReviewMetricPoint {
     pub timestamp_utc: String,
-    pub metric_key: String,
-    pub metric_value: f64,
+    pub value: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ReviewMetricSeries {
+    pub key: String,
+    pub unit: String,
+    pub points: Vec<ReviewMetricPoint>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ReviewMetricSummary {
+    pub key: String,
+    pub unit: String,
+    pub display_label: String,
+    pub category_label: String,
+    pub latest_value: f64,
+    pub min_value: f64,
+    pub max_value: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ReviewOverview {
+    pub session_id: String,
+    pub probe_status: String,
+    pub end_reason: String,
+    pub started_at_utc: String,
+    pub ended_at_utc: Option<String>,
+    pub bounds: ReviewTimeBounds,
+    pub minimap_metric: Option<ReviewMetricSeries>,
+    pub metric_summaries: Vec<ReviewMetricSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ReviewMarker {
+    pub id: String,
+    pub kind: String,
+    pub label: String,
+    pub details: String,
+    pub process_name: String,
+    pub pid: Option<u32>,
+    pub timestamp_utc: String,
+    pub severity: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ReviewAnomalySpan {
+    pub id: String,
+    pub label: String,
+    pub start_at_utc: String,
+    pub end_at_utc: String,
+    pub severity: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ReviewWindow {
+    pub session_id: String,
+    pub bounds: ReviewTimeBounds,
+    pub metric_series: Vec<ReviewMetricSeries>,
+    pub metric_summaries: Vec<ReviewMetricSummary>,
+    pub markers: Vec<ReviewMarker>,
+    pub anomaly_spans: Vec<ReviewAnomalySpan>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AppLaneSegment {
+    pub id: String,
+    pub start_at_utc: String,
+    pub end_at_utc: String,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AppLane {
+    pub id: String,
+    pub label: String,
+    pub kind: String,
+    pub instance_count: Option<u32>,
+    pub is_app_like: Option<bool>,
+    pub segments: Vec<AppLaneSegment>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AppLaneCollection {
+    pub session_id: String,
+    pub bounds: ReviewTimeBounds,
+    pub lanes: Vec<AppLane>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RankingEntry {
+    pub id: String,
+    pub label: String,
+    pub value_label: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RankingGroup {
+    pub id: String,
+    pub title: String,
+    pub status: String,
+    pub empty_state: String,
+    pub entries: Vec<RankingEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RankingPanel {
+    pub session_id: String,
+    pub bounds: ReviewTimeBounds,
+    pub groups: Vec<RankingGroup>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AnalysisMetricSummary {
+    pub bounds: ReviewTimeBounds,
+    pub items: Vec<ReviewMetricSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AnalysisEvidenceRef {
+    pub id: String,
+    pub kind: String,
+    pub source: String,
+    pub label: String,
+    pub start_at_utc: Option<String>,
+    pub end_at_utc: Option<String>,
+    pub metric_key: Option<String>,
+    pub process_name: Option<String>,
+    pub pid: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AnalysisAnomalyCandidate {
+    pub id: String,
+    pub label: String,
+    pub severity: String,
+    pub start_at_utc: String,
+    pub end_at_utc: String,
+    pub evidence_ref_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AnalysisBundle {
+    pub session_summary: SessionSummary,
+    pub metric_summary: AnalysisMetricSummary,
+    pub anomaly_candidates: Vec<AnalysisAnomalyCandidate>,
+    pub evidence_refs: Vec<AnalysisEvidenceRef>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PersistedTelemetrySample {
+    pub timestamp_utc: String,
+    pub key: String,
+    pub value: f64,
     pub unit: String,
     pub quality_flag: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PersistedProcessSample {
+    pub timestamp_utc: String,
+    pub process_name: String,
+    pub pid: u32,
+    pub exe_path: Option<String>,
+    pub parent_pid: Option<u32>,
+    pub has_window: Option<bool>,
+    pub cpu_percent: f64,
+    pub rss_bytes: u64,
+    pub sample_reason: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -16,14 +194,23 @@ pub struct SessionTimeline {
     pub probe_status: String,
     pub end_reason: String,
     pub events: Vec<EventRecord>,
-    pub metric_samples: Vec<PersistedMetricSample>,
+    pub telemetry: Vec<PersistedTelemetrySample>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionTimelineResponse {
+    #[serde(flatten)]
+    pub timeline: SessionTimeline,
+    pub process_samples: Vec<PersistedProcessSample>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SessionExport {
     pub session: SessionSummary,
     pub events: Vec<EventRecord>,
-    pub metric_samples: Vec<PersistedMetricSample>,
+    pub telemetry: Vec<PersistedTelemetrySample>,
+    pub process_samples: Vec<PersistedProcessSample>,
+    pub analysis_bundle: AnalysisBundle,
 }
 
 pub fn make_event(
@@ -42,12 +229,17 @@ pub fn make_event(
     }
 }
 
-pub fn make_window_event(timestamp_utc: &str, title: String) -> EventRecord {
+pub fn make_window_event(
+    timestamp_utc: &str,
+    title: String,
+    process_name: Option<String>,
+    pid: Option<u32>,
+) -> EventRecord {
     make_event(
         timestamp_utc,
         EventType::ForegroundWindowChanged,
-        "foreground-window".into(),
-        0,
+        process_name.unwrap_or_else(|| "foreground-window".into()),
+        pid.unwrap_or(0),
         title,
     )
 }

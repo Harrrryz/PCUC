@@ -1,6 +1,6 @@
 use axum::{
     body::{to_bytes, Body},
-    http::Request,
+    http::{header, Request},
 };
 use recorder_agent::api::build_router;
 use recorder_agent::app::runtime_status::RecorderRuntimeStatus;
@@ -8,8 +8,9 @@ use recorder_agent::config::AppConfig;
 use recorder_agent::db::open_database;
 use recorder_agent::session::storage::{
     insert_event,
-    insert_metric_sample,
+    insert_process_sample,
     insert_session,
+    insert_telemetry_sample,
     mark_session_ended,
     update_session_probe_status,
 };
@@ -50,7 +51,7 @@ async fn timeline_endpoint_returns_session_data() {
         "manual launch",
     )
     .unwrap();
-    insert_metric_sample(
+    insert_telemetry_sample(
         &conn,
         "session-1",
         "2026-04-16T20:00:01Z",
@@ -58,6 +59,20 @@ async fn timeline_endpoint_returns_session_data() {
         67.5,
         "C",
         "fallback",
+    )
+    .unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:02Z",
+        "notepad.exe",
+        1234,
+        Some("C:/Windows/System32/notepad.exe"),
+        Some(500),
+        Some(true),
+        12.5,
+        67_108_864,
+        "top_cpu",
     )
     .unwrap();
     mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
@@ -84,8 +99,737 @@ async fn timeline_endpoint_returns_session_data() {
     assert_eq!(payload["probe_status"], "degraded");
     assert_eq!(payload["end_reason"], "completed");
     assert_eq!(payload["events"][0]["process_name"], "notepad.exe");
-    assert_eq!(payload["metric_samples"][0]["metric_key"], "cpu.package.temp");
-    assert_eq!(payload["metric_samples"][0]["quality_flag"], "fallback");
+    assert!(payload.get("metric_samples").is_none());
+    assert_eq!(payload["telemetry"][0]["key"], "cpu.package.temp");
+    assert_eq!(payload["telemetry"][0]["value"], 67.5);
+    assert_eq!(payload["telemetry"][0]["quality_flag"], "fallback");
+    assert_eq!(payload["process_samples"][0]["process_name"], "notepad.exe");
+    assert_eq!(payload["process_samples"][0]["pid"], 1234);
+    assert_eq!(payload["process_samples"][0]["has_window"], true);
+}
+
+#[tokio::test]
+async fn timeline_endpoint_reads_from_telemetry_table_when_present() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    update_session_probe_status(&conn, "session-1", "healthy").unwrap();
+    conn.execute(
+        "INSERT INTO telemetry(session_id, timestamp_utc, key, value, unit, quality_flag)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        (
+            "session-1",
+            "2026-04-16T20:00:01Z",
+            "cpu.package.temp",
+            67.5_f64,
+            "C",
+            "valid",
+        ),
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/timeline")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert!(payload.get("metric_samples").is_none());
+    assert_eq!(payload["telemetry"][0]["key"], "cpu.package.temp");
+    assert_eq!(payload["telemetry"][0]["value"], 67.5);
+    assert_eq!(payload["telemetry"][0]["quality_flag"], "valid");
+}
+
+#[tokio::test]
+async fn export_session_json_endpoint_returns_raw_and_analysis_bundle() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    update_session_probe_status(&conn, "session-1", "healthy").unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "ProcessStarted",
+        "notepad.exe",
+        1234,
+        "manual launch",
+    )
+    .unwrap();
+    insert_telemetry_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:02Z",
+        "cpu.package.temp",
+        67.5,
+        "C",
+        "valid",
+    )
+    .unwrap();
+    insert_telemetry_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:03Z",
+        "cpu.package.temp",
+        72.4,
+        "C",
+        "valid",
+    )
+    .unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:04Z",
+        "notepad.exe",
+        1234,
+        Some("C:/Windows/System32/notepad.exe"),
+        Some(500),
+        Some(true),
+        12.5,
+        67_108_864,
+        "top_cpu",
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/export-session-json")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/json"
+    );
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["session"]["session_id"], "session-1");
+    assert!(payload.get("metric_samples").is_none());
+    assert_eq!(payload["telemetry"][0]["key"], "cpu.package.temp");
+    assert_eq!(payload["process_samples"][0]["process_name"], "notepad.exe");
+    assert_eq!(payload["analysis_bundle"]["session_summary"]["session_id"], "session-1");
+    assert_eq!(
+        payload["analysis_bundle"]["anomaly_candidates"][0]["label"],
+        "CPU 温度 抬升"
+    );
+}
+
+#[tokio::test]
+async fn review_overview_endpoint_returns_workspace_overview() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    update_session_probe_status(&conn, "session-1", "healthy").unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "ProcessStarted",
+        "R23.exe",
+        1001,
+        "manual launch",
+    )
+    .unwrap();
+    insert_telemetry_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:02Z",
+        "cpu.package.temp",
+        67.5,
+        "C",
+        "valid",
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/review-overview")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["session_id"], "session-1");
+    assert_eq!(payload["bounds"]["start_at_utc"], "2026-04-16T20:00:00Z");
+    assert_eq!(payload["bounds"]["end_at_utc"], "2026-04-16T20:05:00Z");
+    assert_eq!(payload["minimap_metric"]["key"], "cpu.package.temp");
+}
+
+#[tokio::test]
+async fn review_window_endpoint_returns_visible_markers_and_anomalies() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    update_session_probe_status(&conn, "session-1", "healthy").unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "ProcessStarted",
+        "R23.exe",
+        1001,
+        "manual launch",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:15Z",
+        "ForegroundWindowChanged",
+        "foreground-window",
+        0,
+        "Cinebench R23",
+    )
+    .unwrap();
+    insert_telemetry_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:02Z",
+        "cpu.package.temp",
+        65.2,
+        "C",
+        "valid",
+    )
+    .unwrap();
+    insert_telemetry_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:12Z",
+        "cpu.package.temp",
+        68.4,
+        "C",
+        "valid",
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/review-window?start_at_utc=2026-04-16T20:00:00Z&end_at_utc=2026-04-16T20:01:00Z")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["bounds"]["end_at_utc"], "2026-04-16T20:01:00Z");
+    assert_eq!(payload["markers"][0]["kind"], "start");
+    assert_eq!(payload["markers"][1]["label"], "Cinebench R23");
+    assert_eq!(payload["anomaly_spans"][0]["label"], "CPU 温度 抬升");
+}
+
+#[tokio::test]
+async fn app_lanes_endpoint_returns_process_and_focus_lanes() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "ProcessStarted",
+        "R23.exe",
+        1001,
+        "manual launch",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:15Z",
+        "ForegroundWindowChanged",
+        "foreground-window",
+        0,
+        "Cinebench R23",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:01:40Z",
+        "ProcessExited",
+        "R23.exe",
+        1001,
+        "manual exit",
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/app-lanes")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["lanes"][0]["label"], "Cinebench R23");
+    assert_eq!(payload["lanes"][0]["kind"], "focus");
+    assert_eq!(payload["lanes"][1]["label"], "R23.exe");
+}
+
+#[tokio::test]
+async fn app_lanes_endpoint_groups_same_app_instances_and_omits_placeholder_focus_lanes() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "ProcessStarted",
+        "chrome.exe",
+        2001,
+        "tab a",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:03Z",
+        "ProcessStarted",
+        "chrome.exe",
+        2002,
+        "tab b",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:10Z",
+        "ForegroundWindowChanged",
+        "foreground-window",
+        0,
+        "unsupported-non-windows",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:30Z",
+        "ProcessExited",
+        "chrome.exe",
+        2001,
+        "tab a closed",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:45Z",
+        "ProcessExited",
+        "chrome.exe",
+        2002,
+        "tab b closed",
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/app-lanes")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["lanes"].as_array().unwrap().len(), 1);
+    assert_eq!(payload["lanes"][0]["label"], "chrome.exe");
+    assert_eq!(payload["lanes"][0]["kind"], "process");
+    assert_eq!(payload["lanes"][0]["instance_count"], 2);
+    assert_eq!(payload["lanes"][0]["segments"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn app_lanes_endpoint_marks_app_like_lanes_from_windowed_samples_and_foreground_identity() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "ProcessStarted",
+        "chrome.exe",
+        2001,
+        "tab a",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:02Z",
+        "ProcessStarted",
+        "service-host.exe",
+        3001,
+        "background task",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:10Z",
+        "ForegroundWindowChanged",
+        "chrome.exe",
+        2001,
+        "Chrome",
+    )
+    .unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:05Z",
+        "chrome.exe",
+        2001,
+        Some("C:/Program Files/Google/Chrome/chrome.exe"),
+        Some(501),
+        Some(true),
+        41.5,
+        805_306_368,
+        "top_cpu",
+    )
+    .unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:06Z",
+        "service-host.exe",
+        3001,
+        Some("C:/Windows/System32/service-host.exe"),
+        Some(4),
+        Some(false),
+        12.0,
+        268_435_456,
+        "top_memory",
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/app-lanes")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["lanes"][0]["label"], "Chrome");
+    assert_eq!(payload["lanes"][0]["is_app_like"], true);
+    assert_eq!(payload["lanes"][1]["label"], "chrome.exe");
+    assert_eq!(payload["lanes"][1]["is_app_like"], true);
+    assert_eq!(payload["lanes"][2]["label"], "service-host.exe");
+    assert_eq!(payload["lanes"][2]["is_app_like"], false);
+}
+#[tokio::test]
+async fn rankings_endpoint_returns_honest_group_statuses() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "ProcessStarted",
+        "R23.exe",
+        1001,
+        "manual launch",
+    )
+    .unwrap();
+    insert_telemetry_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:02Z",
+        "cpu.package.temp",
+        65.2,
+        "C",
+        "valid",
+    )
+    .unwrap();
+    insert_telemetry_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:12Z",
+        "cpu.package.temp",
+        68.4,
+        "C",
+        "valid",
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/rankings")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["groups"][0]["id"], "cpu");
+    assert_eq!(payload["groups"][0]["status"], "insufficient_data");
+    assert_eq!(payload["groups"][2]["id"], "thermal");
+    assert_eq!(payload["groups"][2]["status"], "available");
+    assert_eq!(payload["groups"][2]["entries"][0]["label"], "R23.exe");
+}
+
+#[tokio::test]
+async fn rankings_endpoint_returns_cpu_and_memory_groups_when_process_samples_exist() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:05Z",
+        "R23.exe",
+        1001,
+        Some("C:/Bench/R23.exe"),
+        Some(500),
+        Some(true),
+        74.8,
+        536_870_912,
+        "top_cpu",
+    )
+    .unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:08Z",
+        "chrome.exe",
+        2222,
+        Some("C:/Program Files/Google/Chrome/chrome.exe"),
+        Some(501),
+        Some(true),
+        8.5,
+        1_073_741_824,
+        "top_memory",
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/rankings")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["groups"][0]["status"], "available");
+    assert_eq!(payload["groups"][0]["entries"][0]["label"], "R23.exe (1001)");
+    assert_eq!(payload["groups"][0]["entries"][0]["value_label"], "74.8 %");
+    assert_eq!(payload["groups"][1]["status"], "available");
+    assert_eq!(payload["groups"][1]["entries"][0]["label"], "chrome.exe (2222)");
+    assert_eq!(payload["groups"][1]["entries"][0]["value_label"], "1.0 GiB");
+}
+
+#[tokio::test]
+async fn rankings_endpoint_reads_from_process_samples_table_when_present() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    conn.execute(
+        "INSERT INTO process_samples(
+            session_id,
+            timestamp_utc,
+            process_name,
+            pid,
+            exe_path,
+            parent_pid,
+            has_window,
+            cpu_percent,
+            rss_bytes,
+            sample_reason
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        (
+            "session-1",
+            "2026-04-16T20:00:05Z",
+            "R23.exe",
+            1001_u32,
+            Some("C:/Bench/R23.exe"),
+            Some(500_u32),
+            Some(true),
+            74.8_f64,
+            536_870_912_u64,
+            "top_cpu",
+        ),
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/rankings")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["groups"][0]["status"], "available");
+    assert_eq!(payload["groups"][0]["entries"][0]["label"], "R23.exe (1001)");
+}
+
+#[tokio::test]
+async fn rankings_endpoint_prefers_windowed_process_samples_when_window_hints_exist() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:05Z",
+        "service-host.exe",
+        3001,
+        Some("C:/Windows/System32/service-host.exe"),
+        Some(4),
+        Some(false),
+        92.0,
+        2_147_483_648,
+        "top_cpu,top_memory",
+    )
+    .unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:06Z",
+        "chrome.exe",
+        2222,
+        Some("C:/Program Files/Google/Chrome/chrome.exe"),
+        Some(501),
+        Some(true),
+        41.5,
+        805_306_368,
+        "top_cpu,top_memory",
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/rankings")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["groups"][0]["status"], "available");
+    assert_eq!(payload["groups"][0]["entries"][0]["label"], "chrome.exe (2222)");
+    assert_eq!(payload["groups"][1]["status"], "available");
+    assert_eq!(payload["groups"][1]["entries"][0]["label"], "chrome.exe (2222)");
 }
 
 #[tokio::test]
@@ -115,7 +859,29 @@ async fn sessions_endpoint_returns_probe_status_and_end_reason() {
 }
 
 #[tokio::test]
-async fn status_endpoint_returns_sampling_config_and_data_source_statuses() {
+async fn sessions_endpoint_allows_cross_origin_readonly_ui_requests() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(Request::builder().uri("/sessions").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(),
+        "*"
+    );
+}
+
+#[tokio::test]
+async fn status_endpoint_returns_sampling_config_runtime_truth_and_data_source_statuses() {
     let file = NamedTempFile::new().unwrap();
     let config = AppConfig::from_args([
         "recorder-agent",
@@ -139,7 +905,24 @@ async fn status_endpoint_returns_sampling_config_and_data_source_statuses() {
     assert_eq!(payload["sampling"]["poll_interval_ms"], 750);
     assert_eq!(payload["sampling"]["probe_enabled"], true);
     assert_eq!(payload["sampling"]["probe_interval_ms"], 1250);
+    assert_eq!(payload["runtime"]["host_os"], std::env::consts::OS);
+    assert_eq!(payload["runtime"]["host_is_windows"], cfg!(windows));
+    assert_eq!(
+        payload["runtime"]["capture_mode"],
+        if cfg!(windows) {
+            "windows-host"
+        } else {
+            "non-windows-preview"
+        }
+    );
+    assert_eq!(
+        payload["runtime"]["foreground_window_support"],
+        if cfg!(windows) { "native" } else { "degraded" }
+    );
     assert_eq!(payload["data_sources"]["process_events"], "healthy");
-    assert_eq!(payload["data_sources"]["foreground_window"], "healthy");
+    assert_eq!(
+        payload["data_sources"]["foreground_window"],
+        if cfg!(windows) { "healthy" } else { "degraded" }
+    );
     assert_eq!(payload["data_sources"]["hardware_probe"], "unknown");
 }

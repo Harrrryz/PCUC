@@ -16,12 +16,26 @@ CREATE TABLE IF NOT EXISTS events (
   details TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS metric_samples (
+CREATE TABLE IF NOT EXISTS telemetry (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   session_id TEXT NOT NULL,
   timestamp_utc TEXT NOT NULL,
-  metric_key TEXT NOT NULL,
-  metric_value REAL NOT NULL,
+  key TEXT NOT NULL,
+  value REAL NOT NULL,
   unit TEXT NOT NULL,
   quality_flag TEXT NOT NULL DEFAULT 'valid'
+);
+
+CREATE TABLE IF NOT EXISTS process_samples (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL,
+  timestamp_utc TEXT NOT NULL,
+  process_name TEXT NOT NULL,
+  pid INTEGER NOT NULL,
+  exe_path TEXT,
+  parent_pid INTEGER,
+  has_window INTEGER,
+  cpu_percent REAL NOT NULL,
+  rss_bytes INTEGER NOT NULL,
+  sample_reason TEXT NOT NULL
 );

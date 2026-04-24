@@ -1,0 +1,483 @@
+use recorder_agent::session::{
+    models::{make_session_summary, PersistedProcessSample, PersistedTelemetrySample, SessionTimeline},
+    review::{
+        build_analysis_bundle,
+        build_app_lane_collection,
+        build_ranking_panel,
+        build_review_overview,
+        build_review_window,
+        ReviewTimeRange,
+    },
+};
+use pcuc_contracts::{EventRecord, EventType};
+
+fn sample_timeline() -> SessionTimeline {
+    SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "R23.exe".to_string(),
+                pid: 1001,
+                details: "manual launch".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:15Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "foreground-window".to_string(),
+                pid: 0,
+                details: "Cinebench R23".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:45Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "foreground-window".to_string(),
+                pid: 0,
+                details: "桌面".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:01:40Z".to_string(),
+                event_type: EventType::ProcessExited,
+                process_name: "R23.exe".to_string(),
+                pid: 1001,
+                details: "manual exit".to_string(),
+            },
+        ],
+        telemetry: vec![
+            PersistedTelemetrySample {
+                timestamp_utc: "2026-04-16T20:00:02Z".to_string(),
+                key: "cpu.package.temp".to_string(),
+                value: 65.2,
+                unit: "C".to_string(),
+                quality_flag: "valid".to_string(),
+            },
+            PersistedTelemetrySample {
+                timestamp_utc: "2026-04-16T20:00:12Z".to_string(),
+                key: "cpu.package.temp".to_string(),
+                value: 68.4,
+                unit: "C".to_string(),
+                quality_flag: "valid".to_string(),
+            },
+            PersistedTelemetrySample {
+                timestamp_utc: "2026-04-16T20:00:22Z".to_string(),
+                key: "gpu.package.power".to_string(),
+                value: 112.6,
+                unit: "W".to_string(),
+                quality_flag: "valid".to_string(),
+            },
+        ],
+    }
+}
+
+fn sample_session() -> pcuc_contracts::SessionSummary {
+    make_session_summary(
+        "session-1".to_string(),
+        "2026-04-16T20:00:00Z".to_string(),
+        Some("2026-04-16T20:02:00Z".to_string()),
+        "healthy".to_string(),
+        "completed".to_string(),
+    )
+}
+
+fn sample_process_samples() -> Vec<PersistedProcessSample> {
+    vec![
+        PersistedProcessSample {
+            timestamp_utc: "2026-04-16T20:00:05Z".to_string(),
+            process_name: "R23.exe".to_string(),
+            pid: 1001,
+            exe_path: Some("C:/Bench/R23.exe".to_string()),
+            parent_pid: Some(500),
+            has_window: Some(true),
+            cpu_percent: 74.8,
+            rss_bytes: 536_870_912,
+            sample_reason: "top_cpu".to_string(),
+        },
+        PersistedProcessSample {
+            timestamp_utc: "2026-04-16T20:00:08Z".to_string(),
+            process_name: "chrome.exe".to_string(),
+            pid: 2222,
+            exe_path: Some("C:/Program Files/Google/Chrome/chrome.exe".to_string()),
+            parent_pid: Some(501),
+            has_window: Some(true),
+            cpu_percent: 8.5,
+            rss_bytes: 1_073_741_824,
+            sample_reason: "top_memory".to_string(),
+        },
+    ]
+}
+
+#[test]
+fn builds_review_overview_from_existing_timeline_data() {
+    let overview = build_review_overview(&sample_session(), &sample_timeline());
+
+    assert_eq!(overview.session_id, "session-1");
+    assert_eq!(overview.bounds.start_at_utc, "2026-04-16T20:00:00Z");
+    assert_eq!(overview.bounds.end_at_utc, "2026-04-16T20:02:00Z");
+    assert_eq!(
+        overview.minimap_metric.as_ref().map(|metric| metric.key.as_str()),
+        Some("cpu.package.temp")
+    );
+    assert!(overview
+        .metric_summaries
+        .iter()
+        .any(|summary| summary.key == "gpu.package.power"));
+}
+
+#[test]
+fn builds_review_window_with_visible_metrics_markers_and_anomaly_spans() {
+    let window = build_review_window(
+        &sample_session(),
+        &sample_timeline(),
+        &ReviewTimeRange {
+            start_at_utc: Some("2026-04-16T20:00:00Z".to_string()),
+            end_at_utc: Some("2026-04-16T20:01:00Z".to_string()),
+        },
+    );
+
+    assert_eq!(window.bounds.start_at_utc, "2026-04-16T20:00:00Z");
+    assert_eq!(window.bounds.end_at_utc, "2026-04-16T20:01:00Z");
+    assert_eq!(window.markers.len(), 3);
+    assert_eq!(window.markers[0].kind, "start");
+    assert_eq!(window.markers[0].label, "R23.exe 启动");
+    assert_eq!(window.markers[1].kind, "focus");
+    assert_eq!(window.markers[1].label, "Cinebench R23");
+    assert_eq!(window.anomaly_spans.len(), 1);
+    assert_eq!(window.anomaly_spans[0].label, "CPU 温度 抬升");
+}
+
+#[test]
+fn builds_analysis_bundle_from_current_review_projection() {
+    let session = sample_session();
+    let timeline = sample_timeline();
+    let overview = build_review_overview(&session, &timeline);
+    let window = build_review_window(&session, &timeline, &ReviewTimeRange::default());
+    let app_lanes = build_app_lane_collection(
+        &session,
+        &timeline,
+        &sample_process_samples(),
+        &ReviewTimeRange::default(),
+    );
+    let rankings = build_ranking_panel(
+        &session,
+        &timeline,
+        &sample_process_samples(),
+        &ReviewTimeRange::default(),
+    );
+
+    let bundle = build_analysis_bundle(&session, &overview, &window, &app_lanes, &rankings);
+
+    assert_eq!(bundle.session_summary.session_id, "session-1");
+    assert_eq!(bundle.metric_summary.items[0].key, "cpu.package.temp");
+    assert_eq!(bundle.anomaly_candidates[0].label, "CPU 温度 抬升");
+    assert!(bundle
+        .anomaly_candidates[0]
+        .evidence_ref_ids
+        .contains(&"metric-summary:cpu.package.temp".to_string()));
+    assert!(bundle
+        .evidence_refs
+        .iter()
+        .any(|reference| reference.kind == "marker" && reference.label == "R23.exe 启动"));
+}
+
+#[test]
+fn builds_review_window_omits_placeholder_focus_markers_from_default_track() {
+    let session = sample_session();
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "chrome.exe".to_string(),
+                pid: 2001,
+                details: "manual launch".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:10Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "foreground-window".to_string(),
+                pid: 0,
+                details: "unsupported-non-windows".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:20Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "foreground-window".to_string(),
+                pid: 0,
+                details: "Chrome".to_string(),
+            },
+        ],
+        telemetry: vec![],
+    };
+
+    let window = build_review_window(&session, &timeline, &ReviewTimeRange::default());
+
+    assert_eq!(window.markers.len(), 2);
+    assert_eq!(window.markers[0].label, "chrome.exe 启动");
+    assert_eq!(window.markers[1].kind, "focus");
+    assert_eq!(window.markers[1].label, "Chrome");
+    assert!(window
+        .markers
+        .iter()
+        .all(|marker| marker.label != "unsupported-non-windows"));
+}
+
+#[test]
+fn builds_app_lanes_from_process_and_focus_segments() {
+    let lanes = build_app_lane_collection(
+        &sample_session(),
+        &sample_timeline(),
+        &sample_process_samples(),
+        &ReviewTimeRange::default(),
+    );
+
+    let process_lane = lanes
+        .lanes
+        .iter()
+        .find(|lane| lane.label == "R23.exe")
+        .expect("expected process lane");
+    assert_eq!(process_lane.kind, "process");
+    assert_eq!(process_lane.segments.len(), 1);
+    assert_eq!(process_lane.segments[0].state, "background");
+    assert_eq!(process_lane.segments[0].start_at_utc, "2026-04-16T20:00:01Z");
+    assert_eq!(process_lane.segments[0].end_at_utc, "2026-04-16T20:01:40Z");
+
+    let focus_lane = lanes
+        .lanes
+        .iter()
+        .find(|lane| lane.label == "Cinebench R23")
+        .expect("expected focus lane");
+    assert_eq!(focus_lane.kind, "focus");
+    assert_eq!(focus_lane.segments[0].state, "in_focus");
+    assert_eq!(focus_lane.segments[0].start_at_utc, "2026-04-16T20:00:15Z");
+    assert_eq!(focus_lane.segments[0].end_at_utc, "2026-04-16T20:00:45Z");
+}
+
+#[test]
+fn builds_app_lanes_by_grouping_same_app_instances_and_omitting_placeholder_focus_lanes() {
+    let session = sample_session();
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "chrome.exe".to_string(),
+                pid: 2001,
+                details: "tab a".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:03Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "chrome.exe".to_string(),
+                pid: 2002,
+                details: "tab b".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:10Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "foreground-window".to_string(),
+                pid: 0,
+                details: "unsupported-non-windows".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:30Z".to_string(),
+                event_type: EventType::ProcessExited,
+                process_name: "chrome.exe".to_string(),
+                pid: 2001,
+                details: "tab a closed".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:45Z".to_string(),
+                event_type: EventType::ProcessExited,
+                process_name: "chrome.exe".to_string(),
+                pid: 2002,
+                details: "tab b closed".to_string(),
+            },
+        ],
+        telemetry: vec![],
+    };
+
+    let lanes = build_app_lane_collection(&session, &timeline, &[], &ReviewTimeRange::default());
+
+    assert_eq!(lanes.lanes.len(), 1);
+    assert_eq!(lanes.lanes[0].label, "chrome.exe");
+    assert_eq!(lanes.lanes[0].kind, "process");
+    assert_eq!(lanes.lanes[0].segments.len(), 2);
+    assert!(lanes
+        .lanes
+        .iter()
+        .all(|lane| lane.label != "unsupported-non-windows"));
+}
+
+#[test]
+fn builds_app_lanes_with_app_like_hints_from_windowed_samples_and_foreground_identity() {
+    let session = sample_session();
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "chrome.exe".to_string(),
+                pid: 2001,
+                details: "tab a".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:02Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "service-host.exe".to_string(),
+                pid: 3001,
+                details: "background task".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:10Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "chrome.exe".to_string(),
+                pid: 2001,
+                details: "Chrome".to_string(),
+            },
+        ],
+        telemetry: vec![],
+    };
+    let process_samples = vec![
+        PersistedProcessSample {
+            timestamp_utc: "2026-04-16T20:00:05Z".to_string(),
+            process_name: "chrome.exe".to_string(),
+            pid: 2001,
+            exe_path: Some("C:/Program Files/Google/Chrome/chrome.exe".to_string()),
+            parent_pid: Some(501),
+            has_window: Some(true),
+            cpu_percent: 41.5,
+            rss_bytes: 805_306_368,
+            sample_reason: "top_cpu".to_string(),
+        },
+        PersistedProcessSample {
+            timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
+            process_name: "service-host.exe".to_string(),
+            pid: 3001,
+            exe_path: Some("C:/Windows/System32/service-host.exe".to_string()),
+            parent_pid: Some(4),
+            has_window: Some(false),
+            cpu_percent: 12.0,
+            rss_bytes: 268_435_456,
+            sample_reason: "top_memory".to_string(),
+        },
+    ];
+
+    let lanes = build_app_lane_collection(
+        &session,
+        &timeline,
+        &process_samples,
+        &ReviewTimeRange::default(),
+    );
+
+    let chrome_lane = lanes
+        .lanes
+        .iter()
+        .find(|lane| lane.label == "chrome.exe")
+        .expect("chrome lane");
+    assert_eq!(chrome_lane.is_app_like, Some(true));
+
+    let service_lane = lanes
+        .lanes
+        .iter()
+        .find(|lane| lane.label == "service-host.exe")
+        .expect("service lane");
+    assert_eq!(service_lane.is_app_like, Some(false));
+
+    let focus_lane = lanes
+        .lanes
+        .iter()
+        .find(|lane| lane.label == "Chrome")
+        .expect("focus lane");
+    assert_eq!(focus_lane.is_app_like, Some(true));
+}
+
+#[test]
+fn builds_rankings_with_honest_insufficient_data_states() {
+    let rankings = build_ranking_panel(
+        &sample_session(),
+        &sample_timeline(),
+        &[],
+        &ReviewTimeRange::default(),
+    );
+
+    assert_eq!(rankings.groups.len(), 4);
+    assert_eq!(rankings.groups[0].id, "cpu");
+    assert_eq!(rankings.groups[0].status, "insufficient_data");
+    assert_eq!(rankings.groups[1].id, "memory");
+    assert_eq!(rankings.groups[1].status, "insufficient_data");
+    assert_eq!(rankings.groups[2].id, "thermal");
+    assert_eq!(rankings.groups[2].status, "available");
+    assert_eq!(rankings.groups[2].entries[0].label, "R23.exe");
+    assert_eq!(rankings.groups[3].id, "frequency");
+    assert_eq!(rankings.groups[3].status, "insufficient_data");
+}
+
+#[test]
+fn builds_rankings_from_process_samples_when_available() {
+    let rankings = build_ranking_panel(
+        &sample_session(),
+        &sample_timeline(),
+        &sample_process_samples(),
+        &ReviewTimeRange::default(),
+    );
+
+    assert_eq!(rankings.groups[0].id, "cpu");
+    assert_eq!(rankings.groups[0].status, "available");
+    assert_eq!(rankings.groups[0].entries[0].label, "R23.exe (1001)");
+    assert_eq!(rankings.groups[0].entries[0].value_label, "74.8 %");
+
+    assert_eq!(rankings.groups[1].id, "memory");
+    assert_eq!(rankings.groups[1].status, "available");
+    assert_eq!(rankings.groups[1].entries[0].label, "chrome.exe (2222)");
+    assert_eq!(rankings.groups[1].entries[0].value_label, "1.0 GiB");
+}
+
+#[test]
+fn builds_rankings_by_preferring_windowed_processes_when_window_hints_exist() {
+    let rankings = build_ranking_panel(
+        &sample_session(),
+        &sample_timeline(),
+        &[
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:00:05Z".to_string(),
+                process_name: "service-host.exe".to_string(),
+                pid: 3001,
+                exe_path: Some("C:/Windows/System32/service-host.exe".to_string()),
+                parent_pid: Some(4),
+                has_window: Some(false),
+                cpu_percent: 92.0,
+                rss_bytes: 2_147_483_648,
+                sample_reason: "top_cpu,top_memory".to_string(),
+            },
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
+                process_name: "chrome.exe".to_string(),
+                pid: 2222,
+                exe_path: Some("C:/Program Files/Google/Chrome/chrome.exe".to_string()),
+                parent_pid: Some(501),
+                has_window: Some(true),
+                cpu_percent: 41.5,
+                rss_bytes: 805_306_368,
+                sample_reason: "top_cpu,top_memory".to_string(),
+            },
+        ],
+        &ReviewTimeRange::default(),
+    );
+
+    assert_eq!(rankings.groups[0].status, "available");
+    assert_eq!(rankings.groups[0].entries[0].label, "chrome.exe (2222)");
+    assert_eq!(rankings.groups[1].status, "available");
+    assert_eq!(rankings.groups[1].entries[0].label, "chrome.exe (2222)");
+}

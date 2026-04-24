@@ -21,8 +21,8 @@ use crate::{
     db::open_database,
     events::{
         process_diff::diff_processes,
-        process_watcher::take_process_snapshot,
-        window_watcher::current_window_title,
+        process_watcher::{select_process_samples, take_process_snapshot, ProcessSnapshot},
+        window_watcher::{current_foreground_window, ForegroundWindowSnapshot},
     },
     probe::{
         bootstrap::{self as probe_bootstrap, SystemAmdSdkBootstrapRunner},
@@ -33,7 +33,8 @@ use crate::{
         models::make_window_event,
         storage::{
             insert_event,
-            insert_metric_sample,
+            insert_process_sample,
+            insert_telemetry_sample,
             insert_session,
             mark_session_ended,
             recover_incomplete_sessions,
@@ -42,6 +43,8 @@ use crate::{
     },
     support::logging::{log_error, log_info, log_warn},
 };
+
+const PROCESS_RESOURCE_TOP_N: usize = 5;
 
 pub async fn run(config: AppConfig) -> anyhow::Result<()> {
     let db_path = PathBuf::from(&config.db_path);
@@ -109,7 +112,7 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
 
     let mut system = System::new_all();
     let mut previous = BTreeMap::new();
-    let mut last_window_title = String::new();
+    let mut last_foreground_window = None::<ForegroundWindowSnapshot>;
 
     loop {
         tokio::select! {
@@ -142,7 +145,7 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
 
                         for sample in envelope.samples {
                             probe_sample_count += 1;
-                            insert_metric_sample(
+                            insert_telemetry_sample(
                                 &conn,
                                 &session_id,
                                 &envelope.timestamp_utc,
@@ -189,16 +192,39 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
                     }
                 }
 
-                let title = current_window_title();
-                if title != last_window_title {
-                    let event = make_window_event(&now, title.clone());
+                let foreground_window = current_foreground_window();
+                if last_foreground_window.as_ref() != Some(&foreground_window) {
+                    let event = build_foreground_window_event(&now, &foreground_window, &current);
                     persist_event(&conn, &session_id, &event)?;
 
                     if config.print_events {
-                        log_info("window", &format!("foreground window changed: {title}"));
+                        log_info(
+                            "window",
+                            &format!("foreground window changed: {}", foreground_window.title),
+                        );
                     }
 
-                    last_window_title = title;
+                    last_foreground_window = Some(foreground_window);
+                }
+
+                for sample in select_process_samples(
+                    &current,
+                    PROCESS_RESOURCE_TOP_N,
+                    PROCESS_RESOURCE_TOP_N,
+                ) {
+                    insert_process_sample(
+                        &conn,
+                        &session_id,
+                        &now,
+                        &sample.process_name,
+                        sample.pid,
+                        sample.exe_path.as_deref(),
+                        sample.parent_pid,
+                        sample.has_window,
+                        sample.cpu_percent,
+                        sample.rss_bytes,
+                        &sample.sample_reason,
+                    )?;
                 }
 
                 previous = current;
@@ -230,6 +256,30 @@ fn persist_event(
         &event.details,
     )
     .with_context(|| format!("failed to persist event for pid {}", event.pid))
+}
+
+fn build_foreground_window_event(
+    timestamp_utc: &str,
+    foreground_window: &ForegroundWindowSnapshot,
+    process_snapshot: &BTreeMap<u32, ProcessSnapshot>,
+) -> pcuc_contracts::EventRecord {
+    make_window_event(
+        timestamp_utc,
+        foreground_window.title.clone(),
+        resolve_foreground_process_name(process_snapshot, foreground_window.pid),
+        foreground_window.pid,
+    )
+}
+
+fn resolve_foreground_process_name(
+    process_snapshot: &BTreeMap<u32, ProcessSnapshot>,
+    pid: Option<u32>,
+) -> Option<String> {
+    pid.and_then(|value| {
+        process_snapshot
+            .get(&value)
+            .map(|process| process.process_name.clone())
+    })
 }
 
 enum ProbeTaskEvent {
