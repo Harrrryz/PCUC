@@ -228,6 +228,52 @@ fn builds_review_window_omits_placeholder_focus_markers_from_default_track() {
 }
 
 #[test]
+fn builds_review_window_filters_shell_overlays_and_normalizes_focus_markers_to_process_identity() {
+    let session = sample_session();
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:10Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "explorer.exe".to_string(),
+                pid: 100,
+                details: "任务切换".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:20Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "Code.exe".to_string(),
+                pid: 200,
+                details: "timeline.json - PCUC - Visual Studio Code".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:30Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "AppleMusic.exe".to_string(),
+                pid: 300,
+                details: "Apple Music".to_string(),
+            },
+        ],
+        telemetry: vec![],
+    };
+
+    let window = build_review_window(&session, &timeline, &ReviewTimeRange::default());
+
+    assert_eq!(window.markers.len(), 2);
+    assert_eq!(window.markers[0].label, "Code.exe");
+    assert_eq!(window.markers[1].label, "AppleMusic.exe");
+    assert!(window.markers.iter().all(|marker| marker.label != "任务切换"));
+    assert!(window
+        .markers
+        .iter()
+        .all(|marker| marker.label != "timeline.json - PCUC - Visual Studio Code"));
+    assert!(window.markers.iter().all(|marker| marker.label != "Apple Music"));
+}
+
+#[test]
 fn builds_app_lanes_from_process_and_focus_segments() {
     let lanes = build_app_lane_collection(
         &sample_session(),
@@ -398,9 +444,133 @@ fn builds_app_lanes_with_app_like_hints_from_windowed_samples_and_foreground_ide
     let focus_lane = lanes
         .lanes
         .iter()
-        .find(|lane| lane.label == "Chrome")
+        .find(|lane| lane.label == "chrome.exe")
         .expect("focus lane");
     assert_eq!(focus_lane.is_app_like, Some(true));
+}
+
+#[test]
+fn builds_app_lanes_only_marks_focus_lanes_app_like_with_real_process_identity() {
+    let session = sample_session();
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:10Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "foreground-window".to_string(),
+                pid: 0,
+                details: "Cinebench R23".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:20Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "chrome.exe".to_string(),
+                pid: 2001,
+                details: "Chrome".to_string(),
+            },
+        ],
+        telemetry: vec![],
+    };
+
+    let lanes = build_app_lane_collection(&session, &timeline, &[], &ReviewTimeRange::default());
+
+    let placeholder_focus_lane = lanes
+        .lanes
+        .iter()
+        .find(|lane| lane.label == "Cinebench R23")
+        .expect("placeholder focus lane");
+    assert_eq!(placeholder_focus_lane.kind, "focus");
+    assert_eq!(placeholder_focus_lane.is_app_like, None);
+
+    let resolved_focus_lane = lanes
+        .lanes
+        .iter()
+        .find(|lane| lane.label == "chrome.exe")
+        .expect("resolved focus lane");
+    assert_eq!(resolved_focus_lane.kind, "focus");
+    assert_eq!(resolved_focus_lane.is_app_like, Some(true));
+
+    assert!(lanes.lanes.iter().all(|lane| lane.label != "Chrome"));
+}
+
+#[test]
+fn builds_app_lanes_filters_shell_overlays_and_title_noise_from_focus_lanes() {
+    let session = sample_session();
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:10Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "explorer.exe".to_string(),
+                pid: 100,
+                details: "任务切换".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:12Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "explorer.exe".to_string(),
+                pid: 100,
+                details: "Task Switching".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:14Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "explorer.exe".to_string(),
+                pid: 100,
+                details: "Alt-Tab".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:20Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "Code.exe".to_string(),
+                pid: 200,
+                details: "timeline.json - PCUC - Visual Studio Code".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:30Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "WindowsTerminal.exe".to_string(),
+                pid: 300,
+                details: "PCUC".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:40Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "AppleMusic.exe".to_string(),
+                pid: 400,
+                details: "Apple Music".to_string(),
+            },
+        ],
+        telemetry: vec![],
+    };
+
+    let lanes = build_app_lane_collection(&session, &timeline, &[], &ReviewTimeRange::default());
+
+    assert!(lanes.lanes.iter().all(|lane| lane.label != "任务切换"));
+    assert!(lanes.lanes.iter().all(|lane| lane.label != "Task Switching"));
+    assert!(lanes.lanes.iter().all(|lane| lane.label != "Alt-Tab"));
+    assert!(lanes
+        .lanes
+        .iter()
+        .all(|lane| lane.label != "timeline.json - PCUC - Visual Studio Code"));
+    assert!(lanes.lanes.iter().all(|lane| lane.label != "PCUC"));
+    assert!(lanes.lanes.iter().all(|lane| lane.label != "Apple Music"));
+
+    assert!(lanes.lanes.iter().any(|lane| lane.kind == "focus" && lane.label == "Code.exe"));
+    assert!(lanes
+        .lanes
+        .iter()
+        .any(|lane| lane.kind == "focus" && lane.label == "WindowsTerminal.exe"));
+    assert!(lanes
+        .lanes
+        .iter()
+        .any(|lane| lane.kind == "focus" && lane.label == "AppleMusic.exe"));
 }
 
 #[test]

@@ -587,12 +587,25 @@ async fn app_lanes_endpoint_marks_app_like_lanes_from_windowed_samples_and_foreg
 
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let payload: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(payload["lanes"][0]["label"], "Chrome");
-    assert_eq!(payload["lanes"][0]["is_app_like"], true);
-    assert_eq!(payload["lanes"][1]["label"], "chrome.exe");
-    assert_eq!(payload["lanes"][1]["is_app_like"], true);
-    assert_eq!(payload["lanes"][2]["label"], "service-host.exe");
-    assert_eq!(payload["lanes"][2]["is_app_like"], false);
+    let lanes = payload["lanes"].as_array().unwrap();
+
+    let chrome_process_lane = lanes
+        .iter()
+        .find(|lane| lane["label"] == "chrome.exe" && lane["kind"] == "process")
+        .expect("chrome process lane");
+    assert_eq!(chrome_process_lane["is_app_like"], true);
+
+    let chrome_focus_lane = lanes
+        .iter()
+        .find(|lane| lane["label"] == "chrome.exe" && lane["kind"] == "focus")
+        .expect("chrome focus lane");
+    assert_eq!(chrome_focus_lane["is_app_like"], true);
+
+    let service_lane = lanes
+        .iter()
+        .find(|lane| lane["label"] == "service-host.exe" && lane["kind"] == "process")
+        .expect("service lane");
+    assert_eq!(service_lane["is_app_like"], false);
 }
 #[tokio::test]
 async fn rankings_endpoint_returns_honest_group_statuses() {

@@ -127,6 +127,7 @@ pub fn build_app_lane_collection(
     }
 
     let mut focus_lanes = BTreeMap::<String, AppLane>::new();
+    let mut focus_app_like_hints = BTreeMap::<String, Option<bool>>::new();
     let focus_events = timeline
         .events
         .iter()
@@ -135,13 +136,23 @@ pub fn build_app_lane_collection(
                 return None;
             }
 
-            focus_display_label(event).map(|label| (event, label))
+            let label = focus_display_label(event)?;
+            let is_app_like = if is_placeholder_foreground_process_name(&event.process_name) {
+                None
+            } else {
+                process_app_like_hints
+                    .get(&event.process_name)
+                    .copied()
+                    .flatten()
+            };
+
+            Some((event, label, is_app_like))
         })
         .collect::<Vec<_>>();
-    for (index, (event, label)) in focus_events.iter().enumerate() {
+    for (index, (event, label, is_app_like)) in focus_events.iter().enumerate() {
         let end_at_utc = focus_events
             .get(index + 1)
-            .map(|(next, _)| next.timestamp_utc.clone())
+            .map(|(next, _, _)| next.timestamp_utc.clone())
             .unwrap_or_else(|| full_bounds.end_at_utc.clone());
         append_lane_segment(
             &mut focus_lanes,
@@ -155,6 +166,18 @@ pub fn build_app_lane_collection(
                 "in_focus",
             ),
         );
+        focus_app_like_hints
+            .entry(label.clone())
+            .and_modify(|current| {
+                if current.is_none() {
+                    *current = *is_app_like;
+                }
+            })
+            .or_insert(*is_app_like);
+    }
+
+    for lane in focus_lanes.values_mut() {
+        lane.is_app_like = focus_app_like_hints.get(&lane.label).copied().flatten();
     }
 
     let mut lanes = process_lanes
@@ -649,7 +672,7 @@ fn append_lane_segment(
             label,
             kind: kind.to_string(),
             instance_count: if kind == "process" { Some(1) } else { None },
-            is_app_like: if kind == "focus" { Some(true) } else { None },
+            is_app_like: None,
             segments: vec![segment],
         });
 }
@@ -689,22 +712,42 @@ fn is_placeholder_foreground_process_name(process_name: &str) -> bool {
 }
 
 fn focus_display_label(event: &EventRecord) -> Option<String> {
-    let label = if event.details.trim().is_empty() {
-        event.process_name.trim().to_string()
-    } else {
-        event.details.trim().to_string()
-    };
-
-    let normalized = label.to_ascii_lowercase();
-    if label.is_empty()
-        || normalized == "foreground-window"
-        || normalized == "unsupported-non-windows"
-        || normalized == "unknown"
-    {
+    let details = event.details.trim();
+    if is_shell_overlay_focus_label(details) {
         return None;
     }
 
-    Some(label)
+    if !is_placeholder_foreground_process_name(&event.process_name) {
+        let process_name = event.process_name.trim();
+        if !process_name.is_empty() {
+            return Some(process_name.to_string());
+        }
+    }
+
+    if is_placeholder_focus_label(details) {
+        return None;
+    }
+
+    Some(details.to_string())
+}
+
+fn is_placeholder_focus_label(label: &str) -> bool {
+    let normalized = label.trim().to_ascii_lowercase();
+    label.trim().is_empty()
+        || normalized == "foreground-window"
+        || normalized == "unsupported-non-windows"
+        || normalized == "unknown"
+}
+
+fn is_shell_overlay_focus_label(label: &str) -> bool {
+    let normalized = label
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|value| value.is_alphanumeric() || !value.is_ascii())
+        .collect::<String>();
+
+    normalized == "任务切换" || normalized == "taskswitching" || normalized == "alttab"
 }
 
 fn maybe_clip_segment(
