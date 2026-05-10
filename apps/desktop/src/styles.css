@@ -1,0 +1,44 @@
+:root {
+  font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+  line-height: 1.5;
+  font-weight: 400;
+  color: #07131f;
+  background: #f4efe6;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  --pcuc-ink: #172b3f;
+  --pcuc-ink-inverse: #eef6fd;
+  --pcuc-surface: #fffaf3;
+  --pcuc-muted: #557086;
+  --pcuc-muted-strong: #23384c;
+  --pcuc-accent-cool: #8fc8ff;
+  --pcuc-accent-warm: #ff9e57;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  min-height: 100vh;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+a {
+  color: inherit;
+}
