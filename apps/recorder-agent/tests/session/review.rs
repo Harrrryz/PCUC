@@ -366,6 +366,64 @@ fn builds_app_lanes_does_not_mark_explorer_process_app_like_from_shell_overlay_f
 }
 
 #[test]
+fn builds_app_lanes_does_not_mark_explorer_process_app_like_from_shell_samples_only() {
+    let session = sample_session();
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "explorer.exe".to_string(),
+                pid: 100,
+                details: "shell host".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:10Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "explorer.exe".to_string(),
+                pid: 100,
+                details: "任务切换".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:20Z".to_string(),
+                event_type: EventType::ProcessExited,
+                process_name: "explorer.exe".to_string(),
+                pid: 100,
+                details: "shell host exit".to_string(),
+            },
+        ],
+        telemetry: vec![],
+    };
+    let process_samples = vec![PersistedProcessSample {
+        timestamp_utc: "2026-04-16T20:00:12Z".to_string(),
+        process_name: "explorer.exe".to_string(),
+        pid: 100,
+        exe_path: Some("C:/Windows/explorer.exe".to_string()),
+        parent_pid: Some(1),
+        has_window: Some(true),
+        cpu_percent: 12.5,
+        rss_bytes: 134_217_728,
+        sample_reason: "top_cpu".to_string(),
+    }];
+
+    let lanes = build_app_lane_collection(&session, &timeline, &process_samples, &ReviewTimeRange::default());
+    let explorer_process_lane = lanes
+        .lanes
+        .iter()
+        .find(|lane| lane.kind == "process" && lane.label == "explorer.exe")
+        .expect("explorer.exe process lane");
+
+    assert_ne!(explorer_process_lane.is_app_like, Some(true));
+    assert!(lanes
+        .lanes
+        .iter()
+        .all(|lane| !(lane.kind == "focus" && lane.label == "explorer.exe")));
+}
+
+#[test]
 fn builds_app_lanes_from_process_and_focus_segments() {
     let lanes = build_app_lane_collection(
         &sample_session(),

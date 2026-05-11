@@ -686,7 +686,9 @@ fn build_process_app_like_hints(
     for sample in process_samples {
         match sample.has_window {
             Some(true) => {
-                hints.insert(sample.process_name.clone(), Some(true));
+                if !is_shell_host_process_name(&sample.process_name) {
+                    hints.insert(sample.process_name.clone(), Some(true));
+                }
             }
             Some(false) => {
                 hints.entry(sample.process_name.clone()).or_insert(Some(false));
@@ -710,6 +712,10 @@ fn build_process_app_like_hints(
 
 fn is_placeholder_foreground_process_name(process_name: &str) -> bool {
     process_name.trim().eq_ignore_ascii_case("foreground-window")
+}
+
+fn is_shell_host_process_name(process_name: &str) -> bool {
+    process_name.trim().eq_ignore_ascii_case("explorer.exe")
 }
 
 fn focus_display_label(event: &EventRecord) -> Option<String> {

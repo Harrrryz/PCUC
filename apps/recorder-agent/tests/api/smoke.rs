@@ -545,6 +545,87 @@ async fn app_lanes_endpoint_does_not_mark_explorer_process_lane_app_like_from_sh
 }
 
 #[tokio::test]
+async fn app_lanes_endpoint_does_not_mark_explorer_process_lane_app_like_from_shell_samples_only() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "ProcessStarted",
+        "explorer.exe",
+        100,
+        "shell host",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:10Z",
+        "ForegroundWindowChanged",
+        "explorer.exe",
+        100,
+        "任务切换",
+    )
+    .unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:12Z",
+        "explorer.exe",
+        100,
+        Some("C:/Windows/explorer.exe"),
+        Some(1),
+        Some(true),
+        12.5,
+        134_217_728,
+        "top_cpu",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:20Z",
+        "ProcessExited",
+        "explorer.exe",
+        100,
+        "shell host exit",
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/app-lanes")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    let lanes = payload["lanes"].as_array().unwrap();
+    let explorer_process_lane = lanes
+        .iter()
+        .find(|lane| lane["kind"] == "process" && lane["label"] == "explorer.exe")
+        .expect("explorer.exe process lane");
+
+    assert!(explorer_process_lane["is_app_like"].is_null());
+    assert!(lanes
+        .iter()
+        .all(|lane| !(lane["kind"] == "focus" && lane["label"] == "explorer.exe")));
+}
+
+#[tokio::test]
 async fn app_lanes_endpoint_groups_same_app_instances_and_omits_placeholder_focus_lanes() {
     let file = NamedTempFile::new().unwrap();
     let conn = open_database(file.path()).unwrap();
