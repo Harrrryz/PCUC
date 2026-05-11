@@ -184,14 +184,14 @@ describe("App review API", () => {
             groups: [
               {
                 id: "cpu",
-                title: "CPU Top",
+                title: "CPU 峰值 Top（总核口径）",
                 status: "insufficient_data",
                 empty_state: "当前后端还没有提供进程级 CPU 连续样本。",
                 entries: [],
               },
               {
                 id: "memory",
-                title: "内存 Top",
+                title: "驻留内存 Top",
                 status: "insufficient_data",
                 empty_state: "当前后端还没有提供进程级内存连续样本。",
                 entries: [],

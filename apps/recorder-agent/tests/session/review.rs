@@ -656,6 +656,73 @@ fn builds_app_lanes_does_not_mark_explorer_process_app_like_from_shell_overlay_f
 }
 
 #[test]
+fn builds_review_window_and_app_lanes_filter_explorer_empty_title_focus() {
+    let session = sample_session();
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "explorer.exe".to_string(),
+                pid: 100,
+                details: "process appeared in snapshot".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "Code.exe".to_string(),
+                pid: 200,
+                details: "process appeared in snapshot".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:10Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "explorer.exe".to_string(),
+                pid: 100,
+                details: "".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:20Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "Code.exe".to_string(),
+                pid: 200,
+                details: "summary.txt - PCUC - Visual Studio Code".to_string(),
+            },
+        ],
+        telemetry: vec![],
+    };
+
+    let window = build_review_window(&session, &timeline, &ReviewTimeRange::default());
+    let lanes = build_app_lane_collection(&session, &timeline, &[], &ReviewTimeRange::default());
+    let explorer_process_lane = lanes
+        .lanes
+        .iter()
+        .find(|lane| lane.kind == "process" && lane.label == "explorer.exe")
+        .expect("explorer.exe process lane");
+
+    assert_eq!(
+        window
+            .markers
+            .iter()
+            .map(|marker| marker.label.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Code.exe 已存在", "Code.exe"]
+    );
+    assert!(window
+        .markers
+        .iter()
+        .all(|marker| marker.process_name != "explorer.exe"));
+    assert_ne!(explorer_process_lane.is_app_like, Some(true));
+    assert!(lanes
+        .lanes
+        .iter()
+        .all(|lane| !(lane.kind == "focus" && lane.label == "explorer.exe")));
+}
+
+#[test]
 fn builds_app_lanes_does_not_mark_explorer_process_app_like_from_shell_samples_only() {
     let session = sample_session();
     let timeline = SessionTimeline {
@@ -1184,8 +1251,10 @@ fn builds_rankings_with_honest_insufficient_data_states() {
 
     assert_eq!(rankings.groups.len(), 4);
     assert_eq!(rankings.groups[0].id, "cpu");
+    assert_eq!(rankings.groups[0].title, "CPU 峰值 Top（总核口径）");
     assert_eq!(rankings.groups[0].status, "insufficient_data");
     assert_eq!(rankings.groups[1].id, "memory");
+    assert_eq!(rankings.groups[1].title, "驻留内存 Top");
     assert_eq!(rankings.groups[1].status, "insufficient_data");
     assert_eq!(rankings.groups[2].id, "thermal");
     assert_eq!(rankings.groups[2].status, "available");
@@ -1207,11 +1276,19 @@ fn builds_rankings_from_process_samples_when_available() {
     assert_eq!(rankings.groups[0].status, "available");
     assert_eq!(rankings.groups[0].entries[0].label, "R23.exe (1001)");
     assert_eq!(rankings.groups[0].entries[0].value_label, "74.8 %");
+    assert_eq!(
+        rankings.groups[0].entries[0].reason,
+        "窗口内记录到 top_cpu 的 CPU 峰值样本。总核口径，可超过 100%。"
+    );
 
     assert_eq!(rankings.groups[1].id, "memory");
     assert_eq!(rankings.groups[1].status, "available");
     assert_eq!(rankings.groups[1].entries[0].label, "chrome.exe (2222)");
     assert_eq!(rankings.groups[1].entries[0].value_label, "1.0 GiB");
+    assert_eq!(
+        rankings.groups[1].entries[0].reason,
+        "窗口内记录到 top_memory 的驻留内存峰值样本。"
+    );
 }
 
 #[test]
@@ -1306,6 +1383,73 @@ fn builds_rankings_excluding_shell_host_when_real_app_like_candidates_exist() {
         .all(|entry| !entry.label.starts_with("explorer.exe")));
     assert_eq!(rankings.groups[1].status, "available");
     assert_eq!(rankings.groups[1].entries[0].label, "chrome.exe (2222)");
+    assert!(rankings.groups[1]
+        .entries
+        .iter()
+        .all(|entry| !entry.label.starts_with("explorer.exe")));
+}
+
+#[test]
+fn builds_rankings_excluding_shell_host_when_explorer_focus_title_is_empty() {
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:10Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "explorer.exe".to_string(),
+                pid: 100,
+                details: "".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:20Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "chrome.exe".to_string(),
+                pid: 2222,
+                details: "Docs - Chrome".to_string(),
+            },
+        ],
+        telemetry: vec![],
+    };
+
+    let rankings = build_ranking_panel(
+        &sample_session(),
+        &timeline,
+        &[
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:00:05Z".to_string(),
+                process_name: "explorer.exe".to_string(),
+                pid: 100,
+                exe_path: Some("C:/Windows/explorer.exe".to_string()),
+                parent_pid: Some(4),
+                has_window: Some(true),
+                cpu_percent: 92.0,
+                rss_bytes: 2_147_483_648,
+                sample_reason: "top_cpu,top_memory".to_string(),
+            },
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
+                process_name: "chrome.exe".to_string(),
+                pid: 2222,
+                exe_path: Some("C:/Program Files/Google/Chrome/chrome.exe".to_string()),
+                parent_pid: Some(501),
+                has_window: Some(true),
+                cpu_percent: 41.5,
+                rss_bytes: 805_306_368,
+                sample_reason: "top_cpu,top_memory".to_string(),
+            },
+        ],
+        &ReviewTimeRange::default(),
+    );
+
+    assert_eq!(rankings.groups[0].entries[0].label, "chrome.exe (2222)");
+    assert_eq!(rankings.groups[1].entries[0].label, "chrome.exe (2222)");
+    assert!(rankings.groups[0]
+        .entries
+        .iter()
+        .all(|entry| !entry.label.starts_with("explorer.exe")));
     assert!(rankings.groups[1]
         .entries
         .iter()

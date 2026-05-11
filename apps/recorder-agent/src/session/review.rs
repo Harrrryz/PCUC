@@ -243,7 +243,7 @@ pub fn build_ranking_panel(
         groups: vec![
             RankingGroup {
                 id: "cpu".to_string(),
-                title: "CPU Top".to_string(),
+                title: "CPU 峰值 Top（总核口径）".to_string(),
                 status: if cpu_entries.is_empty() {
                     "insufficient_data".to_string()
                 } else {
@@ -254,7 +254,7 @@ pub fn build_ranking_panel(
             },
             RankingGroup {
                 id: "memory".to_string(),
-                title: "内存 Top".to_string(),
+                title: "驻留内存 Top".to_string(),
                 status: if memory_entries.is_empty() {
                     "insufficient_data".to_string()
                 } else {
@@ -613,6 +613,7 @@ fn build_real_focus_process_instances(events: &[EventRecord]) -> BTreeSet<(Strin
             event.event_type == EventType::ForegroundWindowChanged
                 && event.pid != 0
                 && !is_placeholder_foreground_process_name(&event.process_name)
+                && !is_shell_host_placeholder_focus(&event.process_name, &event.details)
                 && !is_shell_overlay_focus_label(&event.details)
         })
         .map(|event| (event.process_name.clone(), event.pid))
@@ -792,7 +793,10 @@ fn build_cpu_ranking_entries(
             id: format!("cpu-{}-{}", sample.process_name, sample.pid),
             label: format!("{} ({})", sample.process_name, sample.pid),
             value_label: format!("{:.1} %", sample.cpu_percent),
-            reason: format!("窗口内记录到 {} 的 CPU 峰值样本。", sample.sample_reason),
+            reason: format!(
+                "窗口内记录到 {} 的 CPU 峰值样本。总核口径，可超过 100%。",
+                sample.sample_reason
+            ),
         })
         .collect()
 }
@@ -830,7 +834,7 @@ fn build_memory_ranking_entries(
             id: format!("memory-{}-{}", sample.process_name, sample.pid),
             label: format!("{} ({})", sample.process_name, sample.pid),
             value_label: format_bytes_as_gib(sample.rss_bytes),
-            reason: format!("窗口内记录到 {} 的内存峰值样本。", sample.sample_reason),
+            reason: format!("窗口内记录到 {} 的驻留内存峰值样本。", sample.sample_reason),
         })
         .collect()
 }
@@ -920,6 +924,7 @@ fn build_process_app_like_hints(
         if event.event_type == EventType::ForegroundWindowChanged
             && event.pid != 0
             && !is_placeholder_foreground_process_name(&event.process_name)
+            && !is_shell_host_placeholder_focus(&event.process_name, &event.details)
             && !is_shell_overlay_focus_label(&event.details)
         {
             hints.insert(event.process_name.clone(), Some(true));
@@ -970,6 +975,9 @@ fn focus_display_label(event: &EventRecord) -> Option<String> {
     if is_shell_overlay_focus_label(details) {
         return None;
     }
+    if is_shell_host_placeholder_focus(&event.process_name, details) {
+        return None;
+    }
 
     if !is_placeholder_foreground_process_name(&event.process_name) {
         let process_name = event.process_name.trim();
@@ -991,6 +999,10 @@ fn is_placeholder_focus_label(label: &str) -> bool {
         || normalized == "foreground-window"
         || normalized == "unsupported-non-windows"
         || normalized == "unknown"
+}
+
+fn is_shell_host_placeholder_focus(process_name: &str, label: &str) -> bool {
+    is_shell_host_process_name(process_name) && is_placeholder_focus_label(label)
 }
 
 fn is_shell_overlay_focus_label(label: &str) -> bool {

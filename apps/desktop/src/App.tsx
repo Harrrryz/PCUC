@@ -1053,7 +1053,7 @@ function SessionDetailPage() {
               <div>
                 <p className={styles.sectionEyebrow}>右侧面板</p>
                 <h2 className={styles.sectionTitle}>智能过滤与排行</h2>
-                <p className={styles.sectionMeta}>当前优先诚实展示 review rankings 能支持到的排行，其余位置明确标成等待后端资源样本。</p>
+                <p className={styles.sectionMeta}>当前优先诚实展示窗口内峰值排行，不表示当前实时 CPU / 内存占用。</p>
               </div>
             </header>
             <div className={styles.rankingGrid}>

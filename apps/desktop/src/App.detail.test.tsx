@@ -359,6 +359,9 @@ describe("App 会话详情", () => {
     expect(screen.getByText("瞬态触发标记轨")).toBeInTheDocument();
     expect(screen.getByText("应用生命周期泳道")).toBeInTheDocument();
     expect(screen.getByText("智能过滤与排行")).toBeInTheDocument();
+    expect(
+      screen.getByText("当前优先诚实展示窗口内峰值排行，不表示当前实时 CPU / 内存占用。"),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "导出当前视图" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "导出完整会话" })).toBeInTheDocument();
   });
@@ -727,14 +730,14 @@ describe("App 会话详情", () => {
               groups: [
                 {
                   id: "cpu",
-                  title: "CPU Top",
+                  title: "CPU 峰值 Top（总核口径）",
                   status: "insufficient_data",
                   empty_state: "当前后端还没有提供进程级 CPU 连续样本。",
                   entries: [],
                 },
                 {
                   id: "memory",
-                  title: "内存 Top",
+                  title: "驻留内存 Top",
                   status: "insufficient_data",
                   empty_state: "当前后端还没有提供进程级内存连续样本。",
                   entries: [],
@@ -972,7 +975,7 @@ describe("App 会话详情", () => {
               groups: [
                 {
                   id: "cpu",
-                  title: "CPU Top",
+                  title: "CPU 峰值 Top（总核口径）",
                   status: "available",
                   empty_state: "当前后端还没有提供进程级 CPU 连续样本。",
                   entries: [
@@ -980,13 +983,13 @@ describe("App 会话详情", () => {
                       id: "cpu-chrome-2001",
                       label: "chrome.exe (2001)",
                       value_label: "41.5 %",
-                      reason: "窗口内记录到 top_cpu 的 CPU 峰值样本。",
+                      reason: "窗口内记录到 top_cpu 的 CPU 峰值样本。总核口径，可超过 100%。",
                     },
                   ],
                 },
                 {
                   id: "memory",
-                  title: "内存 Top",
+                  title: "驻留内存 Top",
                   status: "insufficient_data",
                   empty_state: "当前后端还没有提供进程级内存连续样本。",
                   entries: [],

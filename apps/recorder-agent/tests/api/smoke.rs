@@ -792,6 +792,112 @@ async fn app_lanes_endpoint_does_not_mark_explorer_process_lane_app_like_from_sh
 }
 
 #[tokio::test]
+async fn review_window_and_app_lanes_endpoints_filter_explorer_empty_title_focus() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "ProcessStarted",
+        "explorer.exe",
+        100,
+        "process appeared in snapshot",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "ProcessStarted",
+        "Code.exe",
+        200,
+        "process appeared in snapshot",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:10Z",
+        "ForegroundWindowChanged",
+        "explorer.exe",
+        100,
+        "",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:20Z",
+        "ForegroundWindowChanged",
+        "Code.exe",
+        200,
+        "summary.txt - PCUC - Visual Studio Code",
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+
+    let review_window_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/review-window")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(review_window_response.status(), 200);
+    let review_window_body = to_bytes(review_window_response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let review_window_payload: Value = serde_json::from_slice(&review_window_body).unwrap();
+    let review_window_labels = review_window_payload["markers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|marker| marker["label"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(review_window_labels, vec!["Code.exe 已存在", "Code.exe"]);
+
+    let app_lanes_response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/app-lanes")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(app_lanes_response.status(), 200);
+    let app_lanes_body = to_bytes(app_lanes_response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let app_lanes_payload: Value = serde_json::from_slice(&app_lanes_body).unwrap();
+    let lanes = app_lanes_payload["lanes"].as_array().unwrap();
+    let explorer_process_lane = lanes
+        .iter()
+        .find(|lane| lane["kind"] == "process" && lane["label"] == "explorer.exe")
+        .expect("explorer.exe process lane");
+
+    assert!(review_window_payload["markers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|marker| marker["process_name"] != "explorer.exe"));
+    assert!(explorer_process_lane["is_app_like"].is_null());
+    assert!(lanes
+        .iter()
+        .all(|lane| !(lane["kind"] == "focus" && lane["label"] == "explorer.exe")));
+}
+
+#[tokio::test]
 async fn app_lanes_endpoint_does_not_mark_explorer_process_lane_app_like_from_shell_samples_only() {
     let file = NamedTempFile::new().unwrap();
     let conn = open_database(file.path()).unwrap();
@@ -1504,6 +1610,93 @@ async fn rankings_endpoint_excludes_shell_host_when_real_app_like_candidates_exi
         .all(|entry| !entry["label"].as_str().unwrap().starts_with("explorer.exe")));
     assert_eq!(payload["groups"][1]["status"], "available");
     assert_eq!(payload["groups"][1]["entries"][0]["label"], "chrome.exe (2222)");
+    assert!(payload["groups"][1]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|entry| !entry["label"].as_str().unwrap().starts_with("explorer.exe")));
+}
+
+#[tokio::test]
+async fn rankings_endpoint_excludes_shell_host_when_explorer_focus_title_is_empty() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:10Z",
+        "ForegroundWindowChanged",
+        "explorer.exe",
+        100,
+        "",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:20Z",
+        "ForegroundWindowChanged",
+        "chrome.exe",
+        2222,
+        "Docs - Chrome",
+    )
+    .unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:05Z",
+        "explorer.exe",
+        100,
+        Some("C:/Windows/explorer.exe"),
+        Some(4),
+        Some(true),
+        92.0,
+        2_147_483_648,
+        "top_cpu,top_memory",
+    )
+    .unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:06Z",
+        "chrome.exe",
+        2222,
+        Some("C:/Program Files/Google/Chrome/chrome.exe"),
+        Some(501),
+        Some(true),
+        41.5,
+        805_306_368,
+        "top_cpu,top_memory",
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/rankings")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["groups"][0]["entries"][0]["label"], "chrome.exe (2222)");
+    assert_eq!(payload["groups"][1]["entries"][0]["label"], "chrome.exe (2222)");
+    assert!(payload["groups"][0]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|entry| !entry["label"].as_str().unwrap().starts_with("explorer.exe")));
     assert!(payload["groups"][1]["entries"]
         .as_array()
         .unwrap()
