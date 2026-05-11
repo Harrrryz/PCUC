@@ -1426,7 +1426,7 @@ async fn rankings_endpoint_returns_cpu_and_memory_groups_when_process_samples_ex
     let payload: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(payload["groups"][0]["status"], "available");
     assert_eq!(payload["groups"][0]["title"], "CPU 当前占用 Top（整机口径）");
-    assert_eq!(payload["groups"][0]["entries"][0]["label"], "R23.exe (1001)");
+    assert_eq!(payload["groups"][0]["entries"][0]["label"], "R23.exe");
     assert_eq!(
         payload["groups"][0]["entries"][0]["value_label"],
         expected_machine_cpu_percent(74.8)
@@ -1434,7 +1434,7 @@ async fn rankings_endpoint_returns_cpu_and_memory_groups_when_process_samples_ex
     assert_eq!(payload["groups"][0]["entries"][0]["reason"], "当前窗口末尾最近样本。");
     assert_eq!(payload["groups"][1]["status"], "available");
     assert_eq!(payload["groups"][1]["title"], "内存（工作集） Top");
-    assert_eq!(payload["groups"][1]["entries"][0]["label"], "chrome.exe (2222)");
+    assert_eq!(payload["groups"][1]["entries"][0]["label"], "chrome.exe");
     assert_eq!(payload["groups"][1]["entries"][0]["value_label"], "1.0 GiB");
     assert_eq!(payload["groups"][1]["entries"][0]["reason"], "当前窗口末尾最近样本。");
 }
@@ -1524,12 +1524,12 @@ async fn rankings_endpoint_uses_latest_window_tail_samples_for_cpu_and_memory() 
 
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let payload: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(payload["groups"][0]["entries"][0]["label"], "alpha.exe (2002)");
+    assert_eq!(payload["groups"][0]["entries"][0]["label"], "alpha.exe");
     assert_eq!(payload["groups"][0]["entries"][0]["value_label"], "100.0 %");
-    assert_eq!(payload["groups"][0]["entries"][1]["label"], "zeta.exe (3003)");
+    assert_eq!(payload["groups"][0]["entries"][1]["label"], "zeta.exe");
     assert_eq!(payload["groups"][0]["entries"][1]["value_label"], "90.0 %");
-    assert_eq!(payload["groups"][1]["entries"][0]["label"], "alpha.exe (2002)");
-    assert_eq!(payload["groups"][1]["entries"][1]["label"], "zeta.exe (3003)");
+    assert_eq!(payload["groups"][1]["entries"][0]["label"], "alpha.exe");
+    assert_eq!(payload["groups"][1]["entries"][1]["label"], "zeta.exe");
 }
 
 #[tokio::test]
@@ -1585,11 +1585,15 @@ async fn rankings_endpoint_reads_from_process_samples_table_when_present() {
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let payload: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(payload["groups"][0]["status"], "available");
-    assert_eq!(payload["groups"][0]["entries"][0]["label"], "R23.exe (1001)");
+    assert_eq!(payload["groups"][0]["entries"][0]["label"], "R23.exe");
 }
 
 #[tokio::test]
-async fn rankings_endpoint_prefers_windowed_process_samples_when_window_hints_exist() {
+async fn rankings_endpoint_aggregates_process_groups_and_keeps_non_windowed_resource_hogs() {
+    let logical_processor_count = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .max(1);
     let file = NamedTempFile::new().unwrap();
     let conn = open_database(file.path()).unwrap();
     insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
@@ -1597,13 +1601,41 @@ async fn rankings_endpoint_prefers_windowed_process_samples_when_window_hints_ex
         &conn,
         "session-1",
         "2026-04-16T20:00:05Z",
-        "service-host.exe",
+        "vmmemWSL",
         3001,
-        Some("C:/Windows/System32/service-host.exe"),
+        Some("C:/Windows/System32/vmmemWSL.exe"),
         Some(4),
         Some(false),
-        92.0,
-        2_147_483_648,
+        0.0,
+        5 * 1024 * 1024 * 1024,
+        "top_memory",
+    )
+    .unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:06Z",
+        "Code.exe",
+        2222,
+        Some("C:/Program Files/Microsoft VS Code/Code.exe"),
+        Some(501),
+        Some(true),
+        logical_processor_count as f64 * 12.0,
+        1_288_490_188,
+        "top_cpu,top_memory",
+    )
+    .unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:06Z",
+        "Code.exe",
+        2223,
+        Some("C:/Program Files/Microsoft VS Code/Code.exe"),
+        Some(501),
+        Some(false),
+        logical_processor_count as f64 * 8.0,
+        858_993_459,
         "top_cpu,top_memory",
     )
     .unwrap();
@@ -1612,12 +1644,12 @@ async fn rankings_endpoint_prefers_windowed_process_samples_when_window_hints_ex
         "session-1",
         "2026-04-16T20:00:06Z",
         "chrome.exe",
-        2222,
+        2224,
         Some("C:/Program Files/Google/Chrome/chrome.exe"),
         Some(501),
         Some(true),
-        41.5,
-        805_306_368,
+        logical_processor_count as f64 * 10.0,
+        1_073_741_824,
         "top_cpu,top_memory",
     )
     .unwrap();
@@ -1642,9 +1674,14 @@ async fn rankings_endpoint_prefers_windowed_process_samples_when_window_hints_ex
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let payload: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(payload["groups"][0]["status"], "available");
-    assert_eq!(payload["groups"][0]["entries"][0]["label"], "chrome.exe (2222)");
+    assert_eq!(payload["groups"][0]["entries"][0]["label"], "Code.exe ×2");
+    assert_eq!(payload["groups"][0]["entries"][0]["value_label"], "20.0 %");
+    assert_eq!(payload["groups"][0]["entries"][1]["label"], "chrome.exe");
     assert_eq!(payload["groups"][1]["status"], "available");
-    assert_eq!(payload["groups"][1]["entries"][0]["label"], "chrome.exe (2222)");
+    assert_eq!(payload["groups"][1]["entries"][0]["label"], "vmmemWSL");
+    assert_eq!(payload["groups"][1]["entries"][0]["value_label"], "5.0 GiB");
+    assert_eq!(payload["groups"][1]["entries"][1]["label"], "Code.exe ×2");
+    assert_eq!(payload["groups"][1]["entries"][1]["value_label"], "2.0 GiB");
 }
 
 #[tokio::test]
@@ -1711,14 +1748,14 @@ async fn rankings_endpoint_excludes_shell_host_when_real_app_like_candidates_exi
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let payload: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(payload["groups"][0]["status"], "available");
-    assert_eq!(payload["groups"][0]["entries"][0]["label"], "chrome.exe (2222)");
+    assert_eq!(payload["groups"][0]["entries"][0]["label"], "chrome.exe");
     assert!(payload["groups"][0]["entries"]
         .as_array()
         .unwrap()
         .iter()
         .all(|entry| !entry["label"].as_str().unwrap().starts_with("explorer.exe")));
     assert_eq!(payload["groups"][1]["status"], "available");
-    assert_eq!(payload["groups"][1]["entries"][0]["label"], "chrome.exe (2222)");
+    assert_eq!(payload["groups"][1]["entries"][0]["label"], "chrome.exe");
     assert!(payload["groups"][1]["entries"]
         .as_array()
         .unwrap()
@@ -1799,8 +1836,8 @@ async fn rankings_endpoint_excludes_shell_host_when_explorer_focus_title_is_empt
 
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let payload: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(payload["groups"][0]["entries"][0]["label"], "chrome.exe (2222)");
-    assert_eq!(payload["groups"][1]["entries"][0]["label"], "chrome.exe (2222)");
+    assert_eq!(payload["groups"][0]["entries"][0]["label"], "chrome.exe");
+    assert_eq!(payload["groups"][1]["entries"][0]["label"], "chrome.exe");
     assert!(payload["groups"][0]["entries"]
         .as_array()
         .unwrap()

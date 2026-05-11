@@ -30,6 +30,14 @@ struct SnapshotStartAggregate {
     count: usize,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct RankingProcessGroup {
+    process_name: String,
+    total_cpu_percent: f64,
+    total_rss_bytes: u64,
+    instance_count: usize,
+}
+
 pub fn build_review_overview(session: &SessionSummary, timeline: &SessionTimeline) -> ReviewOverview {
     let bounds = resolve_range(session, timeline, &ReviewTimeRange::default());
     let metric_series = build_metric_series(&timeline.telemetry, &bounds);
@@ -235,9 +243,9 @@ pub fn build_ranking_panel(
     let bounds = resolve_range(session, timeline, requested_range);
     let window = build_review_window(session, timeline, requested_range);
     let thermal_entry = build_thermal_ranking_entry(&window);
-    let rankable_samples = latest_rankable_samples(&timeline.events, process_samples, &bounds);
-    let cpu_entries = build_cpu_ranking_entries(&rankable_samples, logical_processor_count());
-    let memory_entries = build_memory_ranking_entries(&rankable_samples);
+    let rankable_process_groups = build_rankable_process_groups(process_samples, &bounds);
+    let cpu_entries = build_cpu_ranking_entries(&rankable_process_groups, logical_processor_count());
+    let memory_entries = build_memory_ranking_entries(&rankable_process_groups);
 
     RankingPanel {
         session_id: timeline.session_id.clone(),
@@ -740,11 +748,10 @@ fn build_thermal_ranking_entry(window: &ReviewWindow) -> Option<RankingEntry> {
     })
 }
 
-fn latest_rankable_samples(
-    events: &[EventRecord],
+fn build_rankable_process_groups(
     process_samples: &[PersistedProcessSample],
     bounds: &ReviewTimeBounds,
-) -> Vec<PersistedProcessSample> {
+) -> Vec<RankingProcessGroup> {
     let bounded_samples = process_samples
         .iter()
         .filter(|sample| {
@@ -752,23 +759,44 @@ fn latest_rankable_samples(
         })
         .cloned()
         .collect::<Vec<_>>();
-    let preferred_samples = preferred_rankable_samples(events, &bounded_samples);
+    let latest_samples = select_latest_samples(&bounded_samples, &bounds.end_at_utc);
+    let mut process_groups = BTreeMap::<String, RankingProcessGroup>::new();
 
-    select_latest_samples(&preferred_samples, &bounds.end_at_utc)
-        .into_iter()
-        .cloned()
-        .collect()
+    for sample in latest_samples {
+        process_groups
+            .entry(sample.process_name.clone())
+            .and_modify(|group| {
+                group.total_cpu_percent += sample.cpu_percent;
+                group.total_rss_bytes = group.total_rss_bytes.saturating_add(sample.rss_bytes);
+                group.instance_count += 1;
+            })
+            .or_insert_with(|| RankingProcessGroup {
+                process_name: sample.process_name.clone(),
+                total_cpu_percent: sample.cpu_percent,
+                total_rss_bytes: sample.rss_bytes,
+                instance_count: 1,
+            });
+    }
+
+    let mut groups = process_groups.into_values().collect::<Vec<_>>();
+    if groups
+        .iter()
+        .any(|group| !is_shell_host_process_name(&group.process_name))
+    {
+        groups.retain(|group| !is_shell_host_process_name(&group.process_name));
+    }
+
+    groups
 }
 
-fn select_latest_samples<'a>(
-    process_samples: &[&'a PersistedProcessSample],
+fn select_latest_samples(
+    process_samples: &[PersistedProcessSample],
     end_at_utc: &str,
-) -> Vec<&'a PersistedProcessSample> {
-    let mut latest_samples = BTreeMap::<(String, u32), &'a PersistedProcessSample>::new();
+) -> Vec<PersistedProcessSample> {
+    let mut latest_samples = BTreeMap::<(String, u32), PersistedProcessSample>::new();
 
     for sample in process_samples
         .iter()
-        .copied()
         .filter(|sample| sample.timestamp_utc.as_str() <= end_at_utc)
     {
         let key = (sample.process_name.clone(), sample.pid);
@@ -776,10 +804,10 @@ fn select_latest_samples<'a>(
             .entry(key)
             .and_modify(|current| {
                 if sample.timestamp_utc >= current.timestamp_utc {
-                    *current = sample;
+                    *current = sample.clone();
                 }
             })
-            .or_insert(sample);
+            .or_insert_with(|| sample.clone());
     }
 
     latest_samples.into_values().collect()
@@ -807,15 +835,15 @@ fn collect_anomaly_evidence_ref_ids(span: &ReviewAnomalySpan, window: &ReviewWin
 }
 
 fn build_cpu_ranking_entries(
-    process_samples: &[PersistedProcessSample],
+    process_groups: &[RankingProcessGroup],
     logical_processor_count: usize,
 ) -> Vec<RankingEntry> {
-    let mut ordered = process_samples
+    let mut ordered = process_groups
         .iter()
-        .map(|sample| {
+        .map(|group| {
             (
-                normalize_cpu_percent(sample.cpu_percent, logical_processor_count),
-                sample,
+                normalize_cpu_percent(group.total_cpu_percent, logical_processor_count),
+                group,
             )
         })
         .collect::<Vec<_>>();
@@ -830,34 +858,50 @@ fn build_cpu_ranking_entries(
     ordered
         .into_iter()
         .take(RANKING_TOP_N)
-        .map(|(cpu_percent, sample)| RankingEntry {
-            id: format!("cpu-{}-{}", sample.process_name, sample.pid),
-            label: format!("{} ({})", sample.process_name, sample.pid),
+        .map(|(cpu_percent, group)| RankingEntry {
+            id: format!("cpu-{}", group.process_name),
+            label: ranking_process_label(group),
             value_label: format!("{cpu_percent:.1} %"),
-            reason: "当前窗口末尾最近样本。".to_string(),
+            reason: ranking_process_reason(group),
         })
         .collect()
 }
 
-fn build_memory_ranking_entries(process_samples: &[PersistedProcessSample]) -> Vec<RankingEntry> {
-    let mut ordered = process_samples.iter().collect::<Vec<_>>();
+fn build_memory_ranking_entries(process_groups: &[RankingProcessGroup]) -> Vec<RankingEntry> {
+    let mut ordered = process_groups.iter().collect::<Vec<_>>();
     ordered.sort_by(|left, right| {
         right
-            .rss_bytes
-            .cmp(&left.rss_bytes)
+            .total_rss_bytes
+            .cmp(&left.total_rss_bytes)
             .then_with(|| left.process_name.cmp(&right.process_name))
     });
 
     ordered
         .into_iter()
         .take(RANKING_TOP_N)
-        .map(|sample| RankingEntry {
-            id: format!("memory-{}-{}", sample.process_name, sample.pid),
-            label: format!("{} ({})", sample.process_name, sample.pid),
-            value_label: format_bytes_as_gib(sample.rss_bytes),
-            reason: "当前窗口末尾最近样本。".to_string(),
+        .map(|group| RankingEntry {
+            id: format!("memory-{}", group.process_name),
+            label: ranking_process_label(group),
+            value_label: format_bytes_as_gib(group.total_rss_bytes),
+            reason: ranking_process_reason(group),
         })
         .collect()
+}
+
+fn ranking_process_label(group: &RankingProcessGroup) -> String {
+    if group.instance_count > 1 {
+        return format!("{} ×{}", group.process_name, group.instance_count);
+    }
+
+    group.process_name.clone()
+}
+
+fn ranking_process_reason(group: &RankingProcessGroup) -> String {
+    if group.instance_count > 1 {
+        return "当前窗口末尾最近样本聚合。".to_string();
+    }
+
+    "当前窗口末尾最近样本。".to_string()
 }
 
 fn logical_processor_count() -> usize {
@@ -875,33 +919,6 @@ fn normalize_cpu_percent(raw_cpu_percent: f64, logical_processor_count: usize) -
 fn format_bytes_as_gib(value: u64) -> String {
     let gib = value as f64 / 1024_f64 / 1024_f64 / 1024_f64;
     format!("{gib:.1} GiB")
-}
-
-fn preferred_rankable_samples<'a>(
-    events: &[EventRecord],
-    process_samples: &'a [PersistedProcessSample],
-) -> Vec<&'a PersistedProcessSample> {
-    let app_like_process_instances = build_app_like_process_instances(events, process_samples);
-    if !app_like_process_instances.is_empty() {
-        return process_samples
-            .iter()
-            .filter(|sample| {
-                app_like_process_instances.contains(&(sample.process_name.clone(), sample.pid))
-            })
-            .collect();
-    }
-
-    if !process_samples
-        .iter()
-        .any(|sample| sample.has_window.is_some())
-    {
-        return process_samples.iter().collect();
-    }
-
-    process_samples
-        .iter()
-        .filter(|sample| sample.has_window == Some(true))
-        .collect()
 }
 
 fn append_lane_segment(

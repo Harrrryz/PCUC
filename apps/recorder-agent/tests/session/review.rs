@@ -1283,7 +1283,7 @@ fn builds_rankings_from_process_samples_when_available() {
 
     assert_eq!(rankings.groups[0].id, "cpu");
     assert_eq!(rankings.groups[0].status, "available");
-    assert_eq!(rankings.groups[0].entries[0].label, "R23.exe (1001)");
+    assert_eq!(rankings.groups[0].entries[0].label, "R23.exe");
     assert_eq!(
         rankings.groups[0].entries[0].value_label,
         expected_machine_cpu_percent(74.8)
@@ -1295,7 +1295,7 @@ fn builds_rankings_from_process_samples_when_available() {
 
     assert_eq!(rankings.groups[1].id, "memory");
     assert_eq!(rankings.groups[1].status, "available");
-    assert_eq!(rankings.groups[1].entries[0].label, "chrome.exe (2222)");
+    assert_eq!(rankings.groups[1].entries[0].label, "chrome.exe");
     assert_eq!(rankings.groups[1].entries[0].value_label, "1.0 GiB");
     assert_eq!(
         rankings.groups[1].entries[0].reason,
@@ -1365,43 +1365,69 @@ fn builds_rankings_from_latest_window_tail_samples_and_machine_cpu_percent() {
         &range,
     );
 
-    assert_eq!(rankings.groups[0].entries[0].label, "alpha.exe (2002)");
+    assert_eq!(rankings.groups[0].entries[0].label, "alpha.exe");
     assert_eq!(rankings.groups[0].entries[0].value_label, "100.0 %");
-    assert_eq!(rankings.groups[0].entries[1].label, "zeta.exe (3003)");
+    assert_eq!(rankings.groups[0].entries[1].label, "zeta.exe");
     assert_eq!(rankings.groups[0].entries[1].value_label, "90.0 %");
 
-    assert_eq!(rankings.groups[1].entries[0].label, "alpha.exe (2002)");
+    assert_eq!(rankings.groups[1].entries[0].label, "alpha.exe");
     assert_eq!(rankings.groups[1].entries[0].value_label, "1.0 GiB");
-    assert_eq!(rankings.groups[1].entries[1].label, "zeta.exe (3003)");
+    assert_eq!(rankings.groups[1].entries[1].label, "zeta.exe");
     assert_eq!(rankings.groups[1].entries[1].value_label, "0.2 GiB");
 }
 
 #[test]
-fn builds_rankings_by_preferring_windowed_processes_when_window_hints_exist() {
+fn builds_rankings_by_aggregating_process_groups_and_including_non_windowed_resource_hogs() {
+    let logical_processor_count = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .max(1);
     let rankings = build_ranking_panel(
         &sample_session(),
         &sample_timeline(),
         &[
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:05Z".to_string(),
-                process_name: "service-host.exe".to_string(),
+                process_name: "vmmemWSL".to_string(),
                 pid: 3001,
-                exe_path: Some("C:/Windows/System32/service-host.exe".to_string()),
+                exe_path: Some("C:/Windows/System32/vmmemWSL.exe".to_string()),
                 parent_pid: Some(4),
                 has_window: Some(false),
-                cpu_percent: 92.0,
-                rss_bytes: 2_147_483_648,
+                cpu_percent: 0.0,
+                rss_bytes: 5 * 1024 * 1024 * 1024,
+                sample_reason: "top_memory".to_string(),
+            },
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
+                process_name: "Code.exe".to_string(),
+                pid: 2222,
+                exe_path: Some("C:/Program Files/Microsoft VS Code/Code.exe".to_string()),
+                parent_pid: Some(501),
+                has_window: Some(true),
+                cpu_percent: logical_processor_count as f64 * 12.0,
+                rss_bytes: 1_288_490_188,
+                sample_reason: "top_cpu,top_memory".to_string(),
+            },
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
+                process_name: "Code.exe".to_string(),
+                pid: 2223,
+                exe_path: Some("C:/Program Files/Microsoft VS Code/Code.exe".to_string()),
+                parent_pid: Some(501),
+                has_window: Some(false),
+                cpu_percent: logical_processor_count as f64 * 8.0,
+                rss_bytes: 858_993_459,
                 sample_reason: "top_cpu,top_memory".to_string(),
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
                 process_name: "chrome.exe".to_string(),
-                pid: 2222,
+                pid: 2224,
                 exe_path: Some("C:/Program Files/Google/Chrome/chrome.exe".to_string()),
                 parent_pid: Some(501),
                 has_window: Some(true),
-                cpu_percent: 41.5,
-                rss_bytes: 805_306_368,
+                cpu_percent: logical_processor_count as f64 * 10.0,
+                rss_bytes: 1_073_741_824,
                 sample_reason: "top_cpu,top_memory".to_string(),
             },
         ],
@@ -1409,9 +1435,14 @@ fn builds_rankings_by_preferring_windowed_processes_when_window_hints_exist() {
     );
 
     assert_eq!(rankings.groups[0].status, "available");
-    assert_eq!(rankings.groups[0].entries[0].label, "chrome.exe (2222)");
+    assert_eq!(rankings.groups[0].entries[0].label, "Code.exe ×2");
+    assert_eq!(rankings.groups[0].entries[0].value_label, "20.0 %");
+    assert_eq!(rankings.groups[0].entries[1].label, "chrome.exe");
     assert_eq!(rankings.groups[1].status, "available");
-    assert_eq!(rankings.groups[1].entries[0].label, "chrome.exe (2222)");
+    assert_eq!(rankings.groups[1].entries[0].label, "vmmemWSL");
+    assert_eq!(rankings.groups[1].entries[0].value_label, "5.0 GiB");
+    assert_eq!(rankings.groups[1].entries[1].label, "Code.exe ×2");
+    assert_eq!(rankings.groups[1].entries[1].value_label, "2.0 GiB");
 }
 
 #[test]
@@ -1461,13 +1492,13 @@ fn builds_rankings_excluding_shell_host_when_real_app_like_candidates_exist() {
     );
 
     assert_eq!(rankings.groups[0].status, "available");
-    assert_eq!(rankings.groups[0].entries[0].label, "chrome.exe (2222)");
+    assert_eq!(rankings.groups[0].entries[0].label, "chrome.exe");
     assert!(rankings.groups[0]
         .entries
         .iter()
         .all(|entry| !entry.label.starts_with("explorer.exe")));
     assert_eq!(rankings.groups[1].status, "available");
-    assert_eq!(rankings.groups[1].entries[0].label, "chrome.exe (2222)");
+    assert_eq!(rankings.groups[1].entries[0].label, "chrome.exe");
     assert!(rankings.groups[1]
         .entries
         .iter()
@@ -1529,8 +1560,8 @@ fn builds_rankings_excluding_shell_host_when_explorer_focus_title_is_empty() {
         &ReviewTimeRange::default(),
     );
 
-    assert_eq!(rankings.groups[0].entries[0].label, "chrome.exe (2222)");
-    assert_eq!(rankings.groups[1].entries[0].label, "chrome.exe (2222)");
+    assert_eq!(rankings.groups[0].entries[0].label, "chrome.exe");
+    assert_eq!(rankings.groups[1].entries[0].label, "chrome.exe");
     assert!(rankings.groups[0]
         .entries
         .iter()
