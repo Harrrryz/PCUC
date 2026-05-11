@@ -20,6 +20,13 @@ const MINIMAP_PREFERRED_KEYS: [&str; 5] = [
     "gpu.package.power",
     "raw.power.package",
 ];
+const PROCESS_APPEARED_IN_SNAPSHOT_DETAILS: &str = "process appeared in snapshot";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SnapshotStartAggregate {
+    first_index: usize,
+    count: usize,
+}
 
 pub fn build_review_overview(session: &SessionSummary, timeline: &SessionTimeline) -> ReviewOverview {
     let bounds = resolve_range(session, timeline, &ReviewTimeRange::default());
@@ -446,11 +453,53 @@ fn build_metric_summaries(metric_series: &[ReviewMetricSeries]) -> Vec<ReviewMet
 }
 
 fn build_review_markers(timeline: &SessionTimeline, bounds: &ReviewTimeBounds) -> Vec<ReviewMarker> {
+    let focused_process_names = build_real_focus_process_names(&timeline.events);
+    let initial_snapshot_started_at_utc = timeline
+        .events
+        .iter()
+        .find(|event| is_snapshot_process_start(event))
+        .map(|event| event.timestamp_utc.as_str());
+    let initial_snapshot_start_aggregates = build_initial_snapshot_start_aggregates(
+        &timeline.events,
+        bounds,
+        initial_snapshot_started_at_utc,
+        &focused_process_names,
+    );
+
     timeline
         .events
         .iter()
-        .filter(|event| event.timestamp_utc >= bounds.start_at_utc && event.timestamp_utc <= bounds.end_at_utc)
-        .filter_map(|event| {
+        .enumerate()
+        .filter(|(_, event)| {
+            event.timestamp_utc >= bounds.start_at_utc && event.timestamp_utc <= bounds.end_at_utc
+        })
+        .filter_map(|(index, event)| {
+            if is_initial_snapshot_process_start(event, initial_snapshot_started_at_utc) {
+                let key = (event.timestamp_utc.clone(), event.process_name.clone());
+                let aggregate = initial_snapshot_start_aggregates.get(&key)?;
+                if aggregate.first_index != index {
+                    return None;
+                }
+
+                return Some(ReviewMarker {
+                    id: format!(
+                        "{}-{}-start-existing-{}",
+                        event.timestamp_utc, event.process_name, index
+                    ),
+                    kind: "start".to_string(),
+                    label: initial_snapshot_start_label(&event.process_name, aggregate.count),
+                    details: initial_snapshot_start_details(aggregate.count),
+                    process_name: event.process_name.clone(),
+                    pid: if aggregate.count == 1 && event.pid != 0 {
+                        Some(event.pid)
+                    } else {
+                        None
+                    },
+                    timestamp_utc: event.timestamp_utc.clone(),
+                    severity: "info".to_string(),
+                });
+            }
+
             let (kind, label) = match event.event_type {
                 EventType::ProcessStarted => ("start", format!("{} 启动", event.process_name)),
                 EventType::ProcessExited => ("stop", format!("{} 退出", event.process_name)),
@@ -463,7 +512,14 @@ fn build_review_markers(timeline: &SessionTimeline, bounds: &ReviewTimeBounds) -
             };
 
             Some(ReviewMarker {
-                id: format!("{}-{}-{}", event.timestamp_utc, event.process_name, event.pid),
+                id: format!(
+                    "{}-{}-{}-{}-{}",
+                    event.timestamp_utc,
+                    event.process_name,
+                    event.pid,
+                    kind,
+                    index
+                ),
                 kind: kind.to_string(),
                 label,
                 details: event.details.clone(),
@@ -478,6 +534,85 @@ fn build_review_markers(timeline: &SessionTimeline, bounds: &ReviewTimeBounds) -
             })
         })
         .collect()
+}
+
+fn build_initial_snapshot_start_aggregates(
+    events: &[EventRecord],
+    bounds: &ReviewTimeBounds,
+    initial_snapshot_started_at_utc: Option<&str>,
+    focused_process_names: &BTreeSet<String>,
+) -> BTreeMap<(String, String), SnapshotStartAggregate> {
+    let Some(initial_snapshot_started_at_utc) = initial_snapshot_started_at_utc else {
+        return BTreeMap::new();
+    };
+
+    let mut aggregates = BTreeMap::<(String, String), SnapshotStartAggregate>::new();
+    for (index, event) in events.iter().enumerate() {
+        if event.timestamp_utc < bounds.start_at_utc || event.timestamp_utc > bounds.end_at_utc {
+            continue;
+        }
+        if !is_initial_snapshot_process_start(event, Some(initial_snapshot_started_at_utc)) {
+            continue;
+        }
+        if !focused_process_names.is_empty() && !focused_process_names.contains(&event.process_name) {
+            continue;
+        }
+
+        aggregates
+            .entry((event.timestamp_utc.clone(), event.process_name.clone()))
+            .and_modify(|aggregate| aggregate.count += 1)
+            .or_insert(SnapshotStartAggregate {
+                first_index: index,
+                count: 1,
+            });
+    }
+
+    aggregates
+}
+
+fn build_real_focus_process_names(events: &[EventRecord]) -> BTreeSet<String> {
+    events
+        .iter()
+        .filter(|event| {
+            event.event_type == EventType::ForegroundWindowChanged
+                && event.pid != 0
+                && !is_placeholder_foreground_process_name(&event.process_name)
+                && !is_shell_overlay_focus_label(&event.details)
+        })
+        .map(|event| event.process_name.clone())
+        .collect()
+}
+
+fn is_initial_snapshot_process_start(
+    event: &EventRecord,
+    initial_snapshot_started_at_utc: Option<&str>,
+) -> bool {
+    let Some(initial_snapshot_started_at_utc) = initial_snapshot_started_at_utc else {
+        return false;
+    };
+
+    is_snapshot_process_start(event) && event.timestamp_utc == initial_snapshot_started_at_utc
+}
+
+fn is_snapshot_process_start(event: &EventRecord) -> bool {
+    event.event_type == EventType::ProcessStarted
+        && event.details == PROCESS_APPEARED_IN_SNAPSHOT_DETAILS
+}
+
+fn initial_snapshot_start_label(process_name: &str, count: usize) -> String {
+    if count > 1 {
+        return format!("{process_name} 已存在 ×{count}");
+    }
+
+    format!("{process_name} 已存在")
+}
+
+fn initial_snapshot_start_details(count: usize) -> String {
+    if count > 1 {
+        return format!("录制开始时已存在于进程快照中（{count} 个实例）。");
+    }
+
+    "录制开始时已存在于进程快照中。".to_string()
 }
 
 fn build_anomaly_spans(
@@ -661,19 +796,25 @@ fn append_lane_segment(
     kind: &str,
     segment: Option<AppLaneSegment>,
 ) {
-    let Some(segment) = segment else {
+    let Some(mut segment) = segment else {
         return;
     };
 
     lanes.entry(id.clone())
-        .and_modify(|lane| lane.segments.push(segment.clone()))
+        .and_modify(|lane| {
+            segment.id = format!("{}-{}", segment.id, lane.segments.len());
+            lane.segments.push(segment.clone());
+        })
         .or_insert(AppLane {
             id,
             label,
             kind: kind.to_string(),
             instance_count: if kind == "process" { Some(1) } else { None },
             is_app_like: None,
-            segments: vec![segment],
+            segments: {
+                segment.id = format!("{}-0", segment.id);
+                vec![segment]
+            },
         });
 }
 

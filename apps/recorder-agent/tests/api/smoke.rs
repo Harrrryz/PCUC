@@ -423,6 +423,145 @@ async fn app_lanes_endpoint_returns_process_and_focus_lanes() {
 }
 
 #[tokio::test]
+async fn review_window_endpoint_collapses_initial_snapshot_start_bursts_into_existing_markers() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "ProcessStarted",
+        "Code.exe",
+        2001,
+        "process appeared in snapshot",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "ProcessStarted",
+        "Code.exe",
+        2002,
+        "process appeared in snapshot",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "ProcessStarted",
+        "Feishu.exe",
+        3001,
+        "process appeared in snapshot",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:15Z",
+        "ForegroundWindowChanged",
+        "Code.exe",
+        2001,
+        "summary.txt - PCUC - Visual Studio Code",
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/review-window")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    let markers = payload["markers"].as_array().unwrap();
+
+    assert_eq!(markers.len(), 2);
+    assert_eq!(markers[0]["label"], "Code.exe 已存在 ×2");
+    assert_eq!(markers[0]["pid"], Value::Null);
+    assert_eq!(markers[0]["details"], "录制开始时已存在于进程快照中（2 个实例）。");
+    assert_eq!(markers[1]["label"], "Code.exe");
+}
+
+#[tokio::test]
+async fn review_window_endpoint_filters_initial_snapshot_existing_markers_to_focused_processes() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "ProcessStarted",
+        "AppleMusic.exe",
+        2001,
+        "process appeared in snapshot",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "ProcessStarted",
+        "AMPLibraryAgent.exe",
+        3001,
+        "process appeared in snapshot",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:15Z",
+        "ForegroundWindowChanged",
+        "AppleMusic.exe",
+        2001,
+        "Apple Music",
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/review-window")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    let markers = payload["markers"].as_array().unwrap();
+
+    assert_eq!(markers.len(), 2);
+    assert_eq!(markers[0]["label"], "AppleMusic.exe 已存在");
+    assert_eq!(markers[1]["label"], "AppleMusic.exe");
+    assert!(markers
+        .iter()
+        .all(|marker| marker["process_name"] != "AMPLibraryAgent.exe"));
+}
+
+#[tokio::test]
 async fn app_lanes_endpoint_filters_explorer_system_tray_overflow_focus_lanes() {
     let file = NamedTempFile::new().unwrap();
     let conn = open_database(file.path()).unwrap();

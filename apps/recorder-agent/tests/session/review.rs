@@ -149,6 +149,217 @@ fn builds_review_window_with_visible_metrics_markers_and_anomaly_spans() {
 }
 
 #[test]
+fn builds_review_window_assigns_unique_marker_ids_when_events_share_identity() {
+    let session = sample_session();
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "Code.exe".to_string(),
+                pid: 2001,
+                details: "manual launch".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "Code.exe".to_string(),
+                pid: 2001,
+                details: "summary.txt - PCUC - Visual Studio Code".to_string(),
+            },
+        ],
+        telemetry: vec![],
+    };
+
+    let window = build_review_window(&session, &timeline, &ReviewTimeRange::default());
+    let mut marker_ids = window
+        .markers
+        .iter()
+        .map(|marker| marker.id.as_str())
+        .collect::<Vec<_>>();
+    let marker_count = marker_ids.len();
+
+    marker_ids.sort_unstable();
+    marker_ids.dedup();
+
+    assert_eq!(window.markers.len(), 2);
+    assert_eq!(marker_ids.len(), marker_count);
+}
+
+#[test]
+fn builds_review_window_collapses_initial_snapshot_start_bursts_into_existing_markers() {
+    let session = sample_session();
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "Code.exe".to_string(),
+                pid: 2001,
+                details: "process appeared in snapshot".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "Code.exe".to_string(),
+                pid: 2002,
+                details: "process appeared in snapshot".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "Feishu.exe".to_string(),
+                pid: 3001,
+                details: "process appeared in snapshot".to_string(),
+            },
+        ],
+        telemetry: vec![],
+    };
+
+    let window = build_review_window(&session, &timeline, &ReviewTimeRange::default());
+
+    assert_eq!(window.markers.len(), 2);
+    assert_eq!(window.markers[0].kind, "start");
+    assert_eq!(window.markers[0].label, "Code.exe 已存在 ×2");
+    assert_eq!(window.markers[0].pid, None);
+    assert_eq!(window.markers[0].details, "录制开始时已存在于进程快照中（2 个实例）。");
+    assert_eq!(window.markers[1].label, "Feishu.exe 已存在");
+    assert_eq!(window.markers[1].pid, Some(3001));
+    assert_eq!(window.markers[1].details, "录制开始时已存在于进程快照中。");
+}
+
+#[test]
+fn builds_review_window_keeps_later_snapshot_starts_as_launch_markers() {
+    let session = sample_session();
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "Code.exe".to_string(),
+                pid: 2001,
+                details: "process appeared in snapshot".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:20Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "Code.exe".to_string(),
+                pid: 2002,
+                details: "process appeared in snapshot".to_string(),
+            },
+        ],
+        telemetry: vec![],
+    };
+
+    let window = build_review_window(&session, &timeline, &ReviewTimeRange::default());
+
+    assert_eq!(window.markers.len(), 2);
+    assert_eq!(window.markers[0].label, "Code.exe 已存在");
+    assert_eq!(window.markers[1].label, "Code.exe 启动");
+    assert_eq!(window.markers[1].pid, Some(2002));
+    assert_eq!(window.markers[1].details, "process appeared in snapshot");
+}
+
+#[test]
+fn builds_review_window_filters_initial_snapshot_existing_markers_to_focused_processes() {
+    let session = sample_session();
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "AppleMusic.exe".to_string(),
+                pid: 2001,
+                details: "process appeared in snapshot".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "AMPLibraryAgent.exe".to_string(),
+                pid: 3001,
+                details: "process appeared in snapshot".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:10Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "AppleMusic.exe".to_string(),
+                pid: 2001,
+                details: "Apple Music".to_string(),
+            },
+        ],
+        telemetry: vec![],
+    };
+
+    let window = build_review_window(&session, &timeline, &ReviewTimeRange::default());
+
+    assert_eq!(window.markers.len(), 2);
+    assert_eq!(window.markers[0].label, "AppleMusic.exe 已存在");
+    assert_eq!(window.markers[1].label, "AppleMusic.exe");
+    assert!(window
+        .markers
+        .iter()
+        .all(|marker| marker.process_name != "AMPLibraryAgent.exe"));
+}
+
+#[test]
+fn builds_review_window_keeps_initial_snapshot_existing_markers_when_no_real_focus_identity_exists() {
+    let session = sample_session();
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "degraded".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "AppleMusic.exe".to_string(),
+                pid: 2001,
+                details: "process appeared in snapshot".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "AMPLibraryAgent.exe".to_string(),
+                pid: 3001,
+                details: "process appeared in snapshot".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:10Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "foreground-window".to_string(),
+                pid: 0,
+                details: "unsupported-non-windows".to_string(),
+            },
+        ],
+        telemetry: vec![],
+    };
+
+    let window = build_review_window(&session, &timeline, &ReviewTimeRange::default());
+
+    assert_eq!(window.markers.len(), 2);
+    let mut labels = window
+        .markers
+        .iter()
+        .map(|marker| marker.label.as_str())
+        .collect::<Vec<_>>();
+    labels.sort_unstable();
+
+    assert_eq!(labels, vec!["AMPLibraryAgent.exe 已存在", "AppleMusic.exe 已存在"]);
+}
+
+#[test]
 fn builds_analysis_bundle_from_current_review_projection() {
     let session = sample_session();
     let timeline = sample_timeline();
@@ -421,6 +632,66 @@ fn builds_app_lanes_does_not_mark_explorer_process_app_like_from_shell_samples_o
         .lanes
         .iter()
         .all(|lane| !(lane.kind == "focus" && lane.label == "explorer.exe")));
+}
+
+#[test]
+fn builds_app_lanes_assigns_unique_segment_ids_when_parallel_instances_share_bounds() {
+    let session = sample_session();
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "chrome.exe".to_string(),
+                pid: 2001,
+                details: "tab a".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "chrome.exe".to_string(),
+                pid: 2002,
+                details: "tab b".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:30Z".to_string(),
+                event_type: EventType::ProcessExited,
+                process_name: "chrome.exe".to_string(),
+                pid: 2001,
+                details: "tab a closed".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:30Z".to_string(),
+                event_type: EventType::ProcessExited,
+                process_name: "chrome.exe".to_string(),
+                pid: 2002,
+                details: "tab b closed".to_string(),
+            },
+        ],
+        telemetry: vec![],
+    };
+
+    let lanes = build_app_lane_collection(&session, &timeline, &[], &ReviewTimeRange::default());
+    let chrome_lane = lanes
+        .lanes
+        .iter()
+        .find(|lane| lane.kind == "process" && lane.label == "chrome.exe")
+        .expect("chrome.exe process lane");
+    let mut segment_ids = chrome_lane
+        .segments
+        .iter()
+        .map(|segment| segment.id.as_str())
+        .collect::<Vec<_>>();
+    let segment_count = segment_ids.len();
+
+    segment_ids.sort_unstable();
+    segment_ids.dedup();
+
+    assert_eq!(chrome_lane.segments.len(), 2);
+    assert_eq!(segment_ids.len(), segment_count);
 }
 
 #[test]
