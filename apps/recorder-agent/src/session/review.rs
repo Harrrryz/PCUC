@@ -699,6 +699,7 @@ fn build_process_app_like_hints(
         if event.event_type == EventType::ForegroundWindowChanged
             && event.pid != 0
             && !is_placeholder_foreground_process_name(&event.process_name)
+            && !is_shell_overlay_focus_label(&event.details)
         {
             hints.insert(event.process_name.clone(), Some(true));
         }
@@ -744,10 +745,13 @@ fn is_shell_overlay_focus_label(label: &str) -> bool {
         .trim()
         .to_ascii_lowercase()
         .chars()
-        .filter(|value| value.is_alphanumeric() || !value.is_ascii())
+        .filter(|value| value.is_alphanumeric())
         .collect::<String>();
 
-    normalized == "任务切换" || normalized == "taskswitching" || normalized == "alttab"
+    normalized == "任务切换"
+        || normalized == "taskswitching"
+        || normalized == "alttab"
+        || normalized == "系统托盘溢出窗口"
 }
 
 fn maybe_clip_segment(

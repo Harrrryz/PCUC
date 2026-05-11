@@ -19,7 +19,16 @@ function Invoke-RecorderJson {
         [string]$Path
     )
 
-    Invoke-RestMethod -Uri ($ApiBase.TrimEnd("/") + $Path) -Method Get
+    (Invoke-RecorderJsonText -Path $Path) | ConvertFrom-Json
+}
+
+function Invoke-RecorderJsonText {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+
+    (Invoke-WebRequest -Uri ($ApiBase.TrimEnd("/") + $Path) -Method Get).Content
 }
 
 function Write-JsonFile {
@@ -27,16 +36,18 @@ function Write-JsonFile {
         [Parameter(Mandatory = $true)]
         [string]$Name,
         [Parameter(Mandatory = $true)]
-        $Value
+        [string]$Content
     )
 
     $path = Join-Path $outputDir $Name
-    $Value | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $path -Encoding UTF8
+    $Content | Set-Content -LiteralPath $path -Encoding UTF8
     return $path
 }
 
-$status = Invoke-RecorderJson "/status"
-$sessions = Invoke-RecorderJson "/sessions"
+$statusJson = Invoke-RecorderJsonText "/status"
+$sessionsJson = Invoke-RecorderJsonText "/sessions"
+$status = $statusJson | ConvertFrom-Json
+$sessions = $sessionsJson | ConvertFrom-Json
 
 if (-not $sessions -or $sessions.Count -eq 0) {
     throw "Recorder 当前没有任何 session，无法导出验收证据。"
@@ -53,20 +64,20 @@ else {
     }
 }
 
-$reviewWindow = Invoke-RecorderJson "/sessions/$SessionId/review-window"
-$appLanes = Invoke-RecorderJson "/sessions/$SessionId/app-lanes"
-$rankings = Invoke-RecorderJson "/sessions/$SessionId/rankings"
-$timeline = Invoke-RecorderJson "/sessions/$SessionId/timeline"
-$exported = Invoke-RecorderJson "/sessions/$SessionId/export-session-json"
+$reviewWindowJson = Invoke-RecorderJsonText "/sessions/$SessionId/review-window"
+$appLanesJson = Invoke-RecorderJsonText "/sessions/$SessionId/app-lanes"
+$rankingsJson = Invoke-RecorderJsonText "/sessions/$SessionId/rankings"
+$timelineJson = Invoke-RecorderJsonText "/sessions/$SessionId/timeline"
+$exportedJson = Invoke-RecorderJsonText "/sessions/$SessionId/export-session-json"
 
 $written = @(
-    Write-JsonFile -Name "status.json" -Value $status
-    Write-JsonFile -Name "sessions.json" -Value $sessions
-    Write-JsonFile -Name "review-window.json" -Value $reviewWindow
-    Write-JsonFile -Name "app-lanes.json" -Value $appLanes
-    Write-JsonFile -Name "rankings.json" -Value $rankings
-    Write-JsonFile -Name "timeline.json" -Value $timeline
-    Write-JsonFile -Name "export-session-json.json" -Value $exported
+    Write-JsonFile -Name "status.json" -Content $statusJson
+    Write-JsonFile -Name "sessions.json" -Content $sessionsJson
+    Write-JsonFile -Name "review-window.json" -Content $reviewWindowJson
+    Write-JsonFile -Name "app-lanes.json" -Content $appLanesJson
+    Write-JsonFile -Name "rankings.json" -Content $rankingsJson
+    Write-JsonFile -Name "timeline.json" -Content $timelineJson
+    Write-JsonFile -Name "export-session-json.json" -Content $exportedJson
 )
 
 $summary = @"
