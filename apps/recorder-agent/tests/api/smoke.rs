@@ -562,6 +562,114 @@ async fn review_window_endpoint_filters_initial_snapshot_existing_markers_to_foc
 }
 
 #[tokio::test]
+async fn review_window_endpoint_filters_unfocused_runtime_snapshot_churn_from_default_track() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "ProcessStarted",
+        "Code.exe",
+        2001,
+        "process appeared in snapshot",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:02Z",
+        "ForegroundWindowChanged",
+        "Code.exe",
+        2001,
+        "summary.txt - PCUC - Visual Studio Code",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:03Z",
+        "ProcessStarted",
+        "docker.exe",
+        3001,
+        "process appeared in snapshot",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:04Z",
+        "ProcessExited",
+        "docker.exe",
+        3001,
+        "process disappeared from snapshot",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:05Z",
+        "ProcessStarted",
+        "Code.exe",
+        2002,
+        "process appeared in snapshot",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:06Z",
+        "ProcessExited",
+        "Code.exe",
+        2002,
+        "process disappeared from snapshot",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:07Z",
+        "ProcessExited",
+        "Code.exe",
+        2001,
+        "process disappeared from snapshot",
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/review-window")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    let markers = payload["markers"].as_array().unwrap();
+    let labels = markers
+        .iter()
+        .map(|marker| marker["label"].as_str().unwrap())
+        .collect::<Vec<_>>();
+
+    assert_eq!(labels, vec!["Code.exe 已存在", "Code.exe", "Code.exe 退出"]);
+    assert!(markers
+        .iter()
+        .all(|marker| marker["process_name"] != "docker.exe"));
+    assert!(markers.iter().all(|marker| marker["pid"] != 2002));
+}
+
+#[tokio::test]
 async fn app_lanes_endpoint_filters_explorer_system_tray_overflow_focus_lanes() {
     let file = NamedTempFile::new().unwrap();
     let conn = open_database(file.path()).unwrap();
@@ -844,6 +952,143 @@ async fn app_lanes_endpoint_groups_same_app_instances_and_omits_placeholder_focu
     assert_eq!(payload["lanes"][0]["kind"], "process");
     assert_eq!(payload["lanes"][0]["instance_count"], 2);
     assert_eq!(payload["lanes"][0]["segments"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn app_lanes_endpoint_limits_app_like_process_lanes_to_windowed_or_focused_instances() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "ProcessStarted",
+        "zen.exe",
+        2001,
+        "main window",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "ProcessStarted",
+        "zen.exe",
+        2002,
+        "renderer",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "ProcessStarted",
+        "zen.exe",
+        2003,
+        "utility",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:10Z",
+        "ForegroundWindowChanged",
+        "zen.exe",
+        2001,
+        "Zen Browser",
+    )
+    .unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:05Z",
+        "zen.exe",
+        2001,
+        Some("C:/Program Files/Zen/zen.exe"),
+        Some(500),
+        Some(true),
+        8.5,
+        805_306_368,
+        "top_cpu",
+    )
+    .unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:06Z",
+        "zen.exe",
+        2002,
+        Some("C:/Program Files/Zen/zen.exe"),
+        Some(2001),
+        Some(false),
+        4.0,
+        134_217_728,
+        "top_memory",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:20Z",
+        "ProcessExited",
+        "zen.exe",
+        2002,
+        "renderer exit",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:25Z",
+        "ProcessExited",
+        "zen.exe",
+        2003,
+        "utility exit",
+    )
+    .unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:30Z",
+        "ProcessExited",
+        "zen.exe",
+        2001,
+        "main window exit",
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/app-lanes")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    let zen_lane = payload["lanes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|lane| lane["kind"] == "process" && lane["label"] == "zen.exe")
+        .expect("zen.exe process lane");
+
+    assert_eq!(zen_lane["is_app_like"], true);
+    assert_eq!(zen_lane["instance_count"], 1);
+    assert_eq!(zen_lane["segments"].as_array().unwrap().len(), 1);
+    assert_eq!(zen_lane["segments"][0]["start_at_utc"], "2026-04-16T20:00:01Z");
+    assert_eq!(zen_lane["segments"][0]["end_at_utc"], "2026-04-16T20:00:30Z");
 }
 
 #[tokio::test]
@@ -1185,6 +1430,85 @@ async fn rankings_endpoint_prefers_windowed_process_samples_when_window_hints_ex
     assert_eq!(payload["groups"][0]["entries"][0]["label"], "chrome.exe (2222)");
     assert_eq!(payload["groups"][1]["status"], "available");
     assert_eq!(payload["groups"][1]["entries"][0]["label"], "chrome.exe (2222)");
+}
+
+#[tokio::test]
+async fn rankings_endpoint_excludes_shell_host_when_real_app_like_candidates_exist() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    insert_event(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:10Z",
+        "ForegroundWindowChanged",
+        "chrome.exe",
+        2222,
+        "Docs - Chrome",
+    )
+    .unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:05Z",
+        "explorer.exe",
+        100,
+        Some("C:/Windows/explorer.exe"),
+        Some(4),
+        Some(true),
+        92.0,
+        2_147_483_648,
+        "top_cpu,top_memory",
+    )
+    .unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:06Z",
+        "chrome.exe",
+        2222,
+        Some("C:/Program Files/Google/Chrome/chrome.exe"),
+        Some(501),
+        Some(true),
+        41.5,
+        805_306_368,
+        "top_cpu,top_memory",
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/rankings")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["groups"][0]["status"], "available");
+    assert_eq!(payload["groups"][0]["entries"][0]["label"], "chrome.exe (2222)");
+    assert!(payload["groups"][0]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|entry| !entry["label"].as_str().unwrap().starts_with("explorer.exe")));
+    assert_eq!(payload["groups"][1]["status"], "available");
+    assert_eq!(payload["groups"][1]["entries"][0]["label"], "chrome.exe (2222)");
+    assert!(payload["groups"][1]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|entry| !entry["label"].as_str().unwrap().starts_with("explorer.exe")));
 }
 
 #[tokio::test]

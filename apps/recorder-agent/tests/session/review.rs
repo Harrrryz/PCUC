@@ -360,6 +360,85 @@ fn builds_review_window_keeps_initial_snapshot_existing_markers_when_no_real_foc
 }
 
 #[test]
+fn builds_review_window_filters_unfocused_runtime_snapshot_churn_from_default_track() {
+    let session = sample_session();
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "Code.exe".to_string(),
+                pid: 2001,
+                details: "process appeared in snapshot".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:02Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "Code.exe".to_string(),
+                pid: 2001,
+                details: "summary.txt - PCUC - Visual Studio Code".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:03Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "docker.exe".to_string(),
+                pid: 3001,
+                details: "process appeared in snapshot".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:04Z".to_string(),
+                event_type: EventType::ProcessExited,
+                process_name: "docker.exe".to_string(),
+                pid: 3001,
+                details: "process disappeared from snapshot".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:05Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "Code.exe".to_string(),
+                pid: 2002,
+                details: "process appeared in snapshot".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
+                event_type: EventType::ProcessExited,
+                process_name: "Code.exe".to_string(),
+                pid: 2002,
+                details: "process disappeared from snapshot".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:07Z".to_string(),
+                event_type: EventType::ProcessExited,
+                process_name: "Code.exe".to_string(),
+                pid: 2001,
+                details: "process disappeared from snapshot".to_string(),
+            },
+        ],
+        telemetry: vec![],
+    };
+
+    let window = build_review_window(&session, &timeline, &ReviewTimeRange::default());
+    let labels = window
+        .markers
+        .iter()
+        .map(|marker| marker.label.as_str())
+        .collect::<Vec<_>>();
+
+    assert_eq!(labels, vec!["Code.exe 已存在", "Code.exe", "Code.exe 退出"]);
+    assert!(window
+        .markers
+        .iter()
+        .all(|marker| marker.process_name != "docker.exe"));
+    assert!(window
+        .markers
+        .iter()
+        .all(|marker| !(marker.process_name == "Code.exe" && marker.pid == Some(2002))));
+}
+
+#[test]
 fn builds_analysis_bundle_from_current_review_projection() {
     let session = sample_session();
     let timeline = sample_timeline();
@@ -692,6 +771,106 @@ fn builds_app_lanes_assigns_unique_segment_ids_when_parallel_instances_share_bou
 
     assert_eq!(chrome_lane.segments.len(), 2);
     assert_eq!(segment_ids.len(), segment_count);
+}
+
+#[test]
+fn builds_app_lanes_limit_app_like_process_lanes_to_windowed_or_focused_instances() {
+    let session = sample_session();
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "zen.exe".to_string(),
+                pid: 2001,
+                details: "main window".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "zen.exe".to_string(),
+                pid: 2002,
+                details: "renderer".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:01Z".to_string(),
+                event_type: EventType::ProcessStarted,
+                process_name: "zen.exe".to_string(),
+                pid: 2003,
+                details: "utility".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:10Z".to_string(),
+                event_type: EventType::ForegroundWindowChanged,
+                process_name: "zen.exe".to_string(),
+                pid: 2001,
+                details: "Zen Browser".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:20Z".to_string(),
+                event_type: EventType::ProcessExited,
+                process_name: "zen.exe".to_string(),
+                pid: 2002,
+                details: "renderer exit".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:25Z".to_string(),
+                event_type: EventType::ProcessExited,
+                process_name: "zen.exe".to_string(),
+                pid: 2003,
+                details: "utility exit".to_string(),
+            },
+            EventRecord {
+                timestamp_utc: "2026-04-16T20:00:30Z".to_string(),
+                event_type: EventType::ProcessExited,
+                process_name: "zen.exe".to_string(),
+                pid: 2001,
+                details: "main window exit".to_string(),
+            },
+        ],
+        telemetry: vec![],
+    };
+    let process_samples = vec![
+        PersistedProcessSample {
+            timestamp_utc: "2026-04-16T20:00:05Z".to_string(),
+            process_name: "zen.exe".to_string(),
+            pid: 2001,
+            exe_path: Some("C:/Program Files/Zen/zen.exe".to_string()),
+            parent_pid: Some(500),
+            has_window: Some(true),
+            cpu_percent: 8.5,
+            rss_bytes: 805_306_368,
+            sample_reason: "top_cpu".to_string(),
+        },
+        PersistedProcessSample {
+            timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
+            process_name: "zen.exe".to_string(),
+            pid: 2002,
+            exe_path: Some("C:/Program Files/Zen/zen.exe".to_string()),
+            parent_pid: Some(2001),
+            has_window: Some(false),
+            cpu_percent: 4.0,
+            rss_bytes: 134_217_728,
+            sample_reason: "top_memory".to_string(),
+        },
+    ];
+
+    let lanes =
+        build_app_lane_collection(&session, &timeline, &process_samples, &ReviewTimeRange::default());
+    let zen_lane = lanes
+        .lanes
+        .iter()
+        .find(|lane| lane.kind == "process" && lane.label == "zen.exe")
+        .expect("zen.exe process lane");
+
+    assert_eq!(zen_lane.is_app_like, Some(true));
+    assert_eq!(zen_lane.instance_count, Some(1));
+    assert_eq!(zen_lane.segments.len(), 1);
+    assert_eq!(zen_lane.segments[0].start_at_utc, "2026-04-16T20:00:01Z");
+    assert_eq!(zen_lane.segments[0].end_at_utc, "2026-04-16T20:00:30Z");
 }
 
 #[test]
@@ -1071,4 +1250,64 @@ fn builds_rankings_by_preferring_windowed_processes_when_window_hints_exist() {
     assert_eq!(rankings.groups[0].entries[0].label, "chrome.exe (2222)");
     assert_eq!(rankings.groups[1].status, "available");
     assert_eq!(rankings.groups[1].entries[0].label, "chrome.exe (2222)");
+}
+
+#[test]
+fn builds_rankings_excluding_shell_host_when_real_app_like_candidates_exist() {
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![EventRecord {
+            timestamp_utc: "2026-04-16T20:00:10Z".to_string(),
+            event_type: EventType::ForegroundWindowChanged,
+            process_name: "chrome.exe".to_string(),
+            pid: 2222,
+            details: "Docs - Chrome".to_string(),
+        }],
+        telemetry: vec![],
+    };
+
+    let rankings = build_ranking_panel(
+        &sample_session(),
+        &timeline,
+        &[
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:00:05Z".to_string(),
+                process_name: "explorer.exe".to_string(),
+                pid: 100,
+                exe_path: Some("C:/Windows/explorer.exe".to_string()),
+                parent_pid: Some(4),
+                has_window: Some(true),
+                cpu_percent: 92.0,
+                rss_bytes: 2_147_483_648,
+                sample_reason: "top_cpu,top_memory".to_string(),
+            },
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
+                process_name: "chrome.exe".to_string(),
+                pid: 2222,
+                exe_path: Some("C:/Program Files/Google/Chrome/chrome.exe".to_string()),
+                parent_pid: Some(501),
+                has_window: Some(true),
+                cpu_percent: 41.5,
+                rss_bytes: 805_306_368,
+                sample_reason: "top_cpu,top_memory".to_string(),
+            },
+        ],
+        &ReviewTimeRange::default(),
+    );
+
+    assert_eq!(rankings.groups[0].status, "available");
+    assert_eq!(rankings.groups[0].entries[0].label, "chrome.exe (2222)");
+    assert!(rankings.groups[0]
+        .entries
+        .iter()
+        .all(|entry| !entry.label.starts_with("explorer.exe")));
+    assert_eq!(rankings.groups[1].status, "available");
+    assert_eq!(rankings.groups[1].entries[0].label, "chrome.exe (2222)");
+    assert!(rankings.groups[1]
+        .entries
+        .iter()
+        .all(|entry| !entry.label.starts_with("explorer.exe")));
 }

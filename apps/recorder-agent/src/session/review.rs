@@ -21,6 +21,7 @@ const MINIMAP_PREFERRED_KEYS: [&str; 5] = [
     "raw.power.package",
 ];
 const PROCESS_APPEARED_IN_SNAPSHOT_DETAILS: &str = "process appeared in snapshot";
+const PROCESS_DISAPPEARED_FROM_SNAPSHOT_DETAILS: &str = "process disappeared from snapshot";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SnapshotStartAggregate {
@@ -75,6 +76,12 @@ pub fn build_app_lane_collection(
     let bounds = resolve_range(session, timeline, requested_range);
     let full_bounds = resolve_range(session, timeline, &ReviewTimeRange::default());
     let process_app_like_hints = build_process_app_like_hints(&timeline.events, process_samples);
+    let app_like_process_instances =
+        build_app_like_process_instances(&timeline.events, process_samples);
+    let app_like_process_names = app_like_process_instances
+        .iter()
+        .map(|(process_name, _)| process_name.clone())
+        .collect::<BTreeSet<_>>();
     let mut process_lanes = BTreeMap::<String, AppLane>::new();
     let mut process_instances = BTreeMap::<String, BTreeSet<u32>>::new();
     let mut open_processes = BTreeMap::<String, String>::new();
@@ -82,6 +89,15 @@ pub fn build_app_lane_collection(
     for event in &timeline.events {
         match event.event_type {
             EventType::ProcessStarted => {
+                if !should_include_process_instance_in_app_lane(
+                    &event.process_name,
+                    event.pid,
+                    &app_like_process_instances,
+                    &app_like_process_names,
+                ) {
+                    continue;
+                }
+
                 process_instances
                     .entry(event.process_name.clone())
                     .or_default()
@@ -89,6 +105,15 @@ pub fn build_app_lane_collection(
                 open_processes.insert(process_key(&event.process_name, event.pid), event.timestamp_utc.clone());
             }
             EventType::ProcessExited => {
+                if !should_include_process_instance_in_app_lane(
+                    &event.process_name,
+                    event.pid,
+                    &app_like_process_instances,
+                    &app_like_process_names,
+                ) {
+                    continue;
+                }
+
                 let key = process_key(&event.process_name, event.pid);
                 let start_at_utc = open_processes
                     .remove(&key)
@@ -209,8 +234,8 @@ pub fn build_ranking_panel(
     let bounds = resolve_range(session, timeline, requested_range);
     let window = build_review_window(session, timeline, requested_range);
     let thermal_entry = build_thermal_ranking_entry(&window);
-    let cpu_entries = build_cpu_ranking_entries(process_samples);
-    let memory_entries = build_memory_ranking_entries(process_samples);
+    let cpu_entries = build_cpu_ranking_entries(&timeline.events, process_samples);
+    let memory_entries = build_memory_ranking_entries(&timeline.events, process_samples);
 
     RankingPanel {
         session_id: timeline.session_id.clone(),
@@ -453,7 +478,11 @@ fn build_metric_summaries(metric_series: &[ReviewMetricSeries]) -> Vec<ReviewMet
 }
 
 fn build_review_markers(timeline: &SessionTimeline, bounds: &ReviewTimeBounds) -> Vec<ReviewMarker> {
-    let focused_process_names = build_real_focus_process_names(&timeline.events);
+    let focused_process_instances = build_real_focus_process_instances(&timeline.events);
+    let focused_process_names = focused_process_instances
+        .iter()
+        .map(|(process_name, _)| process_name.clone())
+        .collect::<BTreeSet<_>>();
     let initial_snapshot_started_at_utc = timeline
         .events
         .iter()
@@ -498,6 +527,13 @@ fn build_review_markers(timeline: &SessionTimeline, bounds: &ReviewTimeBounds) -
                     timestamp_utc: event.timestamp_utc.clone(),
                     severity: "info".to_string(),
                 });
+            }
+            if should_hide_runtime_snapshot_transition_marker(
+                event,
+                initial_snapshot_started_at_utc,
+                &focused_process_instances,
+            ) {
+                return None;
             }
 
             let (kind, label) = match event.event_type {
@@ -570,7 +606,7 @@ fn build_initial_snapshot_start_aggregates(
     aggregates
 }
 
-fn build_real_focus_process_names(events: &[EventRecord]) -> BTreeSet<String> {
+fn build_real_focus_process_instances(events: &[EventRecord]) -> BTreeSet<(String, u32)> {
     events
         .iter()
         .filter(|event| {
@@ -579,7 +615,7 @@ fn build_real_focus_process_names(events: &[EventRecord]) -> BTreeSet<String> {
                 && !is_placeholder_foreground_process_name(&event.process_name)
                 && !is_shell_overlay_focus_label(&event.details)
         })
-        .map(|event| event.process_name.clone())
+        .map(|event| (event.process_name.clone(), event.pid))
         .collect()
 }
 
@@ -597,6 +633,29 @@ fn is_initial_snapshot_process_start(
 fn is_snapshot_process_start(event: &EventRecord) -> bool {
     event.event_type == EventType::ProcessStarted
         && event.details == PROCESS_APPEARED_IN_SNAPSHOT_DETAILS
+}
+
+fn is_snapshot_process_exit(event: &EventRecord) -> bool {
+    event.event_type == EventType::ProcessExited
+        && event.details == PROCESS_DISAPPEARED_FROM_SNAPSHOT_DETAILS
+}
+
+fn should_hide_runtime_snapshot_transition_marker(
+    event: &EventRecord,
+    initial_snapshot_started_at_utc: Option<&str>,
+    focused_process_instances: &BTreeSet<(String, u32)>,
+) -> bool {
+    if focused_process_instances.is_empty() {
+        return false;
+    }
+    if is_initial_snapshot_process_start(event, initial_snapshot_started_at_utc) {
+        return false;
+    }
+    if !is_snapshot_process_start(event) && !is_snapshot_process_exit(event) {
+        return false;
+    }
+
+    !focused_process_instances.contains(&(event.process_name.clone(), event.pid))
 }
 
 fn initial_snapshot_start_label(process_name: &str, count: usize) -> String {
@@ -699,8 +758,11 @@ fn collect_anomaly_evidence_ref_ids(span: &ReviewAnomalySpan, window: &ReviewWin
     evidence_ref_ids
 }
 
-fn build_cpu_ranking_entries(process_samples: &[PersistedProcessSample]) -> Vec<RankingEntry> {
-    let process_samples = preferred_rankable_samples(process_samples);
+fn build_cpu_ranking_entries(
+    events: &[EventRecord],
+    process_samples: &[PersistedProcessSample],
+) -> Vec<RankingEntry> {
+    let process_samples = preferred_rankable_samples(events, process_samples);
     let mut aggregated = BTreeMap::<(String, u32), PersistedProcessSample>::new();
     for sample in process_samples {
         let key = (sample.process_name.clone(), sample.pid);
@@ -735,8 +797,11 @@ fn build_cpu_ranking_entries(process_samples: &[PersistedProcessSample]) -> Vec<
         .collect()
 }
 
-fn build_memory_ranking_entries(process_samples: &[PersistedProcessSample]) -> Vec<RankingEntry> {
-    let process_samples = preferred_rankable_samples(process_samples);
+fn build_memory_ranking_entries(
+    events: &[EventRecord],
+    process_samples: &[PersistedProcessSample],
+) -> Vec<RankingEntry> {
+    let process_samples = preferred_rankable_samples(events, process_samples);
     let mut aggregated = BTreeMap::<(String, u32), PersistedProcessSample>::new();
     for sample in process_samples {
         let key = (sample.process_name.clone(), sample.pid);
@@ -775,7 +840,20 @@ fn format_bytes_as_gib(value: u64) -> String {
     format!("{gib:.1} GiB")
 }
 
-fn preferred_rankable_samples(process_samples: &[PersistedProcessSample]) -> Vec<&PersistedProcessSample> {
+fn preferred_rankable_samples<'a>(
+    events: &[EventRecord],
+    process_samples: &'a [PersistedProcessSample],
+) -> Vec<&'a PersistedProcessSample> {
+    let app_like_process_instances = build_app_like_process_instances(events, process_samples);
+    if !app_like_process_instances.is_empty() {
+        return process_samples
+            .iter()
+            .filter(|sample| {
+                app_like_process_instances.contains(&(sample.process_name.clone(), sample.pid))
+            })
+            .collect();
+    }
+
     if !process_samples
         .iter()
         .any(|sample| sample.has_window.is_some())
@@ -849,6 +927,34 @@ fn build_process_app_like_hints(
     }
 
     hints
+}
+
+fn build_app_like_process_instances(
+    events: &[EventRecord],
+    process_samples: &[PersistedProcessSample],
+) -> BTreeSet<(String, u32)> {
+    let mut instances = build_real_focus_process_instances(events);
+
+    for sample in process_samples {
+        if sample.has_window == Some(true) && !is_shell_host_process_name(&sample.process_name) {
+            instances.insert((sample.process_name.clone(), sample.pid));
+        }
+    }
+
+    instances
+}
+
+fn should_include_process_instance_in_app_lane(
+    process_name: &str,
+    pid: u32,
+    app_like_process_instances: &BTreeSet<(String, u32)>,
+    app_like_process_names: &BTreeSet<String>,
+) -> bool {
+    if !app_like_process_names.contains(process_name) {
+        return true;
+    }
+
+    app_like_process_instances.contains(&(process_name.to_string(), pid))
 }
 
 fn is_placeholder_foreground_process_name(process_name: &str) -> bool {
