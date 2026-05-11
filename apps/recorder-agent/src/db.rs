@@ -96,7 +96,9 @@ fn ensure_process_samples_table(conn: &Connection) -> anyhow::Result<()> {
           has_window INTEGER,
           cpu_percent REAL NOT NULL,
           rss_bytes INTEGER NOT NULL,
-          sample_reason TEXT NOT NULL
+          sample_reason TEXT NOT NULL,
+          app_group_key TEXT,
+          app_group_label TEXT
         );
         ",
     )?;
@@ -104,6 +106,8 @@ fn ensure_process_samples_table(conn: &Connection) -> anyhow::Result<()> {
     ensure_column(conn, "process_samples", "exe_path", "exe_path TEXT")?;
     ensure_column(conn, "process_samples", "parent_pid", "parent_pid INTEGER")?;
     ensure_column(conn, "process_samples", "has_window", "has_window INTEGER")?;
+    ensure_column(conn, "process_samples", "app_group_key", "app_group_key TEXT")?;
+    ensure_column(conn, "process_samples", "app_group_label", "app_group_label TEXT")?;
 
     Ok(())
 }
@@ -175,7 +179,9 @@ fn migrate_legacy_process_samples_table(conn: &Connection) -> anyhow::Result<()>
           has_window,
           cpu_percent,
           rss_bytes,
-          sample_reason
+          sample_reason,
+          app_group_key,
+          app_group_label
         )
         SELECT legacy.session_id,
                legacy.timestamp_utc,
@@ -186,7 +192,9 @@ fn migrate_legacy_process_samples_table(conn: &Connection) -> anyhow::Result<()>
                legacy.has_window,
                legacy.cpu_percent,
                legacy.rss_bytes,
-               legacy.sample_reason
+               legacy.sample_reason,
+               NULL,
+               NULL
         FROM process_resource_samples AS legacy
         WHERE NOT EXISTS (
           SELECT 1

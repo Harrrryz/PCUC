@@ -186,6 +186,10 @@ pub struct PersistedProcessSample {
     pub cpu_percent: f64,
     pub rss_bytes: u64,
     pub sample_reason: String,
+    #[serde(skip_serializing, skip_deserializing, default)]
+    pub app_group_key: Option<String>,
+    #[serde(skip_serializing, skip_deserializing, default)]
+    pub app_group_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -85,6 +85,38 @@ pub fn insert_process_sample(
     rss_bytes: u64,
     sample_reason: &str,
 ) -> anyhow::Result<()> {
+    insert_process_sample_with_app_group(
+        conn,
+        session_id,
+        timestamp_utc,
+        process_name,
+        pid,
+        exe_path,
+        parent_pid,
+        has_window,
+        cpu_percent,
+        rss_bytes,
+        sample_reason,
+        None,
+        None,
+    )
+}
+
+pub fn insert_process_sample_with_app_group(
+    conn: &Connection,
+    session_id: &str,
+    timestamp_utc: &str,
+    process_name: &str,
+    pid: u32,
+    exe_path: Option<&str>,
+    parent_pid: Option<u32>,
+    has_window: Option<bool>,
+    cpu_percent: f64,
+    rss_bytes: u64,
+    sample_reason: &str,
+    app_group_key: Option<&str>,
+    app_group_label: Option<&str>,
+) -> anyhow::Result<()> {
     conn.execute(
         "INSERT INTO process_samples(
             session_id,
@@ -96,8 +128,10 @@ pub fn insert_process_sample(
             has_window,
             cpu_percent,
             rss_bytes,
-            sample_reason
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            sample_reason,
+            app_group_key,
+            app_group_label
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             session_id,
             timestamp_utc,
@@ -108,7 +142,9 @@ pub fn insert_process_sample(
             has_window,
             cpu_percent,
             rss_bytes,
-            sample_reason
+            sample_reason,
+            app_group_key,
+            app_group_label
         ],
     )?;
     Ok(())
@@ -379,12 +415,23 @@ fn load_process_samples_from_table(
     let start_at_utc = start_at_utc.unwrap_or("");
     let end_at_utc = end_at_utc.unwrap_or("9999-12-31T23:59:59Z");
     let sql = format!(
-        "SELECT timestamp_utc, process_name, pid, exe_path, parent_pid, has_window, cpu_percent, rss_bytes, sample_reason
+        "SELECT timestamp_utc, process_name, pid, exe_path, parent_pid, has_window, cpu_percent, rss_bytes, sample_reason, {app_group_key}, {app_group_label}
          FROM {table}
          WHERE session_id = ?1
            AND timestamp_utc >= ?2
            AND timestamp_utc <= ?3
          ORDER BY timestamp_utc ASC, id ASC"
+        ,
+        app_group_key = if column_exists(conn, table, "app_group_key")? {
+            "app_group_key"
+        } else {
+            "NULL AS app_group_key"
+        },
+        app_group_label = if column_exists(conn, table, "app_group_label")? {
+            "app_group_label"
+        } else {
+            "NULL AS app_group_label"
+        }
     );
     let mut statement = conn.prepare(&sql)?;
     let samples = statement
@@ -399,6 +446,8 @@ fn load_process_samples_from_table(
                 cpu_percent: row.get(6)?,
                 rss_bytes: row.get(7)?,
                 sample_reason: row.get(8)?,
+                app_group_key: row.get(9)?,
+                app_group_label: row.get(10)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -412,4 +461,14 @@ fn table_exists(conn: &Connection, table: &str) -> anyhow::Result<bool> {
         [table],
         |row| row.get(0),
     )?)
+}
+
+fn column_exists(conn: &Connection, table: &str, column: &str) -> anyhow::Result<bool> {
+    let pragma = format!("PRAGMA table_info({table})");
+    let mut statement = conn.prepare(&pragma)?;
+    let columns = statement
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    Ok(columns.iter().any(|existing| existing == column))
 }

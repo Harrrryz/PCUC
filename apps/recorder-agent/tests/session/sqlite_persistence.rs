@@ -2,6 +2,7 @@ use recorder_agent::db::open_database;
 use recorder_agent::session::storage::{
     insert_event,
     insert_process_sample,
+    insert_process_sample_with_app_group,
     insert_telemetry_sample,
     insert_session,
     list_sessions,
@@ -302,6 +303,49 @@ fn persists_and_loads_process_samples_with_new_api() {
 }
 
 #[test]
+fn persists_internal_process_app_identity_without_changing_json_shape() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    insert_process_sample_with_app_group(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:01Z",
+        "AMPLibraryAgent.exe",
+        74140,
+        Some("C:/Program Files/WindowsApps/AppleInc.AppleMusicWin_1.0.0.0_x64__nzyj5cx40ttqa/AMPLibraryAgent.exe"),
+        Some(2028),
+        Some(false),
+        74.7,
+        120_586_240,
+        "top_cpu,top_memory",
+        Some("pfn:AppleInc.AppleMusicWin_nzyj5cx40ttqa"),
+        Some("Apple Music"),
+    )
+    .unwrap();
+
+    let samples = load_process_samples(
+        &conn,
+        "session-1",
+        Some("2026-04-16T20:00:00Z"),
+        Some("2026-04-16T20:01:00Z"),
+    )
+    .unwrap();
+
+    assert_eq!(samples.len(), 1);
+    assert_eq!(
+        samples[0].app_group_key.as_deref(),
+        Some("pfn:AppleInc.AppleMusicWin_nzyj5cx40ttqa")
+    );
+    assert_eq!(samples[0].app_group_label.as_deref(), Some("Apple Music"));
+
+    let payload: Value = serde_json::to_value(&samples[0]).unwrap();
+    assert!(payload.get("app_group_key").is_none());
+    assert!(payload.get("app_group_label").is_none());
+}
+
+#[test]
 fn loads_process_samples_from_process_samples_table_when_present() {
     let file = NamedTempFile::new().unwrap();
     let conn = open_database(file.path()).unwrap();
@@ -343,6 +387,64 @@ fn loads_process_samples_from_process_samples_table_when_present() {
     assert_eq!(samples[0].exe_path.as_deref(), Some("C:/Bench/R23.exe"));
     assert_eq!(samples[0].parent_pid, Some(500));
     assert_eq!(samples[0].has_window, Some(true));
+}
+
+#[test]
+fn loads_process_samples_from_old_table_without_app_identity_columns() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = Connection::open(file.path()).unwrap();
+    conn.execute_batch(
+        "
+        CREATE TABLE process_samples (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          session_id TEXT NOT NULL,
+          timestamp_utc TEXT NOT NULL,
+          process_name TEXT NOT NULL,
+          pid INTEGER NOT NULL,
+          exe_path TEXT,
+          parent_pid INTEGER,
+          has_window INTEGER,
+          cpu_percent REAL NOT NULL,
+          rss_bytes INTEGER NOT NULL,
+          sample_reason TEXT NOT NULL
+        );
+        ",
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO process_samples(
+            session_id,
+            timestamp_utc,
+            process_name,
+            pid,
+            exe_path,
+            parent_pid,
+            has_window,
+            cpu_percent,
+            rss_bytes,
+            sample_reason
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        (
+            "session-1",
+            "2026-04-16T20:00:01Z",
+            "R23.exe",
+            1001_u32,
+            Some("C:/Bench/R23.exe"),
+            Some(500_u32),
+            Some(true),
+            72.4_f64,
+            536_870_912_u64,
+            "top_cpu",
+        ),
+    )
+    .unwrap();
+
+    let samples = load_process_samples(&conn, "session-1", Some("2026-04-16T20:00:00Z"), Some("2026-04-16T20:01:00Z")).unwrap();
+
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0].process_name, "R23.exe");
+    assert_eq!(samples[0].app_group_key, None);
+    assert_eq!(samples[0].app_group_label, None);
 }
 
 #[test]

@@ -23,6 +23,7 @@ const MINIMAP_PREFERRED_KEYS: [&str; 5] = [
 const PROCESS_APPEARED_IN_SNAPSHOT_DETAILS: &str = "process appeared in snapshot";
 const PROCESS_DISAPPEARED_FROM_SNAPSHOT_DETAILS: &str = "process disappeared from snapshot";
 const RANKING_TOP_N: usize = 5;
+const CURRENT_CPU_SAMPLE_MAX_AGE_MS: i64 = 15_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SnapshotStartAggregate {
@@ -32,7 +33,8 @@ struct SnapshotStartAggregate {
 
 #[derive(Debug, Clone, PartialEq)]
 struct RankingProcessGroup {
-    process_name: String,
+    group_key: String,
+    group_label: String,
     total_cpu_percent: f64,
     total_rss_bytes: u64,
     instance_count: usize,
@@ -243,9 +245,13 @@ pub fn build_ranking_panel(
     let bounds = resolve_range(session, timeline, requested_range);
     let window = build_review_window(session, timeline, requested_range);
     let thermal_entry = build_thermal_ranking_entry(&window);
-    let rankable_process_groups = build_rankable_process_groups(process_samples, &bounds);
-    let cpu_entries = build_cpu_ranking_entries(&rankable_process_groups, logical_processor_count());
-    let memory_entries = build_memory_ranking_entries(&rankable_process_groups);
+    let latest_rankable_samples =
+        build_latest_rankable_samples(&timeline.events, process_samples, &bounds);
+    let fresh_cpu_samples = select_fresh_cpu_samples(&latest_rankable_samples);
+    let cpu_process_groups = build_rankable_process_groups(&fresh_cpu_samples);
+    let memory_process_groups = build_rankable_process_groups(&latest_rankable_samples);
+    let cpu_entries = build_cpu_ranking_entries(&cpu_process_groups, logical_processor_count());
+    let memory_entries = build_memory_ranking_entries(&memory_process_groups);
 
     RankingPanel {
         session_id: timeline.session_id.clone(),
@@ -748,10 +754,11 @@ fn build_thermal_ranking_entry(window: &ReviewWindow) -> Option<RankingEntry> {
     })
 }
 
-fn build_rankable_process_groups(
+fn build_latest_rankable_samples(
+    events: &[EventRecord],
     process_samples: &[PersistedProcessSample],
     bounds: &ReviewTimeBounds,
-) -> Vec<RankingProcessGroup> {
+) -> Vec<PersistedProcessSample> {
     let bounded_samples = process_samples
         .iter()
         .filter(|sample| {
@@ -760,18 +767,44 @@ fn build_rankable_process_groups(
         .cloned()
         .collect::<Vec<_>>();
     let latest_samples = select_latest_samples(&bounded_samples, &bounds.end_at_utc);
+    filter_samples_still_alive_at_window_end(events, latest_samples, &bounds.end_at_utc)
+}
+
+fn select_fresh_cpu_samples(latest_samples: &[PersistedProcessSample]) -> Vec<PersistedProcessSample> {
+    let Some(latest_sample_at_utc) = latest_samples
+        .iter()
+        .map(|sample| sample.timestamp_utc.as_str())
+        .max() else {
+        return vec![];
+    };
+
+    latest_samples
+        .iter()
+        .filter(|sample| {
+            distance_ms(&sample.timestamp_utc, latest_sample_at_utc) <= CURRENT_CPU_SAMPLE_MAX_AGE_MS
+        })
+        .cloned()
+        .collect()
+}
+
+fn build_rankable_process_groups(
+    latest_samples: &[PersistedProcessSample],
+) -> Vec<RankingProcessGroup> {
     let mut process_groups = BTreeMap::<String, RankingProcessGroup>::new();
 
     for sample in latest_samples {
+        let group_key = ranking_group_key(sample);
+        let group_label = ranking_group_label(sample);
         process_groups
-            .entry(sample.process_name.clone())
+            .entry(group_key.clone())
             .and_modify(|group| {
                 group.total_cpu_percent += sample.cpu_percent;
                 group.total_rss_bytes = group.total_rss_bytes.saturating_add(sample.rss_bytes);
                 group.instance_count += 1;
             })
             .or_insert_with(|| RankingProcessGroup {
-                process_name: sample.process_name.clone(),
+                group_key,
+                group_label,
                 total_cpu_percent: sample.cpu_percent,
                 total_rss_bytes: sample.rss_bytes,
                 instance_count: 1,
@@ -781,12 +814,52 @@ fn build_rankable_process_groups(
     let mut groups = process_groups.into_values().collect::<Vec<_>>();
     if groups
         .iter()
-        .any(|group| !is_shell_host_process_name(&group.process_name))
+        .any(|group| !is_shell_host_process_name(&group.group_label))
     {
-        groups.retain(|group| !is_shell_host_process_name(&group.process_name));
+        groups.retain(|group| !is_shell_host_process_name(&group.group_label));
     }
 
     groups
+}
+
+fn filter_samples_still_alive_at_window_end(
+    events: &[EventRecord],
+    latest_samples: Vec<PersistedProcessSample>,
+    end_at_utc: &str,
+) -> Vec<PersistedProcessSample> {
+    let latest_exit_timestamps = build_latest_exit_timestamps(events, end_at_utc);
+
+    latest_samples
+        .into_iter()
+        .filter(|sample| {
+            latest_exit_timestamps
+                .get(&(sample.process_name.clone(), sample.pid))
+                .map(|exit_at| exit_at.as_str() < sample.timestamp_utc.as_str())
+                .unwrap_or(true)
+        })
+        .collect()
+}
+
+fn build_latest_exit_timestamps(
+    events: &[EventRecord],
+    end_at_utc: &str,
+) -> BTreeMap<(String, u32), String> {
+    let mut latest_exit_timestamps = BTreeMap::<(String, u32), String>::new();
+
+    for event in events.iter().filter(|event| {
+        event.event_type == EventType::ProcessExited && event.timestamp_utc.as_str() <= end_at_utc
+    }) {
+        latest_exit_timestamps
+            .entry((event.process_name.clone(), event.pid))
+            .and_modify(|latest_exit_at| {
+                if event.timestamp_utc > *latest_exit_at {
+                    *latest_exit_at = event.timestamp_utc.clone();
+                }
+            })
+            .or_insert_with(|| event.timestamp_utc.clone());
+    }
+
+    latest_exit_timestamps
 }
 
 fn select_latest_samples(
@@ -852,14 +925,14 @@ fn build_cpu_ranking_entries(
             .0
             .partial_cmp(&left.0)
             .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| left.1.process_name.cmp(&right.1.process_name))
+            .then_with(|| left.1.group_label.cmp(&right.1.group_label))
     });
 
     ordered
         .into_iter()
         .take(RANKING_TOP_N)
         .map(|(cpu_percent, group)| RankingEntry {
-            id: format!("cpu-{}", group.process_name),
+            id: format!("cpu-{}", group.group_key),
             label: ranking_process_label(group),
             value_label: format!("{cpu_percent:.1} %"),
             reason: ranking_process_reason(group),
@@ -873,14 +946,14 @@ fn build_memory_ranking_entries(process_groups: &[RankingProcessGroup]) -> Vec<R
         right
             .total_rss_bytes
             .cmp(&left.total_rss_bytes)
-            .then_with(|| left.process_name.cmp(&right.process_name))
+            .then_with(|| left.group_label.cmp(&right.group_label))
     });
 
     ordered
         .into_iter()
         .take(RANKING_TOP_N)
         .map(|group| RankingEntry {
-            id: format!("memory-{}", group.process_name),
+            id: format!("memory-{}", group.group_key),
             label: ranking_process_label(group),
             value_label: format_bytes_as_gib(group.total_rss_bytes),
             reason: ranking_process_reason(group),
@@ -890,10 +963,10 @@ fn build_memory_ranking_entries(process_groups: &[RankingProcessGroup]) -> Vec<R
 
 fn ranking_process_label(group: &RankingProcessGroup) -> String {
     if group.instance_count > 1 {
-        return format!("{} ×{}", group.process_name, group.instance_count);
+        return format!("{} ×{}", group.group_label, group.instance_count);
     }
 
-    group.process_name.clone()
+    group.group_label.clone()
 }
 
 fn ranking_process_reason(group: &RankingProcessGroup) -> String {
@@ -914,6 +987,20 @@ fn logical_processor_count() -> usize {
 fn normalize_cpu_percent(raw_cpu_percent: f64, logical_processor_count: usize) -> f64 {
     let safe_processor_count = logical_processor_count.max(1) as f64;
     (raw_cpu_percent / safe_processor_count).clamp(0.0, 100.0)
+}
+
+fn ranking_group_key(sample: &PersistedProcessSample) -> String {
+    sample
+        .app_group_key
+        .clone()
+        .unwrap_or_else(|| sample.process_name.clone())
+}
+
+fn ranking_group_label(sample: &PersistedProcessSample) -> String {
+    sample
+        .app_group_label
+        .clone()
+        .unwrap_or_else(|| sample.process_name.clone())
 }
 
 fn format_bytes_as_gib(value: u64) -> String {

@@ -1,3 +1,4 @@
 pub mod process_diff;
+pub mod process_identity;
 pub mod process_watcher;
 pub mod window_watcher;

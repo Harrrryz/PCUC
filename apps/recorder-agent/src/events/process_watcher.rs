@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sysinfo::System;
 
+use crate::events::process_identity::resolve_process_app_identity;
 use crate::events::window_watcher::visible_window_pids;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +25,8 @@ pub struct ProcessSample {
     pub cpu_percent: f64,
     pub rss_bytes: u64,
     pub sample_reason: String,
+    pub app_group_key: Option<String>,
+    pub app_group_label: Option<String>,
 }
 
 pub fn take_process_snapshot(system: &mut System) -> BTreeMap<u32, ProcessSnapshot> {
@@ -85,6 +88,8 @@ pub fn select_process_samples(
                 cpu_percent: process.cpu_percent,
                 rss_bytes: process.rss_bytes,
                 sample_reason: "top_cpu".to_string(),
+                app_group_key: None,
+                app_group_label: None,
             });
     }
 
@@ -113,10 +118,24 @@ pub fn select_process_samples(
                 cpu_percent: process.cpu_percent,
                 rss_bytes: process.rss_bytes,
                 sample_reason: "top_memory".to_string(),
+                app_group_key: None,
+                app_group_label: None,
             });
     }
 
-    selected.into_values().collect()
+    let mut samples = selected.into_values().collect::<Vec<_>>();
+    for sample in &mut samples {
+        if let Some(identity) = resolve_process_app_identity(
+            sample.pid,
+            sample.exe_path.as_deref(),
+            &sample.process_name,
+        ) {
+            sample.app_group_key = Some(identity.group_key);
+            sample.app_group_label = Some(identity.group_label);
+        }
+    }
+
+    samples
 }
 
 fn merge_sample_reason(current: &mut String, next: &str) {

@@ -94,6 +94,8 @@ fn sample_process_samples() -> Vec<PersistedProcessSample> {
             cpu_percent: 74.8,
             rss_bytes: 536_870_912,
             sample_reason: "top_cpu".to_string(),
+        app_group_key: None,
+        app_group_label: None,
         },
         PersistedProcessSample {
             timestamp_utc: "2026-04-16T20:00:08Z".to_string(),
@@ -105,6 +107,8 @@ fn sample_process_samples() -> Vec<PersistedProcessSample> {
             cpu_percent: 8.5,
             rss_bytes: 1_073_741_824,
             sample_reason: "top_memory".to_string(),
+        app_group_key: None,
+        app_group_label: None,
         },
     ]
 }
@@ -773,6 +777,8 @@ fn builds_app_lanes_does_not_mark_explorer_process_app_like_from_shell_samples_o
         cpu_percent: 12.5,
         rss_bytes: 134_217_728,
         sample_reason: "top_cpu".to_string(),
+        app_group_key: None,
+        app_group_label: None,
     }];
 
     let lanes = build_app_lane_collection(&session, &timeline, &process_samples, &ReviewTimeRange::default());
@@ -920,6 +926,8 @@ fn builds_app_lanes_limit_app_like_process_lanes_to_windowed_or_focused_instance
             cpu_percent: 8.5,
             rss_bytes: 805_306_368,
             sample_reason: "top_cpu".to_string(),
+        app_group_key: None,
+        app_group_label: None,
         },
         PersistedProcessSample {
             timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -931,6 +939,8 @@ fn builds_app_lanes_limit_app_like_process_lanes_to_windowed_or_focused_instance
             cpu_percent: 4.0,
             rss_bytes: 134_217_728,
             sample_reason: "top_memory".to_string(),
+        app_group_key: None,
+        app_group_label: None,
         },
     ];
 
@@ -1082,6 +1092,8 @@ fn builds_app_lanes_with_app_like_hints_from_windowed_samples_and_foreground_ide
             cpu_percent: 41.5,
             rss_bytes: 805_306_368,
             sample_reason: "top_cpu".to_string(),
+        app_group_key: None,
+        app_group_label: None,
         },
         PersistedProcessSample {
             timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1093,6 +1105,8 @@ fn builds_app_lanes_with_app_like_hints_from_windowed_samples_and_foreground_ide
             cpu_percent: 12.0,
             rss_bytes: 268_435_456,
             sample_reason: "top_memory".to_string(),
+        app_group_key: None,
+        app_group_label: None,
         },
     ];
 
@@ -1283,10 +1297,10 @@ fn builds_rankings_from_process_samples_when_available() {
 
     assert_eq!(rankings.groups[0].id, "cpu");
     assert_eq!(rankings.groups[0].status, "available");
-    assert_eq!(rankings.groups[0].entries[0].label, "R23.exe");
+    assert_eq!(rankings.groups[0].entries[0].label, "chrome.exe");
     assert_eq!(
         rankings.groups[0].entries[0].value_label,
-        expected_machine_cpu_percent(74.8)
+        expected_machine_cpu_percent(8.5)
     );
     assert_eq!(
         rankings.groups[0].entries[0].reason,
@@ -1327,6 +1341,8 @@ fn builds_rankings_from_latest_window_tail_samples_and_machine_cpu_percent() {
                 cpu_percent: logical_processor_count as f64 * 220.0,
                 rss_bytes: 2_147_483_648,
                 sample_reason: "top_cpu,top_memory".to_string(),
+            app_group_key: None,
+            app_group_label: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:50Z".to_string(),
@@ -1338,6 +1354,8 @@ fn builds_rankings_from_latest_window_tail_samples_and_machine_cpu_percent() {
                 cpu_percent: logical_processor_count as f64 * 90.0,
                 rss_bytes: 268_435_456,
                 sample_reason: "top_cpu,top_memory".to_string(),
+            app_group_key: None,
+            app_group_label: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:54Z".to_string(),
@@ -1349,6 +1367,8 @@ fn builds_rankings_from_latest_window_tail_samples_and_machine_cpu_percent() {
                 cpu_percent: logical_processor_count as f64 * 140.0,
                 rss_bytes: 1_073_741_824,
                 sample_reason: "top_cpu,top_memory".to_string(),
+            app_group_key: None,
+            app_group_label: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:01:30Z".to_string(),
@@ -1360,6 +1380,8 @@ fn builds_rankings_from_latest_window_tail_samples_and_machine_cpu_percent() {
                 cpu_percent: logical_processor_count as f64 * 250.0,
                 rss_bytes: 3_221_225_472,
                 sample_reason: "top_cpu,top_memory".to_string(),
+            app_group_key: None,
+            app_group_label: None,
             },
         ],
         &range,
@@ -1396,6 +1418,8 @@ fn builds_rankings_by_aggregating_process_groups_and_including_non_windowed_reso
                 cpu_percent: 0.0,
                 rss_bytes: 5 * 1024 * 1024 * 1024,
                 sample_reason: "top_memory".to_string(),
+            app_group_key: None,
+            app_group_label: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1407,6 +1431,8 @@ fn builds_rankings_by_aggregating_process_groups_and_including_non_windowed_reso
                 cpu_percent: logical_processor_count as f64 * 12.0,
                 rss_bytes: 1_288_490_188,
                 sample_reason: "top_cpu,top_memory".to_string(),
+            app_group_key: None,
+            app_group_label: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1418,6 +1444,8 @@ fn builds_rankings_by_aggregating_process_groups_and_including_non_windowed_reso
                 cpu_percent: logical_processor_count as f64 * 8.0,
                 rss_bytes: 858_993_459,
                 sample_reason: "top_cpu,top_memory".to_string(),
+            app_group_key: None,
+            app_group_label: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1429,6 +1457,8 @@ fn builds_rankings_by_aggregating_process_groups_and_including_non_windowed_reso
                 cpu_percent: logical_processor_count as f64 * 10.0,
                 rss_bytes: 1_073_741_824,
                 sample_reason: "top_cpu,top_memory".to_string(),
+            app_group_key: None,
+            app_group_label: None,
             },
         ],
         &ReviewTimeRange::default(),
@@ -1443,6 +1473,179 @@ fn builds_rankings_by_aggregating_process_groups_and_including_non_windowed_reso
     assert_eq!(rankings.groups[1].entries[0].value_label, "5.0 GiB");
     assert_eq!(rankings.groups[1].entries[1].label, "Code.exe ×2");
     assert_eq!(rankings.groups[1].entries[1].value_label, "2.0 GiB");
+}
+
+#[test]
+fn builds_rankings_excluding_process_instances_that_exit_before_window_end() {
+    let logical_processor_count = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .max(1);
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![EventRecord {
+            timestamp_utc: "2026-04-16T20:00:30Z".to_string(),
+            event_type: EventType::ProcessExited,
+            process_name: "Code.exe".to_string(),
+            pid: 2223,
+            details: "process disappeared from snapshot".to_string(),
+        }],
+        telemetry: vec![],
+    };
+
+    let rankings = build_ranking_panel(
+        &sample_session(),
+        &timeline,
+        &[
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:01:50Z".to_string(),
+                process_name: "Code.exe".to_string(),
+                pid: 2222,
+                exe_path: Some("C:/Program Files/Microsoft VS Code/Code.exe".to_string()),
+                parent_pid: Some(501),
+                has_window: Some(true),
+                cpu_percent: logical_processor_count as f64 * 12.0,
+                rss_bytes: 1_073_741_824,
+                sample_reason: "top_cpu,top_memory".to_string(),
+            app_group_key: None,
+            app_group_label: None,
+            },
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
+                process_name: "Code.exe".to_string(),
+                pid: 2223,
+                exe_path: Some("C:/Program Files/Microsoft VS Code/Code.exe".to_string()),
+                parent_pid: Some(501),
+                has_window: Some(false),
+                cpu_percent: logical_processor_count as f64 * 8.0,
+                rss_bytes: 858_993_459,
+                sample_reason: "top_cpu,top_memory".to_string(),
+            app_group_key: None,
+            app_group_label: None,
+            },
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:01:51Z".to_string(),
+                process_name: "chrome.exe".to_string(),
+                pid: 3333,
+                exe_path: Some("C:/Program Files/Google/Chrome/chrome.exe".to_string()),
+                parent_pid: Some(501),
+                has_window: Some(true),
+                cpu_percent: logical_processor_count as f64 * 10.0,
+                rss_bytes: 536_870_912,
+                sample_reason: "top_cpu,top_memory".to_string(),
+            app_group_key: None,
+            app_group_label: None,
+            },
+        ],
+        &ReviewTimeRange::default(),
+    );
+
+    assert_eq!(rankings.groups[0].entries[0].label, "Code.exe");
+    assert_eq!(rankings.groups[0].entries[0].value_label, "12.0 %");
+    assert_eq!(rankings.groups[1].entries[0].label, "Code.exe");
+    assert_eq!(rankings.groups[1].entries[0].value_label, "1.0 GiB");
+}
+
+#[test]
+fn builds_cpu_rankings_ignoring_stale_tail_samples() {
+    let logical_processor_count = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .max(1);
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![],
+        telemetry: vec![],
+    };
+
+    let rankings = build_ranking_panel(
+        &sample_session(),
+        &timeline,
+        &[
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:01:10Z".to_string(),
+                process_name: "stale.exe".to_string(),
+                pid: 2222,
+                exe_path: Some("C:/Tools/stale.exe".to_string()),
+                parent_pid: Some(501),
+                has_window: Some(true),
+                cpu_percent: logical_processor_count as f64 * 20.0,
+                rss_bytes: 1_073_741_824,
+                sample_reason: "top_cpu,top_memory".to_string(),
+            app_group_key: None,
+            app_group_label: None,
+            },
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:01:52Z".to_string(),
+                process_name: "fresh.exe".to_string(),
+                pid: 3333,
+                exe_path: Some("C:/Tools/fresh.exe".to_string()),
+                parent_pid: Some(501),
+                has_window: Some(true),
+                cpu_percent: logical_processor_count as f64 * 9.0,
+                rss_bytes: 536_870_912,
+                sample_reason: "top_cpu,top_memory".to_string(),
+            app_group_key: None,
+            app_group_label: None,
+            },
+        ],
+        &ReviewTimeRange::default(),
+    );
+
+    assert_eq!(rankings.groups[0].entries[0].label, "fresh.exe");
+    assert_eq!(rankings.groups[0].entries[0].value_label, "9.0 %");
+    assert_eq!(rankings.groups[1].entries[0].label, "stale.exe");
+    assert_eq!(rankings.groups[1].entries[0].value_label, "1.0 GiB");
+}
+
+#[test]
+fn builds_rankings_grouping_different_process_names_by_app_identity() {
+    let logical_processor_count = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .max(1);
+
+    let rankings = build_ranking_panel(
+        &sample_session(),
+        &sample_timeline(),
+        &[
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:01:50Z".to_string(),
+                process_name: "AppleMusic.exe".to_string(),
+                pid: 96296,
+                exe_path: Some("C:/Program Files/WindowsApps/AppleInc.AppleMusicWin_1.0.0.0_x64__nzyj5cx40ttqa/AppleMusic.exe".to_string()),
+                parent_pid: Some(15112),
+                has_window: Some(true),
+                cpu_percent: logical_processor_count as f64 * 9.0,
+                rss_bytes: 159_563_776,
+                sample_reason: "top_cpu,top_memory".to_string(),
+                app_group_key: Some("pfn:AppleInc.AppleMusicWin_nzyj5cx40ttqa".to_string()),
+                app_group_label: Some("Apple Music".to_string()),
+            },
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:01:51Z".to_string(),
+                process_name: "AMPLibraryAgent.exe".to_string(),
+                pid: 74140,
+                exe_path: Some("C:/Program Files/WindowsApps/AppleInc.AppleMusicWin_1.0.0.0_x64__nzyj5cx40ttqa/AMPLibraryAgent.exe".to_string()),
+                parent_pid: Some(2028),
+                has_window: Some(false),
+                cpu_percent: logical_processor_count as f64 * 3.0,
+                rss_bytes: 120_586_240,
+                sample_reason: "top_cpu,top_memory".to_string(),
+                app_group_key: Some("pfn:AppleInc.AppleMusicWin_nzyj5cx40ttqa".to_string()),
+                app_group_label: Some("Apple Music".to_string()),
+            },
+        ],
+        &ReviewTimeRange::default(),
+    );
+
+    assert_eq!(rankings.groups[0].entries[0].label, "Apple Music ×2");
+    assert_eq!(rankings.groups[0].entries[0].value_label, "12.0 %");
+    assert_eq!(rankings.groups[1].entries[0].label, "Apple Music ×2");
 }
 
 #[test]
@@ -1475,6 +1678,8 @@ fn builds_rankings_excluding_shell_host_when_real_app_like_candidates_exist() {
                 cpu_percent: 92.0,
                 rss_bytes: 2_147_483_648,
                 sample_reason: "top_cpu,top_memory".to_string(),
+            app_group_key: None,
+            app_group_label: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1486,6 +1691,8 @@ fn builds_rankings_excluding_shell_host_when_real_app_like_candidates_exist() {
                 cpu_percent: 41.5,
                 rss_bytes: 805_306_368,
                 sample_reason: "top_cpu,top_memory".to_string(),
+            app_group_key: None,
+            app_group_label: None,
             },
         ],
         &ReviewTimeRange::default(),
@@ -1544,6 +1751,8 @@ fn builds_rankings_excluding_shell_host_when_explorer_focus_title_is_empty() {
                 cpu_percent: 92.0,
                 rss_bytes: 2_147_483_648,
                 sample_reason: "top_cpu,top_memory".to_string(),
+            app_group_key: None,
+            app_group_label: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1555,6 +1764,8 @@ fn builds_rankings_excluding_shell_host_when_explorer_focus_title_is_empty() {
                 cpu_percent: 41.5,
                 rss_bytes: 805_306_368,
                 sample_reason: "top_cpu,top_memory".to_string(),
+            app_group_key: None,
+            app_group_label: None,
             },
         ],
         &ReviewTimeRange::default(),

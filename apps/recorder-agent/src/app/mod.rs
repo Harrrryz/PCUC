@@ -33,7 +33,7 @@ use crate::{
         models::make_window_event,
         storage::{
             insert_event,
-            insert_process_sample,
+            insert_process_sample_with_app_group,
             insert_telemetry_sample,
             insert_session,
             mark_session_ended,
@@ -212,7 +212,7 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
                     PROCESS_RESOURCE_TOP_N,
                     PROCESS_RESOURCE_TOP_N,
                 ) {
-                    insert_process_sample(
+                    insert_process_sample_with_app_group(
                         &conn,
                         &session_id,
                         &now,
@@ -224,6 +224,8 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
                         sample.cpu_percent,
                         sample.rss_bytes,
                         &sample.sample_reason,
+                        sample.app_group_key.as_deref(),
+                        sample.app_group_label.as_deref(),
                     )?;
                 }
 

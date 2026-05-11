@@ -9,6 +9,7 @@ use recorder_agent::db::open_database;
 use recorder_agent::session::storage::{
     insert_event,
     insert_process_sample,
+    insert_process_sample_with_app_group,
     insert_session,
     insert_telemetry_sample,
     mark_session_ended,
@@ -115,6 +116,8 @@ async fn timeline_endpoint_returns_session_data() {
     assert_eq!(payload["process_samples"][0]["process_name"], "notepad.exe");
     assert_eq!(payload["process_samples"][0]["pid"], 1234);
     assert_eq!(payload["process_samples"][0]["has_window"], true);
+    assert!(payload["process_samples"][0].get("app_group_key").is_none());
+    assert!(payload["process_samples"][0].get("app_group_label").is_none());
 }
 
 #[tokio::test]
@@ -1682,6 +1685,72 @@ async fn rankings_endpoint_aggregates_process_groups_and_keeps_non_windowed_reso
     assert_eq!(payload["groups"][1]["entries"][0]["value_label"], "5.0 GiB");
     assert_eq!(payload["groups"][1]["entries"][1]["label"], "Code.exe ×2");
     assert_eq!(payload["groups"][1]["entries"][1]["value_label"], "2.0 GiB");
+}
+
+#[tokio::test]
+async fn rankings_endpoint_groups_different_process_names_by_app_identity() {
+    let logical_processor_count = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .max(1);
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    insert_process_sample_with_app_group(
+        &conn,
+        "session-1",
+        "2026-04-16T20:01:50Z",
+        "AppleMusic.exe",
+        96296,
+        Some("C:/Program Files/WindowsApps/AppleInc.AppleMusicWin_1.0.0.0_x64__nzyj5cx40ttqa/AppleMusic.exe"),
+        Some(15112),
+        Some(true),
+        logical_processor_count as f64 * 9.0,
+        159_563_776,
+        "top_cpu,top_memory",
+        Some("pfn:AppleInc.AppleMusicWin_nzyj5cx40ttqa"),
+        Some("Apple Music"),
+    )
+    .unwrap();
+    insert_process_sample_with_app_group(
+        &conn,
+        "session-1",
+        "2026-04-16T20:01:51Z",
+        "AMPLibraryAgent.exe",
+        74140,
+        Some("C:/Program Files/WindowsApps/AppleInc.AppleMusicWin_1.0.0.0_x64__nzyj5cx40ttqa/AMPLibraryAgent.exe"),
+        Some(2028),
+        Some(false),
+        logical_processor_count as f64 * 3.0,
+        120_586_240,
+        "top_cpu,top_memory",
+        Some("pfn:AppleInc.AppleMusicWin_nzyj5cx40ttqa"),
+        Some("Apple Music"),
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:02:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/rankings")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["groups"][0]["entries"][0]["label"], "Apple Music ×2");
+    assert_eq!(payload["groups"][0]["entries"][0]["value_label"], "12.0 %");
+    assert_eq!(payload["groups"][1]["entries"][0]["label"], "Apple Music ×2");
 }
 
 #[tokio::test]
