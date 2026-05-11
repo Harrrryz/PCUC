@@ -35,7 +35,6 @@ struct SnapshotStartAggregate {
 struct RankingProcessGroup {
     group_key: String,
     group_label: String,
-    group_label_priority: i32,
     total_cpu_percent: f64,
     total_rss_bytes: u64,
     instance_count: usize,
@@ -249,8 +248,10 @@ pub fn build_ranking_panel(
     let latest_rankable_samples =
         build_latest_rankable_samples(&timeline.events, process_samples, &bounds);
     let fresh_cpu_samples = select_fresh_cpu_samples(&latest_rankable_samples);
-    let cpu_process_groups = build_rankable_process_groups(&fresh_cpu_samples);
-    let memory_process_groups = build_rankable_process_groups(&latest_rankable_samples);
+    let cpu_process_groups =
+        build_rankable_process_groups(&fresh_cpu_samples, &latest_rankable_samples);
+    let memory_process_groups =
+        build_rankable_process_groups(&latest_rankable_samples, &latest_rankable_samples);
     let cpu_entries = build_cpu_ranking_entries(&cpu_process_groups, logical_processor_count());
     let memory_entries = build_memory_ranking_entries(&memory_process_groups);
 
@@ -789,29 +790,28 @@ fn select_fresh_cpu_samples(latest_samples: &[PersistedProcessSample]) -> Vec<Pe
 }
 
 fn build_rankable_process_groups(
-    latest_samples: &[PersistedProcessSample],
+    aggregate_samples: &[PersistedProcessSample],
+    label_samples: &[PersistedProcessSample],
 ) -> Vec<RankingProcessGroup> {
     let mut process_groups = BTreeMap::<String, RankingProcessGroup>::new();
+    let preferred_group_labels = build_preferred_group_labels(label_samples);
 
-    for sample in latest_samples {
+    for sample in aggregate_samples {
         let group_key = ranking_group_key(sample);
-        let group_label = ranking_group_label(sample);
-        let group_label_priority = ranking_group_label_priority(sample, &group_label);
+        let group_label = preferred_group_labels
+            .get(&group_key)
+            .cloned()
+            .unwrap_or_else(|| ranking_group_label(sample));
         process_groups
             .entry(group_key.clone())
             .and_modify(|group| {
                 group.total_cpu_percent += sample.cpu_percent;
                 group.total_rss_bytes = group.total_rss_bytes.saturating_add(sample.rss_bytes);
                 group.instance_count += 1;
-                if group_label_priority > group.group_label_priority {
-                    group.group_label = group_label.clone();
-                    group.group_label_priority = group_label_priority;
-                }
             })
             .or_insert_with(|| RankingProcessGroup {
                 group_key,
                 group_label,
-                group_label_priority,
                 total_cpu_percent: sample.cpu_percent,
                 total_rss_bytes: sample.rss_bytes,
                 instance_count: 1,
@@ -1008,6 +1008,29 @@ fn ranking_group_label(sample: &PersistedProcessSample) -> String {
         .app_group_label
         .clone()
         .unwrap_or_else(|| sample.process_name.clone())
+}
+
+fn build_preferred_group_labels(samples: &[PersistedProcessSample]) -> BTreeMap<String, String> {
+    let mut preferred_group_labels = BTreeMap::<String, (String, i32)>::new();
+
+    for sample in samples {
+        let group_key = ranking_group_key(sample);
+        let group_label = ranking_group_label(sample);
+        let group_label_priority = ranking_group_label_priority(sample, &group_label);
+        preferred_group_labels
+            .entry(group_key)
+            .and_modify(|current| {
+                if group_label_priority > current.1 {
+                    *current = (group_label.clone(), group_label_priority);
+                }
+            })
+            .or_insert((group_label, group_label_priority));
+    }
+
+    preferred_group_labels
+        .into_iter()
+        .map(|(group_key, (group_label, _))| (group_key, group_label))
+        .collect()
 }
 
 fn ranking_group_label_priority(sample: &PersistedProcessSample, group_label: &str) -> i32 {

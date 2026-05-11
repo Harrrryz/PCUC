@@ -1649,6 +1649,52 @@ fn builds_rankings_grouping_different_process_names_by_app_identity() {
 }
 
 #[test]
+fn builds_cpu_rankings_preserving_app_group_label_when_primary_app_sample_is_stale() {
+    let logical_processor_count = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .max(1);
+
+    let rankings = build_ranking_panel(
+        &sample_session(),
+        &sample_timeline(),
+        &[
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:01:30Z".to_string(),
+                process_name: "AppleMusic.exe".to_string(),
+                pid: 96296,
+                exe_path: Some("C:/Program Files/WindowsApps/AppleInc.AppleMusicWin_1.0.0.0_x64__nzyj5cx40ttqa/AppleMusic.exe".to_string()),
+                parent_pid: Some(15112),
+                has_window: Some(true),
+                cpu_percent: 0.0,
+                rss_bytes: 159_563_776,
+                sample_reason: "top_memory".to_string(),
+                app_group_key: Some("pfn:AppleInc.AppleMusicWin_nzyj5cx40ttqa".to_string()),
+                app_group_label: Some("Apple Music".to_string()),
+            },
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:01:51Z".to_string(),
+                process_name: "AMPLibraryAgent.exe".to_string(),
+                pid: 74140,
+                exe_path: Some("C:/Program Files/WindowsApps/AppleInc.AppleMusicWin_1.0.0.0_x64__nzyj5cx40ttqa/AMPLibraryAgent.exe".to_string()),
+                parent_pid: Some(2028),
+                has_window: Some(false),
+                cpu_percent: logical_processor_count as f64 * 3.0,
+                rss_bytes: 120_586_240,
+                sample_reason: "top_cpu,top_memory".to_string(),
+                app_group_key: Some("pfn:AppleInc.AppleMusicWin_nzyj5cx40ttqa".to_string()),
+                app_group_label: Some("AMPLibraryAgent".to_string()),
+            },
+        ],
+        &ReviewTimeRange::default(),
+    );
+
+    assert_eq!(rankings.groups[0].entries[0].label, "Apple Music");
+    assert_eq!(rankings.groups[0].entries[0].value_label, "3.0 %");
+    assert_eq!(rankings.groups[1].entries[0].label, "Apple Music ×2");
+}
+
+#[test]
 fn builds_rankings_excluding_shell_host_when_real_app_like_candidates_exist() {
     let timeline = SessionTimeline {
         session_id: "session-1".to_string(),
