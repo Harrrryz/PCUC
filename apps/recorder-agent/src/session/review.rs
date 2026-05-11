@@ -22,6 +22,7 @@ const MINIMAP_PREFERRED_KEYS: [&str; 5] = [
 ];
 const PROCESS_APPEARED_IN_SNAPSHOT_DETAILS: &str = "process appeared in snapshot";
 const PROCESS_DISAPPEARED_FROM_SNAPSHOT_DETAILS: &str = "process disappeared from snapshot";
+const RANKING_TOP_N: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SnapshotStartAggregate {
@@ -234,8 +235,9 @@ pub fn build_ranking_panel(
     let bounds = resolve_range(session, timeline, requested_range);
     let window = build_review_window(session, timeline, requested_range);
     let thermal_entry = build_thermal_ranking_entry(&window);
-    let cpu_entries = build_cpu_ranking_entries(&timeline.events, process_samples);
-    let memory_entries = build_memory_ranking_entries(&timeline.events, process_samples);
+    let rankable_samples = latest_rankable_samples(&timeline.events, process_samples, &bounds);
+    let cpu_entries = build_cpu_ranking_entries(&rankable_samples, logical_processor_count());
+    let memory_entries = build_memory_ranking_entries(&rankable_samples);
 
     RankingPanel {
         session_id: timeline.session_id.clone(),
@@ -243,7 +245,7 @@ pub fn build_ranking_panel(
         groups: vec![
             RankingGroup {
                 id: "cpu".to_string(),
-                title: "CPU 峰值 Top（总核口径）".to_string(),
+                title: "CPU 当前占用 Top（整机口径）".to_string(),
                 status: if cpu_entries.is_empty() {
                     "insufficient_data".to_string()
                 } else {
@@ -254,7 +256,7 @@ pub fn build_ranking_panel(
             },
             RankingGroup {
                 id: "memory".to_string(),
-                title: "驻留内存 Top".to_string(),
+                title: "内存（工作集） Top".to_string(),
                 status: if memory_entries.is_empty() {
                     "insufficient_data".to_string()
                 } else {
@@ -738,6 +740,51 @@ fn build_thermal_ranking_entry(window: &ReviewWindow) -> Option<RankingEntry> {
     })
 }
 
+fn latest_rankable_samples(
+    events: &[EventRecord],
+    process_samples: &[PersistedProcessSample],
+    bounds: &ReviewTimeBounds,
+) -> Vec<PersistedProcessSample> {
+    let bounded_samples = process_samples
+        .iter()
+        .filter(|sample| {
+            sample.timestamp_utc >= bounds.start_at_utc && sample.timestamp_utc <= bounds.end_at_utc
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let preferred_samples = preferred_rankable_samples(events, &bounded_samples);
+
+    select_latest_samples(&preferred_samples, &bounds.end_at_utc)
+        .into_iter()
+        .cloned()
+        .collect()
+}
+
+fn select_latest_samples<'a>(
+    process_samples: &[&'a PersistedProcessSample],
+    end_at_utc: &str,
+) -> Vec<&'a PersistedProcessSample> {
+    let mut latest_samples = BTreeMap::<(String, u32), &'a PersistedProcessSample>::new();
+
+    for sample in process_samples
+        .iter()
+        .copied()
+        .filter(|sample| sample.timestamp_utc.as_str() <= end_at_utc)
+    {
+        let key = (sample.process_name.clone(), sample.pid);
+        latest_samples
+            .entry(key)
+            .and_modify(|current| {
+                if sample.timestamp_utc >= current.timestamp_utc {
+                    *current = sample;
+                }
+            })
+            .or_insert(sample);
+    }
+
+    latest_samples.into_values().collect()
+}
+
 fn collect_anomaly_evidence_ref_ids(span: &ReviewAnomalySpan, window: &ReviewWindow) -> Vec<String> {
     let mut evidence_ref_ids = window
         .metric_summaries
@@ -760,66 +807,40 @@ fn collect_anomaly_evidence_ref_ids(span: &ReviewAnomalySpan, window: &ReviewWin
 }
 
 fn build_cpu_ranking_entries(
-    events: &[EventRecord],
     process_samples: &[PersistedProcessSample],
+    logical_processor_count: usize,
 ) -> Vec<RankingEntry> {
-    let process_samples = preferred_rankable_samples(events, process_samples);
-    let mut aggregated = BTreeMap::<(String, u32), PersistedProcessSample>::new();
-    for sample in process_samples {
-        let key = (sample.process_name.clone(), sample.pid);
-        aggregated
-            .entry(key)
-            .and_modify(|current| {
-                if sample.cpu_percent > current.cpu_percent {
-                    *current = (*sample).clone();
-                }
-            })
-            .or_insert_with(|| (*sample).clone());
-    }
-
-    let mut ordered = aggregated.into_values().collect::<Vec<_>>();
+    let mut ordered = process_samples
+        .iter()
+        .map(|sample| {
+            (
+                normalize_cpu_percent(sample.cpu_percent, logical_processor_count),
+                sample,
+            )
+        })
+        .collect::<Vec<_>>();
     ordered.sort_by(|left, right| {
         right
-            .cpu_percent
-            .partial_cmp(&left.cpu_percent)
+            .0
+            .partial_cmp(&left.0)
             .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| left.process_name.cmp(&right.process_name))
+            .then_with(|| left.1.process_name.cmp(&right.1.process_name))
     });
 
     ordered
         .into_iter()
-        .take(5)
-        .map(|sample| RankingEntry {
+        .take(RANKING_TOP_N)
+        .map(|(cpu_percent, sample)| RankingEntry {
             id: format!("cpu-{}-{}", sample.process_name, sample.pid),
             label: format!("{} ({})", sample.process_name, sample.pid),
-            value_label: format!("{:.1} %", sample.cpu_percent),
-            reason: format!(
-                "窗口内记录到 {} 的 CPU 峰值样本。总核口径，可超过 100%。",
-                sample.sample_reason
-            ),
+            value_label: format!("{cpu_percent:.1} %"),
+            reason: "当前窗口末尾最近样本。".to_string(),
         })
         .collect()
 }
 
-fn build_memory_ranking_entries(
-    events: &[EventRecord],
-    process_samples: &[PersistedProcessSample],
-) -> Vec<RankingEntry> {
-    let process_samples = preferred_rankable_samples(events, process_samples);
-    let mut aggregated = BTreeMap::<(String, u32), PersistedProcessSample>::new();
-    for sample in process_samples {
-        let key = (sample.process_name.clone(), sample.pid);
-        aggregated
-            .entry(key)
-            .and_modify(|current| {
-                if sample.rss_bytes > current.rss_bytes {
-                    *current = (*sample).clone();
-                }
-            })
-            .or_insert_with(|| (*sample).clone());
-    }
-
-    let mut ordered = aggregated.into_values().collect::<Vec<_>>();
+fn build_memory_ranking_entries(process_samples: &[PersistedProcessSample]) -> Vec<RankingEntry> {
+    let mut ordered = process_samples.iter().collect::<Vec<_>>();
     ordered.sort_by(|left, right| {
         right
             .rss_bytes
@@ -829,14 +850,26 @@ fn build_memory_ranking_entries(
 
     ordered
         .into_iter()
-        .take(5)
+        .take(RANKING_TOP_N)
         .map(|sample| RankingEntry {
             id: format!("memory-{}-{}", sample.process_name, sample.pid),
             label: format!("{} ({})", sample.process_name, sample.pid),
             value_label: format_bytes_as_gib(sample.rss_bytes),
-            reason: format!("窗口内记录到 {} 的驻留内存峰值样本。", sample.sample_reason),
+            reason: "当前窗口末尾最近样本。".to_string(),
         })
         .collect()
+}
+
+fn logical_processor_count() -> usize {
+    std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .max(1)
+}
+
+fn normalize_cpu_percent(raw_cpu_percent: f64, logical_processor_count: usize) -> f64 {
+    let safe_processor_count = logical_processor_count.max(1) as f64;
+    (raw_cpu_percent / safe_processor_count).clamp(0.0, 100.0)
 }
 
 fn format_bytes_as_gib(value: u64) -> String {

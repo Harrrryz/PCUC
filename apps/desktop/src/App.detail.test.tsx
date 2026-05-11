@@ -176,6 +176,10 @@ function buildReviewPayload(
   };
 }
 
+function buildCurrentWindowLabel(startAtUtc: string, endAtUtc: string): string {
+  return `当前窗口：${formatLocalDateTime(startAtUtc)} - ${formatLocalDateTime(endAtUtc)}`;
+}
+
 function buildExportPayload(session: SessionSummary, timeline: SessionTimeline) {
   const payload = buildReviewPayload(session, timeline);
 
@@ -360,7 +364,7 @@ describe("App 会话详情", () => {
     expect(screen.getByText("应用生命周期泳道")).toBeInTheDocument();
     expect(screen.getByText("智能过滤与排行")).toBeInTheDocument();
     expect(
-      screen.getByText("当前优先诚实展示窗口内峰值排行，不表示当前实时 CPU / 内存占用。"),
+      screen.getByText("当前优先展示当前窗口末尾最近样本排行，不表示当前实时 CPU / 内存占用。"),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "导出当前视图" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "导出完整会话" })).toBeInTheDocument();
@@ -730,14 +734,14 @@ describe("App 会话详情", () => {
               groups: [
                 {
                   id: "cpu",
-                  title: "CPU 峰值 Top（总核口径）",
+                  title: "CPU 当前占用 Top（整机口径）",
                   status: "insufficient_data",
                   empty_state: "当前后端还没有提供进程级 CPU 连续样本。",
                   entries: [],
                 },
                 {
                   id: "memory",
-                  title: "驻留内存 Top",
+                  title: "内存（工作集） Top",
                   status: "insufficient_data",
                   empty_state: "当前后端还没有提供进程级内存连续样本。",
                   entries: [],
@@ -975,7 +979,7 @@ describe("App 会话详情", () => {
               groups: [
                 {
                   id: "cpu",
-                  title: "CPU 峰值 Top（总核口径）",
+                  title: "CPU 当前占用 Top（整机口径）",
                   status: "available",
                   empty_state: "当前后端还没有提供进程级 CPU 连续样本。",
                   entries: [
@@ -983,13 +987,13 @@ describe("App 会话详情", () => {
                       id: "cpu-chrome-2001",
                       label: "chrome.exe (2001)",
                       value_label: "41.5 %",
-                      reason: "窗口内记录到 top_cpu 的 CPU 峰值样本。总核口径，可超过 100%。",
+                      reason: "当前窗口末尾最近样本。",
                     },
                   ],
                 },
                 {
                   id: "memory",
-                  title: "驻留内存 Top",
+                  title: "内存（工作集） Top",
                   status: "insufficient_data",
                   empty_state: "当前后端还没有提供进程级内存连续样本。",
                   entries: [],
@@ -1247,7 +1251,9 @@ describe("App 会话详情", () => {
     const chart = await screen.findByTestId("hardware-wave-chart");
 
     expect(await screen.findByRole("button", { name: "1 分钟" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByText("当前窗口：2026-04-16 16:00:00 EDT - 2026-04-16 16:01:00 EDT")).toBeInTheDocument();
+    expect(
+      screen.getByText(buildCurrentWindowLabel("2026-04-16T20:00:00Z", "2026-04-16T20:01:00Z")),
+    ).toBeInTheDocument();
     expect(screen.getAllByText("launcher.exe").length).toBeGreaterThan(0);
     expect(screen.queryByText("wrapup.exe")).not.toBeInTheDocument();
     expect(chart).toHaveAttribute("data-x-axis-min", String(Date.parse("2026-04-16T20:00:00Z")));
@@ -1256,7 +1262,7 @@ describe("App 会话详情", () => {
     fireEvent.change(slider, { target: { value: "100" } });
 
     expect(
-      await screen.findByText("当前窗口：2026-04-16 16:04:00 EDT - 2026-04-16 16:05:00 EDT"),
+      await screen.findByText(buildCurrentWindowLabel("2026-04-16T20:04:00Z", "2026-04-16T20:05:00Z")),
     ).toBeInTheDocument();
     expect(screen.queryByText("launcher.exe")).not.toBeInTheDocument();
     expect(screen.getAllByText("wrapup.exe").length).toBeGreaterThan(0);
@@ -1323,7 +1329,9 @@ describe("App 会话详情", () => {
     const chart = await screen.findByTestId("hardware-wave-chart");
 
     expect(screen.getByRole("button", { name: "1 分钟" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByText("当前窗口：2026-04-16 16:04:00 EDT - 2026-04-16 16:05:00 EDT")).toBeInTheDocument();
+    expect(
+      screen.getByText(buildCurrentWindowLabel("2026-04-16T20:04:00Z", "2026-04-16T20:05:00Z")),
+    ).toBeInTheDocument();
     expect(chart).toHaveAttribute("data-mark-line-name", "wrapup.exe");
     expect(chart).toHaveAttribute("data-mark-line-x-axis", "2026-04-16T20:04:20Z");
   });

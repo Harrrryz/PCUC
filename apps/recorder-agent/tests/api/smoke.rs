@@ -20,6 +20,15 @@ use tempfile::NamedTempFile;
 use tokio::sync::RwLock;
 use tower::ServiceExt;
 
+fn expected_machine_cpu_percent(raw_cpu_percent: f64) -> String {
+    let logical_processor_count = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .max(1);
+    let normalized = (raw_cpu_percent / logical_processor_count as f64).clamp(0.0, 100.0);
+    format!("{normalized:.1} %")
+}
+
 #[tokio::test]
 async fn health_endpoint_returns_ok() {
     let file = NamedTempFile::new().unwrap();
@@ -1416,11 +1425,111 @@ async fn rankings_endpoint_returns_cpu_and_memory_groups_when_process_samples_ex
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let payload: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(payload["groups"][0]["status"], "available");
+    assert_eq!(payload["groups"][0]["title"], "CPU 当前占用 Top（整机口径）");
     assert_eq!(payload["groups"][0]["entries"][0]["label"], "R23.exe (1001)");
-    assert_eq!(payload["groups"][0]["entries"][0]["value_label"], "74.8 %");
+    assert_eq!(
+        payload["groups"][0]["entries"][0]["value_label"],
+        expected_machine_cpu_percent(74.8)
+    );
+    assert_eq!(payload["groups"][0]["entries"][0]["reason"], "当前窗口末尾最近样本。");
     assert_eq!(payload["groups"][1]["status"], "available");
+    assert_eq!(payload["groups"][1]["title"], "内存（工作集） Top");
     assert_eq!(payload["groups"][1]["entries"][0]["label"], "chrome.exe (2222)");
     assert_eq!(payload["groups"][1]["entries"][0]["value_label"], "1.0 GiB");
+    assert_eq!(payload["groups"][1]["entries"][0]["reason"], "当前窗口末尾最近样本。");
+}
+
+#[tokio::test]
+async fn rankings_endpoint_uses_latest_window_tail_samples_for_cpu_and_memory() {
+    let logical_processor_count = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .max(1);
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:05Z",
+        "zeta.exe",
+        3003,
+        Some("C:/Tools/zeta.exe"),
+        Some(500),
+        Some(true),
+        logical_processor_count as f64 * 220.0,
+        2_147_483_648,
+        "top_cpu,top_memory",
+    )
+    .unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:50Z",
+        "zeta.exe",
+        3003,
+        Some("C:/Tools/zeta.exe"),
+        Some(500),
+        Some(true),
+        logical_processor_count as f64 * 90.0,
+        268_435_456,
+        "top_cpu,top_memory",
+    )
+    .unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:54Z",
+        "alpha.exe",
+        2002,
+        Some("C:/Tools/alpha.exe"),
+        Some(501),
+        Some(true),
+        logical_processor_count as f64 * 140.0,
+        1_073_741_824,
+        "top_cpu,top_memory",
+    )
+    .unwrap();
+    insert_process_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:01:30Z",
+        "zeta.exe",
+        3003,
+        Some("C:/Tools/zeta.exe"),
+        Some(500),
+        Some(true),
+        logical_processor_count as f64 * 250.0,
+        3_221_225_472,
+        "top_cpu,top_memory",
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/rankings?start_at_utc=2026-04-16T20:00:00Z&end_at_utc=2026-04-16T20:01:00Z")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["groups"][0]["entries"][0]["label"], "alpha.exe (2002)");
+    assert_eq!(payload["groups"][0]["entries"][0]["value_label"], "100.0 %");
+    assert_eq!(payload["groups"][0]["entries"][1]["label"], "zeta.exe (3003)");
+    assert_eq!(payload["groups"][0]["entries"][1]["value_label"], "90.0 %");
+    assert_eq!(payload["groups"][1]["entries"][0]["label"], "alpha.exe (2002)");
+    assert_eq!(payload["groups"][1]["entries"][1]["label"], "zeta.exe (3003)");
 }
 
 #[tokio::test]

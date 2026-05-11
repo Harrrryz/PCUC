@@ -109,6 +109,15 @@ fn sample_process_samples() -> Vec<PersistedProcessSample> {
     ]
 }
 
+fn expected_machine_cpu_percent(raw_cpu_percent: f64) -> String {
+    let logical_processor_count = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .max(1);
+    let normalized = (raw_cpu_percent / logical_processor_count as f64).clamp(0.0, 100.0);
+    format!("{normalized:.1} %")
+}
+
 #[test]
 fn builds_review_overview_from_existing_timeline_data() {
     let overview = build_review_overview(&sample_session(), &sample_timeline());
@@ -1251,10 +1260,10 @@ fn builds_rankings_with_honest_insufficient_data_states() {
 
     assert_eq!(rankings.groups.len(), 4);
     assert_eq!(rankings.groups[0].id, "cpu");
-    assert_eq!(rankings.groups[0].title, "CPU 峰值 Top（总核口径）");
+    assert_eq!(rankings.groups[0].title, "CPU 当前占用 Top（整机口径）");
     assert_eq!(rankings.groups[0].status, "insufficient_data");
     assert_eq!(rankings.groups[1].id, "memory");
-    assert_eq!(rankings.groups[1].title, "驻留内存 Top");
+    assert_eq!(rankings.groups[1].title, "内存（工作集） Top");
     assert_eq!(rankings.groups[1].status, "insufficient_data");
     assert_eq!(rankings.groups[2].id, "thermal");
     assert_eq!(rankings.groups[2].status, "available");
@@ -1275,10 +1284,13 @@ fn builds_rankings_from_process_samples_when_available() {
     assert_eq!(rankings.groups[0].id, "cpu");
     assert_eq!(rankings.groups[0].status, "available");
     assert_eq!(rankings.groups[0].entries[0].label, "R23.exe (1001)");
-    assert_eq!(rankings.groups[0].entries[0].value_label, "74.8 %");
+    assert_eq!(
+        rankings.groups[0].entries[0].value_label,
+        expected_machine_cpu_percent(74.8)
+    );
     assert_eq!(
         rankings.groups[0].entries[0].reason,
-        "窗口内记录到 top_cpu 的 CPU 峰值样本。总核口径，可超过 100%。"
+        "当前窗口末尾最近样本。"
     );
 
     assert_eq!(rankings.groups[1].id, "memory");
@@ -1287,8 +1299,81 @@ fn builds_rankings_from_process_samples_when_available() {
     assert_eq!(rankings.groups[1].entries[0].value_label, "1.0 GiB");
     assert_eq!(
         rankings.groups[1].entries[0].reason,
-        "窗口内记录到 top_memory 的驻留内存峰值样本。"
+        "当前窗口末尾最近样本。"
     );
+}
+
+#[test]
+fn builds_rankings_from_latest_window_tail_samples_and_machine_cpu_percent() {
+    let logical_processor_count = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .max(1);
+    let range = ReviewTimeRange {
+        start_at_utc: Some("2026-04-16T20:00:00Z".to_string()),
+        end_at_utc: Some("2026-04-16T20:01:00Z".to_string()),
+    };
+    let rankings = build_ranking_panel(
+        &sample_session(),
+        &sample_timeline(),
+        &[
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:00:05Z".to_string(),
+                process_name: "zeta.exe".to_string(),
+                pid: 3003,
+                exe_path: Some("C:/Tools/zeta.exe".to_string()),
+                parent_pid: Some(500),
+                has_window: Some(true),
+                cpu_percent: logical_processor_count as f64 * 220.0,
+                rss_bytes: 2_147_483_648,
+                sample_reason: "top_cpu,top_memory".to_string(),
+            },
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:00:50Z".to_string(),
+                process_name: "zeta.exe".to_string(),
+                pid: 3003,
+                exe_path: Some("C:/Tools/zeta.exe".to_string()),
+                parent_pid: Some(500),
+                has_window: Some(true),
+                cpu_percent: logical_processor_count as f64 * 90.0,
+                rss_bytes: 268_435_456,
+                sample_reason: "top_cpu,top_memory".to_string(),
+            },
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:00:54Z".to_string(),
+                process_name: "alpha.exe".to_string(),
+                pid: 2002,
+                exe_path: Some("C:/Tools/alpha.exe".to_string()),
+                parent_pid: Some(501),
+                has_window: Some(true),
+                cpu_percent: logical_processor_count as f64 * 140.0,
+                rss_bytes: 1_073_741_824,
+                sample_reason: "top_cpu,top_memory".to_string(),
+            },
+            PersistedProcessSample {
+                timestamp_utc: "2026-04-16T20:01:30Z".to_string(),
+                process_name: "zeta.exe".to_string(),
+                pid: 3003,
+                exe_path: Some("C:/Tools/zeta.exe".to_string()),
+                parent_pid: Some(500),
+                has_window: Some(true),
+                cpu_percent: logical_processor_count as f64 * 250.0,
+                rss_bytes: 3_221_225_472,
+                sample_reason: "top_cpu,top_memory".to_string(),
+            },
+        ],
+        &range,
+    );
+
+    assert_eq!(rankings.groups[0].entries[0].label, "alpha.exe (2002)");
+    assert_eq!(rankings.groups[0].entries[0].value_label, "100.0 %");
+    assert_eq!(rankings.groups[0].entries[1].label, "zeta.exe (3003)");
+    assert_eq!(rankings.groups[0].entries[1].value_label, "90.0 %");
+
+    assert_eq!(rankings.groups[1].entries[0].label, "alpha.exe (2002)");
+    assert_eq!(rankings.groups[1].entries[0].value_label, "1.0 GiB");
+    assert_eq!(rankings.groups[1].entries[1].label, "zeta.exe (3003)");
+    assert_eq!(rankings.groups[1].entries[1].value_label, "0.2 GiB");
 }
 
 #[test]
