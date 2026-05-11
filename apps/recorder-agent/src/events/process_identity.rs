@@ -99,10 +99,7 @@ mod windows_impl {
         if let Some(package_family_name) = package_family_name {
             return Some(ResolvedProcessAppIdentity {
                 group_key: format!("pfn:{}", package_family_name.to_ascii_lowercase()),
-                group_label: version_strings
-                    .product_name
-                    .clone()
-                    .unwrap_or_else(|| prettify_package_family_name(&package_family_name)),
+                group_label: prettify_package_family_name(&package_family_name),
             });
         }
 

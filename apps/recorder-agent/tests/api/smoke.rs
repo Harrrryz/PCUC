@@ -1725,7 +1725,7 @@ async fn rankings_endpoint_groups_different_process_names_by_app_identity() {
         120_586_240,
         "top_cpu,top_memory",
         Some("pfn:AppleInc.AppleMusicWin_nzyj5cx40ttqa"),
-        Some("Apple Music"),
+        Some("AMPLibraryAgent"),
     )
     .unwrap();
     mark_session_ended(&conn, "session-1", "2026-04-16T20:02:00Z", "completed").unwrap();

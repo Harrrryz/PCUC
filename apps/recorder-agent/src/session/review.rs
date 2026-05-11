@@ -35,6 +35,7 @@ struct SnapshotStartAggregate {
 struct RankingProcessGroup {
     group_key: String,
     group_label: String,
+    group_label_priority: i32,
     total_cpu_percent: f64,
     total_rss_bytes: u64,
     instance_count: usize,
@@ -795,16 +796,22 @@ fn build_rankable_process_groups(
     for sample in latest_samples {
         let group_key = ranking_group_key(sample);
         let group_label = ranking_group_label(sample);
+        let group_label_priority = ranking_group_label_priority(sample, &group_label);
         process_groups
             .entry(group_key.clone())
             .and_modify(|group| {
                 group.total_cpu_percent += sample.cpu_percent;
                 group.total_rss_bytes = group.total_rss_bytes.saturating_add(sample.rss_bytes);
                 group.instance_count += 1;
+                if group_label_priority > group.group_label_priority {
+                    group.group_label = group_label.clone();
+                    group.group_label_priority = group_label_priority;
+                }
             })
             .or_insert_with(|| RankingProcessGroup {
                 group_key,
                 group_label,
+                group_label_priority,
                 total_cpu_percent: sample.cpu_percent,
                 total_rss_bytes: sample.rss_bytes,
                 instance_count: 1,
@@ -1001,6 +1008,30 @@ fn ranking_group_label(sample: &PersistedProcessSample) -> String {
         .app_group_label
         .clone()
         .unwrap_or_else(|| sample.process_name.clone())
+}
+
+fn ranking_group_label_priority(sample: &PersistedProcessSample, group_label: &str) -> i32 {
+    let mut priority = 0;
+    if sample.has_window == Some(true) {
+        priority += 100;
+    }
+    if group_label.contains(' ') {
+        priority += 5;
+    }
+    if !group_label.eq_ignore_ascii_case(&sample.process_name) {
+        priority += 1;
+    }
+    if looks_helper_like_group_label(group_label) {
+        priority -= 10;
+    }
+    priority
+}
+
+fn looks_helper_like_group_label(group_label: &str) -> bool {
+    let normalized = group_label.to_ascii_lowercase();
+    ["agent", "helper", "service", "worker", "host"]
+        .iter()
+        .any(|token| normalized.contains(token))
 }
 
 fn format_bytes_as_gib(value: u64) -> String {

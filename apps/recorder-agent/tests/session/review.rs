@@ -1637,7 +1637,7 @@ fn builds_rankings_grouping_different_process_names_by_app_identity() {
                 rss_bytes: 120_586_240,
                 sample_reason: "top_cpu,top_memory".to_string(),
                 app_group_key: Some("pfn:AppleInc.AppleMusicWin_nzyj5cx40ttqa".to_string()),
-                app_group_label: Some("Apple Music".to_string()),
+                app_group_label: Some("AMPLibraryAgent".to_string()),
             },
         ],
         &ReviewTimeRange::default(),
