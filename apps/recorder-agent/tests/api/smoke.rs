@@ -303,6 +303,80 @@ async fn review_overview_endpoint_returns_workspace_overview() {
 }
 
 #[tokio::test]
+async fn review_endpoints_ignore_invalid_zero_temperature_samples() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    update_session_probe_status(&conn, "session-1", "healthy").unwrap();
+    insert_telemetry_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:02Z",
+        "raw.temperature.core_(tctl_tdie)",
+        0.0,
+        "C",
+        "invalid_zero",
+    )
+    .unwrap();
+    insert_telemetry_sample(
+        &conn,
+        "session-1",
+        "2026-04-16T20:00:03Z",
+        "gpu.package.power",
+        17.5,
+        "W",
+        "valid",
+    )
+    .unwrap();
+    mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
+
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+
+    let overview_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/review-overview")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(overview_response.status(), 200);
+
+    let overview_body = to_bytes(overview_response.into_body(), usize::MAX).await.unwrap();
+    let overview_payload: Value = serde_json::from_slice(&overview_body).unwrap();
+    assert_eq!(overview_payload["minimap_metric"]["key"], "gpu.package.power");
+    assert!(overview_payload["metric_summaries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|summary| summary["key"] != "raw.temperature.core_(tctl_tdie)"));
+
+    let window_response = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions/session-1/review-window")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(window_response.status(), 200);
+
+    let window_body = to_bytes(window_response.into_body(), usize::MAX).await.unwrap();
+    let window_payload: Value = serde_json::from_slice(&window_body).unwrap();
+    assert!(window_payload["metric_series"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|series| series["key"] != "raw.temperature.core_(tctl_tdie)"));
+}
+
+#[tokio::test]
 async fn review_window_endpoint_returns_visible_markers_and_anomalies() {
     let file = NamedTempFile::new().unwrap();
     let conn = open_database(file.path()).unwrap();

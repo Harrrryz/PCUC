@@ -1,0 +1,11 @@
+# Keep graph extraction focused on source and docs, not generated/local state.
+AGENTS.md
+.codex/
+.preview/
+target/
+graphify-out/
+*.db
+*.db-journal
+apps/desktop/node_modules/
+apps/desktop/dist/
+apps/desktop/src-tauri/target/

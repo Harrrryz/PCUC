@@ -140,6 +140,90 @@ fn builds_review_overview_from_existing_timeline_data() {
 }
 
 #[test]
+fn ignores_invalid_zero_temperature_samples_in_review_overview_and_window() {
+    let session = sample_session();
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![],
+        telemetry: vec![
+            PersistedTelemetrySample {
+                timestamp_utc: "2026-04-16T20:00:02Z".to_string(),
+                key: "raw.temperature.core_(tctl_tdie)".to_string(),
+                value: 0.0,
+                unit: "C".to_string(),
+                quality_flag: "invalid_zero".to_string(),
+            },
+            PersistedTelemetrySample {
+                timestamp_utc: "2026-04-16T20:00:12Z".to_string(),
+                key: "gpu.package.power".to_string(),
+                value: 112.6,
+                unit: "W".to_string(),
+                quality_flag: "valid".to_string(),
+            },
+        ],
+    };
+
+    let overview = build_review_overview(&session, &timeline);
+    assert_eq!(
+        overview.minimap_metric.as_ref().map(|metric| metric.key.as_str()),
+        Some("gpu.package.power")
+    );
+    assert!(!overview
+        .metric_summaries
+        .iter()
+        .any(|summary| summary.key == "raw.temperature.core_(tctl_tdie)"));
+
+    let window = build_review_window(&session, &timeline, &ReviewTimeRange::default());
+    assert!(!window
+        .metric_series
+        .iter()
+        .any(|series| series.key == "raw.temperature.core_(tctl_tdie)"));
+    assert!(!window
+        .metric_summaries
+        .iter()
+        .any(|summary| summary.key == "raw.temperature.core_(tctl_tdie)"));
+}
+
+#[test]
+fn ignores_legacy_zero_tctl_tdie_temperature_samples_without_quality_flag_help() {
+    let session = sample_session();
+    let timeline = SessionTimeline {
+        session_id: "session-1".to_string(),
+        probe_status: "healthy".to_string(),
+        end_reason: "completed".to_string(),
+        events: vec![],
+        telemetry: vec![
+            PersistedTelemetrySample {
+                timestamp_utc: "2026-04-16T20:00:02Z".to_string(),
+                key: "raw.temperature.core_(tctl_tdie)".to_string(),
+                value: 0.0,
+                unit: "Unknown".to_string(),
+                quality_flag: "valid".to_string(),
+            },
+            PersistedTelemetrySample {
+                timestamp_utc: "2026-04-16T20:00:12Z".to_string(),
+                key: "gpu.package.power".to_string(),
+                value: 112.6,
+                unit: "W".to_string(),
+                quality_flag: "valid".to_string(),
+            },
+        ],
+    };
+
+    let overview = build_review_overview(&session, &timeline);
+    assert_eq!(
+        overview.minimap_metric.as_ref().map(|metric| metric.key.as_str()),
+        Some("gpu.package.power")
+    );
+    assert!(!overview
+        .metric_summaries
+        .iter()
+        .any(|summary| summary.key == "raw.temperature.core_(tctl_tdie)"));
+}
+
+#[test]
 fn builds_review_window_with_visible_metrics_markers_and_anomaly_spans() {
     let window = build_review_window(
         &sample_session(),

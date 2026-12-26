@@ -51,7 +51,28 @@
 | `apps/hardware-probe/tests/PCUCHardwareProbe.Tests/PCUCHardwareProbe.Tests.csproj` | `xunit` | `2.9.3` | 单元测试框架 |
 | `apps/hardware-probe/tests/PCUCHardwareProbe.Tests/PCUCHardwareProbe.Tests.csproj` | `xunit.runner.visualstudio` | `3.1.1` | 测试运行集成 |
 
-### 2.3 当前实现与产品文档的偏差
+### 2.3 前端 / 桌面 UI
+
+| 位置 | 依赖 | 版本 / 说明 | 用途 |
+| --- | --- | --- | --- |
+| `apps/desktop/package.json` | `React` | `19.x` | 桌面 UI 组件层 |
+| `apps/desktop/package.json` | `React DOM` | `19.x` | DOM 渲染 |
+| `apps/desktop/package.json` | `React Router DOM` | `7.x` | 会话列表 / 详情路由 |
+| `apps/desktop/package.json` | `@tanstack/react-query` | `5.x` | recorder 读取接口查询状态管理 |
+| `apps/desktop/package.json` | `echarts` | `6.x` | 最小硬件波形轨 |
+| `apps/desktop/package.json` | `echarts-for-react` | `3.x` | ECharts React 包装 |
+| `apps/desktop/package.json` | `Vite` | `7.x` | 前端构建 |
+| `apps/desktop/package.json` | `TypeScript` | `5.8.x` | 类型检查 |
+| `apps/desktop/package.json` | `Vitest` | `3.x` | 前端单元测试 |
+| `apps/desktop/package.json` | `@testing-library/react` | `16.x` | 组件行为测试 |
+| `apps/desktop/package.json` | `@testing-library/jest-dom` | `6.x` | DOM 断言扩展 |
+| `apps/desktop/package.json` | `jsdom` | `26.x` | Vitest 浏览器环境 |
+| `apps/desktop/package.json` | `@tauri-apps/api` | `2.x` | Tauri 前端 API 预留 |
+| `apps/desktop/package.json` | `@tauri-apps/cli` | `2.x` | Tauri 桌面壳命令 |
+| `apps/desktop/src-tauri/Cargo.toml` | `tauri` | `2.x` | 桌面壳 |
+| `apps/desktop/src-tauri/Cargo.toml` | `tauri-build` | `2.x` | Tauri 构建脚本 |
+
+### 2.4 当前实现与产品文档的偏差
 
 以下技术项已经出现在产品文档里，但当前仓库还没有真正落代码，不应误记为“当前必须安装”：
 
@@ -60,7 +81,7 @@
 | `sqlx` | `doc/product/tech-stack.md` | 当前 recorder 实现实际使用的是 `rusqlite` |
 | `tracing` | `doc/product/tech-stack.md` | 还未落代码 |
 | `Serilog` | `doc/product/tech-stack.md` | 还未落代码 |
-| `Tauri 2` / `React 19` / `TypeScript` / `Vite` / `Zustand` / `TanStack Query` / `ECharts` / `Playwright` | `doc/product/tech-stack.md` | 当前仓库还没有桌面 UI / 前端工程 |
+| `Zustand` / `Playwright` | `doc/product/tech-stack.md` | 当前仍未落代码；Phase 2 当前切片只落了最小桌面 UI 骨架 |
 
 ## 3. 外部软件 / 运行时 / 手动下载项
 
@@ -70,9 +91,11 @@
 | --- | --- | --- | --- |
 | Rust `1.95.0` / Cargo `1.95.0` | 当前验证环境已安装 | 构建 recorder 必需 | 用于 `cargo test` / `cargo run` / `cargo build` |
 | `.NET SDK 10.0.202` | 当前验证环境已安装 | 构建 / 测试 sidecar 必需 | 用于 `dotnet test` / `dotnet run` / `dotnet publish` |
+| Bun `1.3.1` | 当前验证环境已安装 | 构建 / 测试 desktop 必需 | 当前 desktop 官方工作流使用 `bun install` / `bun run test:run` / `bun run build` |
 | `.NET 10 Runtime` | 需与发布方式一起看 | 运行 framework-dependent sidecar 时必需 | 当前 `PCUCHardwareProbe.csproj` 没有配置 self-contained 发布 |
 | Windows 10 / 11 64-bit | 当前产品范围内默认前提 | 运行实际采集链路必需 | Rust recorder 的 Windows 事件采集与 C# sidecar 官方 provider 都围绕 Windows 主机验证 |
 | WSL2 Ubuntu 22.04 | 当前开发环境已使用 | 非产品运行必需 | 仅作为开发 / 调试环境，不是产品运行前提 |
+| `pkg-config`、`webkit2gtk` / `rsvg2`（Linux） | 当前宿主未安装 | 仅 Linux 上跑 Tauri 桌面壳时必需 | 当前已验证前端测试与构建不依赖它们；缺失时 `cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml` 或 `bun run tauri dev` 可能无法启动桌面壳 |
 
 ### 3.2 GPU / CPU 官方 provider 的外部运行时
 

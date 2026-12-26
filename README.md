@@ -26,17 +26,16 @@ PCUC is not trying to replace every monitoring tool. It is trying to provide the
 
 ## Current Scope
 
-The repository is currently in `Phase 1`. The focus is to make the recording pipeline and telemetry accuracy work before UI work begins.
+The repository has completed the `Phase 1` recorder baseline and has started the first `Phase 2` UI slice.
 
 Current priorities:
 
-- build a stable local recorder
-- persist sessions, events, and metrics reliably
-- prioritize official vendor power providers over generic fallbacks
-- preserve raw signals instead of over-normalizing too early
+- keep the recorder and telemetry pipeline stable
+- preserve the existing `/sessions` and `/sessions/:session_id/timeline` read surface
+- ship the first read-only desktop review path before real-time streaming
 - keep the data model explainable and AI-consumable
 
-This means the repo is currently much closer to a validated data foundation than a polished desktop app.
+The repo is still data-foundation heavy, but it now also contains the formal desktop UI skeleton for read-only session review.
 
 ## What Is Already Working
 
@@ -70,6 +69,9 @@ Still in progress or not yet finalized:
 - `apps/recorder-agent`
   - `Rust` recorder agent
   - handles session lifecycle, ingestion, storage coordination, and local APIs
+- `apps/desktop`
+  - `Tauri 2 + React 19 + TypeScript + Vite`
+  - consumes recorder-agent read endpoints for session review UI
 - `apps/hardware-probe`
   - `C#/.NET` hardware sidecar
   - handles hardware sampling, vendor SDK integration, and fallback providers
@@ -118,6 +120,7 @@ The safest starting point today is to run the test suites and then read the exec
 ```bash
 cargo test --manifest-path "apps/recorder-agent/Cargo.toml"
 dotnet test "apps/hardware-probe/tests/PCUCHardwareProbe.Tests/PCUCHardwareProbe.Tests.csproj"
+cd "apps/desktop" && bun install && bun run test:run && bun run build
 ```
 
 Environment assumptions:

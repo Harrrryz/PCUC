@@ -2,7 +2,7 @@
 
 版本：v0.1  
 状态：草案  
-更新时间：2026-04-17
+更新时间：2026-04-24
 
 ## 1. 文档目标
 
@@ -23,9 +23,9 @@
 | --- | --- | --- | --- |
 | Phase 0 | 预研与架构定稿 | 1-2 周 | Rust 主链路方案、C# sidecar 验证、数据模型草案 |
 | Phase 1 | 录制器 MVP | 2-4 周 | Rust recorder、事件采集、sidecar 接线、落库 |
-| Phase 2 | 时间轴与回看 MVP | 3-4 周 | 时间轴 UI、图表联动、时间片导出 |
-| Phase 3 | 诊断增强与外部适配 | 3-5 周 | 异常标记、ActivityWatch、HWiNFO |
-| Phase 4 | AI 友好分析层 | 2-4 周 | 结构化分析包、摘要生成、AI 接口 |
+| Phase 2 | 回看工作台与规范化数据模型 | 4-6 周 | 规范化数据库、回看读取面、桌面工作台 |
+| Phase 3 | 实时监看与外部适配 | 3-5 周 | live mode、ActivityWatch、HWiNFO |
+| Phase 4 | 诊断增强与 AI 友好分析层 | 2-4 周 | 异常评分、结构化分析包、AI 接口 |
 | Phase 5 | 发布打磨 | 2-4 周 | 安装包、稳定性优化、文档、验收 |
 
 ## 3.1 当前执行状态
@@ -45,12 +45,22 @@
     - 会话 `JSON` 导出
     - `GET /status`
     - 最小统一日志 / 错误处理
-- `Phase 2`：可开始
-  - 开始前优先准备：
-    - 冻结桌面 UI 技术选型与工程骨架
-    - 冻结时间轴页面的信息层级和最小交互
-    - 先用现有 `/sessions`、`/sessions/:session_id/timeline`、`--export-session-json` 做只读 UI
-    - 先做 `30` 分钟 session 的首屏性能基线，再开始图表细化
+- `Phase 2`：进行中（`2026-04-24`）
+  - 当前已落地基线：
+    - recorder 已提供 `/review-overview`、`/review-window`、`/app-lanes`、`/rankings`
+    - 桌面端详情页已切到正式 `/review-*` 读取面
+    - `/status` 已显式暴露 host/runtime truth，并在 non-Windows capture 下显示诚实 degraded 文案
+    - 默认 marker / swimlane / rankings 已完成第一轮 app-like 过滤与数据诚实收敛
+    - 当前 raw 表已经收口为 `telemetry`、`process_samples`
+    - `/timeline` 与 JSON export 已统一暴露 `telemetry`、`process_samples`
+    - recorder CLI export 与 desktop 当前视图导出已 additive 附带最小 `analysis_bundle`
+    - recorder 已提供 `GET /sessions/:session_id/export-session-json`
+  - 当前主线收敛为：
+    - 稳定现有 `/review-*` projection
+    - 完成真实 Windows host 新录 session 验收
+    - 真实 Windows host 新录 session 验收完成前，不继续扩展 schema 面
+    - analysis/export 已有最小 additive bundle 与只读 export API，但 analysis 持久化仍待后续决策
+    - 实时模式仍留在 `Phase 3`
 
 ## 4. Phase 0：预研与架构定稿
 
@@ -138,103 +148,115 @@
 4. 厂商 SDK 的版本、分发和宿主环境差异会影响功耗指标精度闭环。
 5. 官方 provider 的具体落地顺序必须服从当前验证机型。以 2026-04-17 的当前机器为例，GPU 实际是 `NVIDIA GeForce RTX 5070 Ti`，因此 GPU 官方功耗闭环应先走 `NVML`，`ADLX` 作为 AMD GPU 机器路径保留。
 
-## 6. Phase 2：时间轴与回看 MVP
+## 6. Phase 2：回看工作台与规范化数据模型
 
 ### 6.1 阶段目标
 
-让用户第一次真正“看懂”数据，而不是只得到一堆表。
+让用户第一次真正“看懂”数据，同时不牺牲原始证据保真。
 
 ### 6.2 要做的事情
 
-1. 实现会话列表页。
-2. 实现时间轴总览。
-3. 实现行为轨道。
-4. 实现多条硬件波形图。
-5. 实现缩放、拖拽、框选时间片。
-6. 实现事件与波形联动高亮。
-7. 实现基础过滤和指标开关。
-8. 实现时间片导出。
+1. 固定 `raw evidence`、`derived review model`、`analysis bundle` 的职责边界。
+2. 保持 `/review-overview`、`/review-window`、`/app-lanes`、`/rankings` 作为 `Phase 2` 正式读取面。
+3. 保留所有 `.exe` 生命周期原始记录，但不让默认主视图直接消费 raw event dump。
+4. 修复 Windows host 数据质量问题，明确区分真实 Windows capture 与 non-Windows preview。
+5. 继续补强前台进程、`CPU Top N`、内存 `Top N` 等受控进程资源样本与 identity。
+6. 收敛默认 marker、泳道与排行，让工作台主视图更接近真实 app 语义。
+7. 在不打断 `/review-*` 的前提下，完成 raw 命名收口到：
+   - `telemetry`
+   - `process_samples`
+8. 只在前面稳定后，再补最小 analysis/export 工件与证据引用。
+9. 避免新增独立 UI 持久层。
 
 ### 6.3 交付物
 
-1. 可交互桌面 UI
-2. 会话详情页
-3. 时间片导出能力
-4. 最小用户操作路径
+1. 稳定的 `/review-*` 回看读取 contracts
+2. 可交互的桌面回看工作台
+3. 更诚实的 Windows host / non-Windows capture 表达
+4. 兼容式 raw schema 演进路径
+5. 当前视图导出或最小 analysis/export 工件
+6. 最小异常定位操作路径
 
 ### 6.4 完成标准
 
-1. 用户可以在一条时间轴上同时看到事件与波形。
-2. 用户可以框选异常片段并导出。
-3. UI 对 30 分钟录制数据仍保持可用响应。
+1. 原始层继续保留所有 `.exe` 生命周期证据。
+2. 桌面端继续以 `/review-*` 为主读取面，不回退到 UI 本地主派生。
+3. 用户可以在同一 X 轴上看到缩略图、硬件波形、瞬态标记和应用泳道。
+4. 用户可以在异常片段内查看资源嫌疑应用排行。
+5. 默认工作台不会把 non-Windows preview 噪声伪装成 Windows `.exe` 证据。
+6. raw 命名已经收口到 `telemetry / process_samples`，启动时会自动迁移并删除 legacy 表。
+7. `/timeline` 和 export 统一提供 `telemetry / process_samples`。
+8. UI 对 `30` 分钟录制数据仍保持可用响应。
 
 ### 6.5 风险
 
 1. 图表性能不足会直接毁掉用户体验。
-2. 事件密度高时，轨道设计容易混乱。
+2. 若继续让主视图直接消费原始事件流，事件密度会再次失控。
+3. 进程资源采样策略若过宽，磁盘与内存成本会迅速上升。
+4. 若把数据质量修复、schema 重构和实时链路混在一个切片里，`Phase 2` 会持续失焦。
+5. 若继续用 Linux/WSL preview 数据评判工作台质量，会得出错误结论。
 
 ### 6.6 开始前准备清单
 
 1. 冻结桌面 UI 技术栈与工程入口，不在这里重新做架构讨论。
-2. 冻结时间轴首屏最小范围：会话列表、单会话详情、事件轨、硬件波形轨。
-3. 直接复用当前已有数据出口：
-   - `GET /sessions`
-   - `GET /sessions/:session_id/timeline`
-   - `--export-session-json`
-4. 先拿现有 `30` 分钟录制样本建立 UI 性能基线，再决定图表分片或虚拟化策略。
-5. 先做只读回看，不把编辑、注释、外部适配器和 AI 带进 `Phase 2` 起步范围。
+2. 冻结 `/review-*` 作为当前正式回看读取面。
+3. 冻结回看工作台最小结构：工具栏、缩略图、波形区、标记轨、泳道、过滤侧栏。
+4. 明确哪些对象是 raw fact，哪些对象是 projection，哪些对象只是后续 optional analysis 工件。
+5. 先拿现有 `30` 分钟录制样本建立读性能基线，再决定窗口化读取与图表降采样策略。
+6. `Phase 2` 仍只做录制后回看与记录结构准备，不把实时模式、外部适配器和 AI 交互带进起步范围。
 
-## 7. Phase 3：诊断增强与外部适配
+## 7. Phase 3：实时监看与外部适配
 
 ### 7.1 阶段目标
 
-让 PCUC 从“能看”升级成“能推理”，同时提供外部数据增强能力。
+让 PCUC 从“录制后回看”升级成“可边录边看”，并接入外部数据增强能力。
 
 ### 7.2 要做的事情
 
-1. 实现基础异常检测规则。
-2. 增加异常标记轨道。
-3. 实现 ActivityWatch 适配器。
-4. 实现 HWiNFO Shared Memory 适配器。
+1. 为回看读取面补齐实时订阅或增量读取协议。
+2. 实现实时监看模式。
+3. 实现 `ActivityWatch` 适配器。
+4. 实现 `HWiNFO Shared Memory` 适配器。
 5. 在 UI 中展示数据源来源和优先级。
 6. 做默认 sidecar 与外部适配器的数据源冲突处理策略。
 7. 做传感器命名归一化。
-8. 为分析摘要准备结构化输入层。
+8. 保持实时模式与录制后回看视图的一致交互。
 
 ### 7.3 交付物
 
-1. 异常标记能力
+1. 实时监看模式
 2. 外部数据源设置页
 3. 数据来源说明
-4. 增强后的时间轴与分析输入
+4. 增强后的统一时间轴
 
 ### 7.4 完成标准
 
-1. 用户能一眼看出某个标记点为何被判定为异常。
-2. 接入 ActivityWatch 和 HWiNFO 后，不会破坏默认链路。
+1. 用户可以在录制进行中实时查看主时间轴。
+2. 接入 `ActivityWatch` 和 `HWiNFO` 后，不会破坏默认链路。
 3. 不同来源的相同指标能统一展示。
-4. 用户能区分默认 sidecar、ActivityWatch 和 HWiNFO 的数据来源。
+4. 用户能区分默认 sidecar、`ActivityWatch` 和 `HWiNFO` 的数据来源。
 
 ### 7.5 风险
 
 1. 外部工具版本差异会导致适配不稳。
 2. 许可限制需要在产品说明中讲清楚。
 
-## 8. Phase 4：AI 友好分析层
+## 8. Phase 4：诊断增强与 AI 友好分析层
 
 ### 8.1 阶段目标
 
-把“时间轴工具”升级成“可供 AI 消费的诊断平台”。
+把“能看懂”升级成“能解释”，并为 AI 提供更干净的结构化输入。
 
 ### 8.2 要做的事情
 
-1. 定义 `analysis_bundle` 结构。
-2. 实现时间片摘要生成。
-3. 实现事件聚合与异常上下文拼装。
-4. 实现报告模板。
-5. 实现 AI 输入前的裁剪和脱敏。
-6. 设计本地模型与云模型接入接口。
-7. 实现基本问答面板或分析入口。
+1. 增加异常评分与嫌疑排序规则。
+2. 定义 `analysis_bundle` 结构。
+3. 实现时间片摘要生成。
+4. 实现事件聚合与异常上下文拼装。
+5. 实现报告模板。
+6. 实现 AI 输入前的裁剪和脱敏。
+7. 设计本地模型与云模型接入接口。
+8. 实现基本问答面板或分析入口。
 
 ### 8.3 交付物
 
@@ -322,6 +344,6 @@
 
 1. 先做 Phase 0 和 Phase 1，证明链路成立。
 2. 再做 Phase 2，把“能看懂”变成产品拐点。
-3. 再做 Phase 3，把现有生态接进来，但不绑死。
-4. 最后再做 Phase 4 的 AI，避免过早陷入模型问题。
+3. 再做 Phase 3，把实时模式和现有生态接进来，但不绑死。
+4. 最后再做 Phase 4 的诊断与 AI，避免过早陷入模型问题。
 5. 发布前集中做 Phase 5，不要边写功能边做发布级打磨。

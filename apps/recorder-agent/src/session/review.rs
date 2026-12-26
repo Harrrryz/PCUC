@@ -441,6 +441,7 @@ fn build_metric_series(samples: &[PersistedTelemetrySample], bounds: &ReviewTime
 
     for sample in samples
         .iter()
+        .filter(|sample| is_reviewable_metric_sample(sample))
         .filter(|sample| sample.timestamp_utc >= bounds.start_at_utc && sample.timestamp_utc <= bounds.end_at_utc)
     {
         grouped
@@ -462,6 +463,17 @@ fn build_metric_series(samples: &[PersistedTelemetrySample], bounds: &ReviewTime
     }
 
     grouped.into_values().collect()
+}
+
+fn is_reviewable_metric_sample(sample: &PersistedTelemetrySample) -> bool {
+    if matches!(
+        sample.quality_flag.as_str(),
+        "invalid_zero" | "sentinel_value" | "unsupported"
+    ) {
+        return false;
+    }
+
+    !(sample.key == "raw.temperature.core_(tctl_tdie)" && sample.value == 0.0)
 }
 
 fn pick_minimap_metric(metric_series: &[ReviewMetricSeries]) -> Option<ReviewMetricSeries> {
@@ -1265,6 +1277,10 @@ fn describe_metric(metric_key: &str) -> (&'static str, &'static str) {
 fn normalize_metric_unit(metric_key: &str, unit: &str) -> String {
     if unit != "Unknown" {
         return unit.to_string();
+    }
+
+    if metric_key.starts_with("raw.temperature.") || metric_key == "gpu.core.temp" {
+        return "C".to_string();
     }
 
     if metric_key.contains("memory") {

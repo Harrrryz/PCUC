@@ -74,7 +74,27 @@ public sealed class HardwareReader : IDisposable
         }
 
         var (key, unit) = MetricKeyNormalizer.Normalize(sensorName, sensorType);
-        sample = new MetricSample(key, rawValue, unit);
+        sample = new MetricSample(key, rawValue, unit, ResolveQualityFlag(sensorType, rawValue));
         return true;
+    }
+
+    private static string ResolveQualityFlag(string sensorType, double rawValue)
+    {
+        if (!string.Equals(sensorType, "Temperature", StringComparison.OrdinalIgnoreCase))
+        {
+            return MetricQualityFlags.Valid;
+        }
+
+        if (rawValue == 0)
+        {
+            return MetricQualityFlags.InvalidZero;
+        }
+
+        if (rawValue == 255)
+        {
+            return MetricQualityFlags.SentinelValue;
+        }
+
+        return MetricQualityFlags.Valid;
     }
 }

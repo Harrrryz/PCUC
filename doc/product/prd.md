@@ -2,7 +2,7 @@
 
 版本：v0.1  
 状态：草案  
-更新时间：2026-04-16
+更新时间：2026-04-17
 
 ## 1. 文档目标
 
@@ -117,6 +117,7 @@ PCUC 不首发追求：
 5. 本地优先：默认不出网，数据默认只保存在本机。
 6. 低打扰：记录器后台运行时不能明显影响跑分和游戏表现。
 7. 可解释：任何自动诊断都必须回溯到具体时间片和证据点。
+8. 原始证据保真与主视图可读性必须分层治理。
 
 ## 6.1 实现架构假设
 
@@ -188,25 +189,27 @@ AI 不直接读原始日志，而是读取 PCUC 已经整理好的结构化分�
 ### 8.1 MVP 必做
 
 1. 本地会话录制
-2. 进程启动/退出事件采集
-3. 前台窗口变化采集
+2. 全量 `.exe` 生命周期原始记录
+3. 前台窗口焦点段采集
 4. CPU/GPU 基础硬件遥测采集
-5. 统一时间轴视图
-6. 波形图与事件标记联动
-7. 时间片导出
-8. 基础异常标记
-9. 本地分析摘要
-10. ActivityWatch 适配器
-11. HWiNFO Shared Memory 适配器
+5. 受控的进程 `CPU/内存` 采样
+6. 规范化的 session 上下文数据模型
+7. 三层处理链：`raw evidence + derived review model + analysis bundles`
+8. 统一时间轴回看工作台
+9. 波形区、事件标记轨、应用泳道联动
+10. 智能过滤、排行与时间片导出
+11. 本地分析摘要
 
 ### 8.2 MVP 不做
 
-1. 浏览器扩展抓取精确网页导航事件
-2. 云同步与多机对比
-3. 自动 BIOS/驱动调优建议执行
-4. 企业级多用户权限系统
-5. 完整插件市场
-6. 截图或录屏证据流
+1. 实时流式监看
+2. `ActivityWatch` 作为默认链路
+3. `HWiNFO Shared Memory` 作为默认链路
+4. 浏览器扩展抓取精确网页导航事件
+5. 云同步与多机对比
+6. 自动 BIOS/驱动调优建议执行
+7. 企业级多用户权限系统
+8. 截图或录屏证据流
 
 ## 9. 功能需求
 
@@ -224,23 +227,75 @@ AI 不直接读原始日志，而是读取 PCUC 已经整理好的结构化分�
 - 用户可以为会话设置标签，例如 `R23`、`Cyberpunk`、`Undervolt Test`。
 - 用户可以为会话添加备注。
 
+#### FR-003 配置快照
+
+- 每次 `session` 应允许绑定一份配置快照。
+- 配置快照需要支持：
+  - 高层 preset 名称
+  - 具体参数项
+  - 参数来源
+- 配置快照不应直接扁平化塞进 `sessions` 主表。
+
+#### FR-004 场景标签
+
+- `session` 允许关联场景标签。
+- 需要同时支持：
+  - 自动推断结果
+  - 用户最终确认结果
+- 场景关系应通过关联表表达，而不是用单字段覆盖。
+
+#### FR-005 结果标签
+
+- `session` 允许关联多个结果标签，例如：
+  - `too_hot`
+  - `noisy`
+  - `unstable`
+  - `satisfied`
+- 结果标签默认支持多选。
+
+#### FR-006 实验关系
+
+- `session` 应允许加入某次调参实验。
+- 需要能表达该 `session` 在实验中的角色，例如：
+  - `baseline`
+  - `changed`
+  - `rollback`
+- 实验关系必须独立建模，不直接塞进 `sessions` 单字段。
+
 ### 9.2 行为采集
 
 #### FR-010 进程事件
 
-- 采集进程启动和退出事件。
+- 采集所有 `.exe` 的生命周期原始事件。
 - 记录字段至少包括：
   - 时间戳
+  - 事件类型
   - 进程名
   - PID
   - 父进程 ID
   - 可执行文件路径
-  - 会话内序号
+  - 退出码或结束原因（若可得）
+  - 原始来源
+
+说明：
+
+- 默认保留所有 `.exe` 生命周期原始证据，不因 UI 过滤而丢弃。
 
 #### FR-011 前台窗口事件
 
 - 采集前台窗口切换事件。
-- 记录窗口标题、进程名、PID、开始时间、结束时间。
+- 记录窗口标题、进程名、PID、路径、开始时间、结束时间。
+
+#### FR-013 进程资源采样
+
+- 录制期需要补充进程级 `CPU/内存` 资源样本。
+- 不要求对所有进程全时段连续采样。
+- MVP 连续采样范围至少包括：
+  - 当前前台进程
+  - `CPU Top N`
+  - 内存 `Top N`
+  - 新启动进程的短期 burst
+  - 已进入异常窗口的关联进程
 
 #### FR-012 外部行为适配
 
@@ -293,14 +348,22 @@ AI 不直接读原始日志，而是读取 PCUC 已经整理好的结构化分�
 - 用户可缩放时间轴。
 - 用户可框选时间片。
 - 用户可同时查看：
-  - 行为轨道
-  - 硬件轨道
-  - 异常标记
+  - 全局时间缩略图
+  - 硬件微观波形区
+  - 瞬态标记轨
+  - 应用泳道
+  - 异常标记或排行信息
 
 #### FR-032 事件与波形联动
 
-- 鼠标悬停事件时，同步高亮对应波形区间。
-- 鼠标悬停波峰时，同步显示当时事件。
+- 鼠标悬停标记时，同步高亮对应波形与泳道。
+- 鼠标悬停波峰时，同步显示当时的标记与运行中应用。
+
+#### FR-033 智能过滤与排行
+
+- 用户可以只看带窗口应用、前台相关应用或异常窗口相关应用。
+- 用户可以查看当前时间片的 `CPU` / 内存嫌疑排行。
+- 过滤只影响展示层，不影响原始证据保留。
 
 ### 9.5 诊断与分析
 
@@ -341,13 +404,25 @@ AI 不直接读原始日志，而是读取 PCUC 已经整理好的结构化分�
 ### 10.1 核心实体
 
 1. `sessions`
-2. `event_stream`
-3. `metric_samples`
-4. `window_segments`
-5. `anomaly_marks`
-6. `analysis_bundles`
-7. `data_sources`
-8. `device_snapshots`
+2. `config_snapshots`
+3. `config_snapshot_items`
+4. `scenario_labels`
+5. `session_scenarios`
+6. `outcome_labels`
+7. `session_outcomes`
+8. `experiments`
+9. `experiment_runs`
+10. `process_instances`
+11. `raw_process_events`
+12. `focus_segments`
+13. `telemetry`
+14. `process_samples`
+15. `timeline_markers`
+16. `app_lane_segments`
+17. `anomaly_spans`
+18. `analysis_bundles`
+19. `data_sources`
+20. `device_snapshots`
 
 ### 10.2 关键字段建议
 
@@ -361,27 +436,110 @@ AI 不直接读原始日志，而是读取 PCUC 已经整理好的结构化分�
 - `sampling_profile`
 - `device_profile_hash`
 
-#### event_stream
+说明：
+
+- `sessions` 只保存会话本身核心字段，不直接塞配置快照、场景标签、结果标签和实验关系。
+
+#### config_snapshots
+
+- `id`
+- `preset_name`
+- `captured_at`
+- `source`
+
+#### config_snapshot_items
+
+- `id`
+- `snapshot_id`
+- `key`
+- `value`
+- `source`
+
+#### scenario_labels
+
+- `id`
+- `key`
+- `name`
+
+#### session_scenarios
+
+- `id`
+- `session_id`
+- `scenario_label_id`
+- `source`
+- `confidence`
+- `is_final`
+
+#### outcome_labels
+
+- `id`
+- `key`
+- `name`
+
+#### session_outcomes
+
+- `id`
+- `session_id`
+- `outcome_label_id`
+- `source`
+
+#### experiments
+
+- `id`
+- `name`
+- `goal`
+
+#### experiment_runs
+
+- `id`
+- `experiment_id`
+- `session_id`
+- `role`
+
+#### process_instances
+
+- `id`
+- `session_id`
+- `process_name`
+- `pid`
+- `parent_pid`
+- `exe_path`
+- `started_at`
+- `ended_at`
+
+#### raw_process_events
 
 - `id`
 - `session_id`
 - `timestamp`
 - `event_type`
 - `source`
-- `process_name`
-- `pid`
+- `process_instance_id`
 - `payload_json`
 
-#### metric_samples
+#### telemetry
 
 - `id`
 - `session_id`
 - `timestamp`
-- `source`
-- `metric_key`
-- `metric_value`
+- `key`
+- `value`
 - `unit`
 - `quality_flag`
+
+#### process_samples
+
+- `id`
+- `session_id`
+- `timestamp`
+- `process_name`
+- `pid`
+- `exe_path`
+- `parent_pid`
+- `has_window`
+- `cpu_percent`
+- `rss_bytes`
+- `sample_reason`
 
 #### analysis_bundles
 
@@ -391,6 +549,11 @@ AI 不直接读原始日志，而是读取 PCUC 已经整理好的结构化分�
 - `range_end`
 - `summary_json`
 - `created_by`
+
+说明：
+
+- `analysis_bundles` 面向 AI 和导出摘要。
+- 不应复制整段原始时间线，只应保存摘要、统计与证据引用。
 
 ## 11. AI 需求
 
@@ -416,6 +579,7 @@ AI 不直接读原始日志，而是读取 PCUC 已经整理好的结构化分�
 1. 后台采集默认配置下，常驻 CPU 开销目标低于 2%。
 2. 常驻内存目标控制在 200MB 以内。
 3. UI 未打开时，采集和存储链路必须独立稳定运行。
+4. 受控资源采样策略必须避免因为“记录所有 `.exe`”而退化成全量高密度资源轮询。
 
 ### 12.2 可靠性
 
@@ -451,11 +615,11 @@ AI 不直接读原始日志，而是读取 PCUC 已经整理好的结构化分�
 ## 14. MVP 验收标准
 
 1. 在未安装 ActivityWatch 与 HWiNFO 的 Windows 机器上可完成完整录制与回看。
-2. 用户能在 UI 中看到同一时间轴上的进程事件、窗口段和 CPU/GPU 波形。
-3. 用户能框选一段时间并导出结构化分析包。
-4. 用户能接入 ActivityWatch 与 HWiNFO 并在界面中识别数据来源。
+2. 原始层能保留所有 `.exe` 生命周期证据。
+3. 用户能在 UI 中看到同一时间轴上的缩略图、窗口段、瞬态标记、应用泳道和 CPU/GPU 波形。
+4. 用户能在同一时间片内查看资源嫌疑排行并导出结构化分析包。
 5. 异常标记至少能覆盖温度尖峰、频率塌陷、后台进程插入三类情况。
-6. 一次 30 分钟录制后，查询与回看体验仍可接受。
+6. 一次 `30` 分钟录制后，查询与回看体验仍可接受。
 
 ## 15. 主要风险与假设
 
@@ -463,7 +627,7 @@ AI 不直接读原始日志，而是读取 PCUC 已经整理好的结构化分�
 
 1. 不同主板、CPU、GPU 的指标可用性不一致。
 2. HWiNFO Shared Memory 受许可与用户环境限制。
-3. 高频采样可能导致数据量快速膨胀。
+3. 全量 `.exe` 生命周期记录加上过宽的资源采样策略，可能导致数据量快速膨胀。
 4. 进程事件与硬件采样的时间精度存在偏差。
 5. AI 若直接消费原始流会得到不稳定结论。
 6. Rust 主录制器与 C# 硬件 sidecar 之间的进程通信和版本兼容需要额外治理。

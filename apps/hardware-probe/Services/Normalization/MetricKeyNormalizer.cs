@@ -15,7 +15,16 @@ public static class MetricKeyNormalizer
             ("GPU Core", "Clock") => ("gpu.core.clock", "MHz"),
             ("GPU Core", "Power") => ("gpu.core.power", "W"),
             ("Memory", "Data") => ("memory.used", "GB"),
-            _ => ($"raw.{NormalizeToken(sensorType)}.{NormalizeToken(sensorName)}", "Unknown")
+            _ => ($"raw.{NormalizeToken(sensorType)}.{NormalizeToken(sensorName)}", ResolveDefaultUnit(sensorType))
+        };
+    }
+
+    private static string ResolveDefaultUnit(string sensorType)
+    {
+        return sensorType switch
+        {
+            "Temperature" => "C",
+            _ => "Unknown",
         };
     }
 

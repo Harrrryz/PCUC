@@ -350,7 +350,7 @@ PCUC 是一个 **Windows 本地优先的录制器**。它把：
 这里要看明白：
 
 - 数据库初始化做了什么
-- session / events / metric_samples 怎么存
+- session / events / telemetry / process_samples 怎么存
 - `probe_status` / `end_reason` 怎么持久化
 - timeline 是怎么从库里拼出来的
 - session JSON 导出是怎么做的

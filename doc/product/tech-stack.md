@@ -46,11 +46,11 @@
 
 #### Data Store
 
-负责会话、事件、指标、异常标记、分析包的持久化。
+负责原始证据、派生回看对象、异常片段和分析包的持久化。
 
 #### Desktop App
 
-负责会话列表、时间轴、图表、设置、导出和 AI 面板。
+负责回看工作台、缩略图、硬件波形、标记轨、应用泳道、过滤、导出和 AI 面板。
 
 #### Analysis Layer
 
@@ -199,12 +199,12 @@
 推荐优先级：
 
 1. 首选：`ETW` 的进程相关事件
-2. 备选：`WMI` 事件订阅
+2. 备选：快照 diff 或其他兼容性 fallback
 
 选择理由：
 
 1. ETW 时间精度更好，更适合瞬态分析。
-2. Rust 主录制器可优先围绕 ETW 建模，WMI 仅作为兼容和开发初期备选。
+2. Rust 主录制器可优先围绕 ETW 建模，兼容 fallback 只作为开发初期或降级路径。
 
 记录字段建议：
 
@@ -214,7 +214,14 @@
 - 父进程 ID
 - 进程名
 - 路径
-- 退出码
+- 发布者或签名信息（可选）
+- 退出码（可选）
+
+关键约束：
+
+1. 所有 `.exe` 生命周期原始事件都进入 `raw evidence` 层。
+2. UI 的过滤与排行不能反向决定是否记录。
+3. 主视图不应直接消费全量原始事件流。
 
 ## 5.2 前台窗口变化
 
@@ -227,6 +234,11 @@
 
 1. 能更及时感知焦点窗口变化。
 2. 比单纯轮询更节制。
+
+记录建议：
+
+1. 补齐 `pid`、`process_name`、`window_title`、`exe_path`
+2. 在读取层或派生层生成 `focus segments`
 
 ## 5.3 硬件遥测
 
@@ -263,7 +275,25 @@
 7. `0` 不自动视为有效功耗值，`255` 视为 sentinel value，`NaN/Infinity` 与非法范围值应直接丢弃，不进入稳定样本流。
 8. 2026-04-17 当前验证机型实际为 `AMD CPU + NVIDIA GPU`，因此当前机的 GPU 高精度功耗路径应优先走 `NVML`，而不是 `ADLX`。
 
-## 5.4 ActivityWatch 适配
+## 5.4 进程资源采样
+
+推荐策略：
+
+1. 不对所有进程做全时段连续 `CPU/内存` 高密度采样
+2. 连续采样覆盖：
+   - 前台进程
+   - `CPU Top N`
+   - 内存 `Top N`
+   - 新启动进程的短期 burst
+   - 已被异常窗口命中的关联进程
+
+原因：
+
+1. 用户要求保留所有 `.exe` 生命周期证据，但这不等于所有进程都需要连续资源曲线。
+2. 对所有进程持续采样会让磁盘、内存和读取成本迅速失控。
+3. “全量事件 + 受控资源采样 + 派生视图”更接近成熟监控产品的工程形态。
+
+## 5.5 ActivityWatch 适配
 
 接入方式建议：
 
@@ -292,53 +322,110 @@
 建议接口分组：
 
 1. `/sessions`
-2. `/timeline`
-3. `/metrics`
-4. `/events`
-5. `/analysis`
-6. `/settings`
-7. `/adapters`
+2. `/review-overview`
+3. `/review-window`
+4. `/app-lanes`
+5. `/rankings`
+6. `/analysis`
+7. `/settings`
+8. `/adapters`
+
+兼容建议：
+
+1. 现有 `/sessions/:session_id/timeline` 可以暂时保留给最小 UI 与调试使用。
+2. 正式工作台应逐步迁移到窗口化读取接口。
 
 ## 7. 数据模型建议
 
 ## 7.1 表设计思路
 
-建议拆成以下几类表：
+建议采用“三层处理链”，并额外维护一组共享的 session 上下文对象：
+
+1. `raw evidence`
+2. `derived review model`
+3. `analysis bundles`
+
+建议至少拆成以下几类表：
 
 1. 配置与设备元数据
 2. 会话与时间片
-3. 事件流
-4. 遥测样本
-5. 异常标记
-6. 报告与分析包
+3. `config_snapshots`
+4. `config_snapshot_items`
+5. `scenario_labels`
+6. `session_scenarios`
+7. `outcome_labels`
+8. `session_outcomes`
+9. `experiments`
+10. `experiment_runs`
+11. `process_instances`
+12. `raw_process_events`
+13. `focus_segments`
+14. `telemetry`
+15. `process_samples`
+16. `timeline_markers`
+17. `app_lane_segments`
+18. `anomaly_spans`
+19. `analysis_bundles`
+
+建议的归属：
+
+1. `raw evidence`
+   - `process_instances`
+   - `raw_process_events`
+   - `focus_segments`
+   - `telemetry`
+   - `process_samples`
+2. `derived review model`
+   - `timeline_markers`
+   - `app_lane_segments`
+   - `anomaly_spans`
+3. `analysis bundles`
+   - `analysis_bundles`
+
+共享 session 上下文对象：
+   - `config_snapshots`
+   - `config_snapshot_items`
+   - `scenario_labels`
+   - `session_scenarios`
+   - `outcome_labels`
+   - `session_outcomes`
+   - `experiments`
+   - `experiment_runs`
 
 ## 7.2 指标建模策略
 
-建议采用长表模型：
+建议采用：
 
-- 一条样本记录只保存一个 `metric_key`
-- 用 `metric_key + source + timestamp` 作为查询关键组合
+1. 硬件指标继续使用长表模型
+2. 进程资源样本单独建表
+3. 主工作台尽量消费派生对象，不直接拼原始事件流
+4. `sessions` 只保存会话本身字段，不把配置、场景、结果标签和实验关系直接塞进主表
 
-优点：
+原因：
 
 1. 易于兼容不同硬件指标集合
 2. 易于增加新指标
 3. 易于给 AI 生成统一摘要
+4. 可以把“原始证据保真”和“回看视图可读性”分开治理
+5. 可以通过规范化关系复用配置、场景和实验上下文，而不是做扁平重复字段
 
-缺点：
+## 7.3 重复控制与复用规则
 
-1. 查询图表时需要做聚合和透视
+1. `raw evidence` 是唯一事实源，原始大数据只在这里完整保存。
+2. `derived review model` 只保存高频复用的派生结果，不复制原始大 payload。
+3. `analysis_bundles` 只保存摘要、统计和证据引用，不复制整段时间线。
+4. `prompt context` 作为运行时对象按需生成，默认不作为长期持久层。
+5. `config_snapshot_id`、`scenario_label_id`、`outcome_label_id`、`experiment_run_id` 作为跨层复用键。
 
-这个缺点可以通过读取层缓存和图表预处理缓解。
-
-## 7.3 时间片分析模型
+## 7.4 时间片分析模型
 
 建议在查询层支持：
 
-1. 按时间范围读取样本
-2. 按时间范围读取事件
-3. 生成事件密度摘要
-4. 生成峰值、谷值、斜率变化和异常区间
+1. 按时间范围读取硬件样本
+2. 按时间范围读取派生标记轨
+3. 按时间范围读取应用泳道
+4. 生成 `CPU` / 内存嫌疑排行
+5. 生成峰值、谷值、斜率变化和异常区间
 
 未来如果引入 DuckDB，可在分析层中使用 `ASOF JOIN` 进行时间对齐增强。
 
@@ -354,7 +441,7 @@
 
 ### Raw Samples
 
-原始事件和遥测数据。
+原始事件、遥测数据和会话上下文引用。
 
 ### Analysis Bundle
 
@@ -365,10 +452,11 @@
 - 异常候选
 - 环境概况
 - 证据引用
+- 关联的配置快照、场景标签、结果标签和实验关系
 
 ### Prompt Context
 
-面向 AI 的最终上下文，只保留必要信息。
+面向 AI 的最终上下文，只保留必要信息，并尽量由运行时生成而不是长期落库。
 
 ## 8.2 推荐接入方式
 

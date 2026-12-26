@@ -1,5 +1,9 @@
 /target/
 /apps/hardware-probe/**/bin/
 /apps/hardware-probe/**/obj/
+/.artifacts/
+/.preview/
 *.db
+*.db-journal
 .DS_Store
+/graphify-out
