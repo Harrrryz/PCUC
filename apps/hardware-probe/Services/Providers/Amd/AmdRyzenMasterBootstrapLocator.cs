@@ -83,6 +83,20 @@ public static class AmdRyzenMasterBootstrapLocator
             IsDriverRegistered());
     }
 
+    public static AmdRyzenMasterBootstrapState ResolveSamplingState()
+    {
+        return ResolveSamplingState(ResolveRuntimeStatus().State, IsRunningAsAdministrator());
+    }
+
+    public static AmdRyzenMasterBootstrapState ResolveSamplingState(
+        AmdRyzenMasterBootstrapState installState,
+        bool isAdministrator)
+    {
+        return installState == AmdRyzenMasterBootstrapState.Ready && !isAdministrator
+            ? AmdRyzenMasterBootstrapState.AdministratorRequired
+            : installState;
+    }
+
     public static bool TryFindBundledSetupExecutable(IEnumerable<string> roots, out string? setupPath)
     {
         foreach (var root in roots.Where(Directory.Exists))

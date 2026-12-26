@@ -8,6 +8,7 @@ fn sample_snapshot() -> BTreeMap<u32, ProcessSnapshot> {
             1001,
             ProcessSnapshot {
                 process_name: "game.exe".to_string(),
+                start_time: 1,
                 exe_path: Some("C:/Games/game.exe".to_string()),
                 parent_pid: Some(900),
                 has_window: Some(true),
@@ -19,6 +20,7 @@ fn sample_snapshot() -> BTreeMap<u32, ProcessSnapshot> {
             1002,
             ProcessSnapshot {
                 process_name: "browser.exe".to_string(),
+                start_time: 1,
                 exe_path: Some("C:/Program Files/Browser/browser.exe".to_string()),
                 parent_pid: Some(901),
                 has_window: Some(true),
@@ -30,6 +32,7 @@ fn sample_snapshot() -> BTreeMap<u32, ProcessSnapshot> {
             1003,
             ProcessSnapshot {
                 process_name: "updater.exe".to_string(),
+                start_time: 1,
                 exe_path: Some("C:/Updater/updater.exe".to_string()),
                 parent_pid: Some(500),
                 has_window: Some(false),
@@ -71,6 +74,7 @@ fn merges_sampling_reasons_when_same_process_is_selected_twice() {
                 1001,
                 ProcessSnapshot {
                     process_name: "game.exe".to_string(),
+                    start_time: 1,
                     exe_path: Some("C:/Games/game.exe".to_string()),
                     parent_pid: Some(900),
                     has_window: Some(true),
@@ -82,6 +86,7 @@ fn merges_sampling_reasons_when_same_process_is_selected_twice() {
                 1002,
                 ProcessSnapshot {
                     process_name: "browser.exe".to_string(),
+                    start_time: 1,
                     exe_path: Some("C:/Program Files/Browser/browser.exe".to_string()),
                     parent_pid: Some(901),
                     has_window: Some(true),

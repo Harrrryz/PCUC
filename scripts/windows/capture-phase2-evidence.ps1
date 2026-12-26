@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$ApiBase = "http://127.0.0.1:8787",
     [string]$SessionId,
@@ -28,7 +28,9 @@ function Invoke-RecorderJsonText {
         [string]$Path
     )
 
-    (Invoke-WebRequest -Uri ($ApiBase.TrimEnd("/") + $Path) -Method Get).Content
+    # PowerShell 5.1 默认不按 UTF-8 解码 JSON，这里显式解码以免中文乱码。
+    $response = Invoke-WebRequest -Uri ($ApiBase.TrimEnd("/") + $Path) -Method Get -UseBasicParsing
+    [System.Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray())
 }
 
 function Write-JsonFile {

@@ -1,6 +1,8 @@
 use pcuc_contracts::{EventRecord, EventType, SessionSummary};
 use serde::{Deserialize, Serialize};
 
+use crate::{hardware::whea::HardwareError, session::tuning::CoreTuningReport};
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct ReviewTimeRange {
     pub start_at_utc: Option<String>,
@@ -214,6 +216,8 @@ pub struct SessionExport {
     pub events: Vec<EventRecord>,
     pub telemetry: Vec<PersistedTelemetrySample>,
     pub process_samples: Vec<PersistedProcessSample>,
+    pub hardware_errors: Vec<HardwareError>,
+    pub core_tuning: CoreTuningReport,
     pub analysis_bundle: AnalysisBundle,
 }
 

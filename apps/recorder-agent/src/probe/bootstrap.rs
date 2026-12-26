@@ -1,27 +1,25 @@
-use std::{env, process::Command};
+use std::{env, path::Path, process::Command};
 
-use anyhow::{anyhow, bail, Context};
+use anyhow::{bail, Context};
 
 const AMD_SDK_READY_EXIT_CODE: i32 = 0;
 const AMD_SDK_BOOTSTRAP_REQUIRED_EXIT_CODE: i32 = 10;
 const AMD_SDK_BUNDLED_ASSETS_MISSING_EXIT_CODE: i32 = 11;
+const AMD_SDK_ADMINISTRATOR_REQUIRED_EXIT_CODE: i32 = 12;
+const ADMINISTRATOR_REQUIRED_MESSAGE: &str =
+    "需要管理员权限，CPU 温度不可用；请用管理员终端重新启动录制器";
 
-const AMD_SDK_STATUS_ARGS: [&str; 5] = [
-    "run",
-    "--project",
-    "apps/hardware-probe/PCUCHardwareProbe.csproj",
-    "--",
-    "--check-amd-sdk",
-];
+const PROBE_PROJECT_ARGS: [&str; 4] =
+    ["run", "--project", "apps/hardware-probe/PCUCHardwareProbe.csproj", "--"];
 
-const AMD_SDK_BOOTSTRAP_ARGS: [&str; 5] = [
-    "run",
-    "--project",
-    "apps/hardware-probe/PCUCHardwareProbe.csproj",
-    "--",
-    "--bootstrap-amd-sdk",
-];
-
+/// 只有通过 `dotnet` 启动时才需要项目路径，独立的探针程序直接接收参数。
+pub fn build_probe_args<'a>(probe_command: &str, args: &[&'a str]) -> Vec<&'a str> {
+    let uses_dotnet = Path::new(probe_command)
+        .file_stem()
+        .is_some_and(|name| name.eq_ignore_ascii_case("dotnet"));
+    let prefix: &[&str] = if uses_dotnet { &PROBE_PROJECT_ARGS } else { &[] };
+    prefix.iter().chain(args).copied().collect()
+}
 pub trait AmdSdkBootstrapRunner {
     fn check_amd_sdk(&mut self, probe_command: &str, args: &[&str]) -> anyhow::Result<i32>;
     fn bootstrap_amd_sdk_elevated(&mut self, probe_command: &str, args: &[&str]) -> anyhow::Result<i32>;
@@ -36,25 +34,29 @@ pub fn ensure_amd_sdk_ready(
         return Ok(());
     }
 
-    match runner.check_amd_sdk(probe_command, &AMD_SDK_STATUS_ARGS)? {
+    let status_args = build_probe_args(probe_command, &["--check-amd-sdk"]);
+    let bootstrap_args = build_probe_args(probe_command, &["--bootstrap-amd-sdk"]);
+    match runner.check_amd_sdk(probe_command, &status_args)? {
         AMD_SDK_READY_EXIT_CODE => Ok(()),
         AMD_SDK_BOOTSTRAP_REQUIRED_EXIT_CODE => {
-            let bootstrap_exit_code = runner.bootstrap_amd_sdk_elevated(probe_command, &AMD_SDK_BOOTSTRAP_ARGS)?;
+            let bootstrap_exit_code = runner.bootstrap_amd_sdk_elevated(probe_command, &bootstrap_args)?;
             if bootstrap_exit_code != AMD_SDK_READY_EXIT_CODE {
                 bail!("elevated AMD Ryzen Master SDK bootstrap failed with exit code {bootstrap_exit_code}");
             }
 
-            match runner.check_amd_sdk(probe_command, &AMD_SDK_STATUS_ARGS)? {
+            match runner.check_amd_sdk(probe_command, &status_args)? {
                 AMD_SDK_READY_EXIT_CODE => Ok(()),
                 AMD_SDK_BUNDLED_ASSETS_MISSING_EXIT_CODE => {
                     bail!("bundled AMD Ryzen Master SDK assets are missing")
                 }
+                AMD_SDK_ADMINISTRATOR_REQUIRED_EXIT_CODE => bail!(ADMINISTRATOR_REQUIRED_MESSAGE),
                 other => bail!("AMD Ryzen Master SDK remained unavailable after bootstrap (status code {other})"),
             }
         }
         AMD_SDK_BUNDLED_ASSETS_MISSING_EXIT_CODE => {
             bail!("bundled AMD Ryzen Master SDK assets are missing")
         }
+        AMD_SDK_ADMINISTRATOR_REQUIRED_EXIT_CODE => bail!(ADMINISTRATOR_REQUIRED_MESSAGE),
         other => bail!("AMD Ryzen Master SDK status check failed with exit code {other}"),
     }
 }
@@ -127,7 +129,7 @@ fn run_elevated_command(command: &str, args: &[&str]) -> anyhow::Result<i32> {
 
 #[cfg(not(windows))]
 fn run_elevated_command(_command: &str, _args: &[&str]) -> anyhow::Result<i32> {
-    Err(anyhow!("elevated AMD Ryzen Master SDK bootstrap is only supported on Windows"))
+    Err(anyhow::anyhow!("elevated AMD Ryzen Master SDK bootstrap is only supported on Windows"))
 }
 
 #[cfg(windows)]

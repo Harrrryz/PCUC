@@ -79,6 +79,19 @@ public sealed class AmdRyzenMasterBootstrapLocatorTests : IDisposable
         Assert.Null(status.BundledSetupPath);
     }
 
+    [Theory]
+    [InlineData(AmdRyzenMasterBootstrapState.Ready, true, AmdRyzenMasterBootstrapState.Ready)]
+    [InlineData(AmdRyzenMasterBootstrapState.Ready, false, AmdRyzenMasterBootstrapState.AdministratorRequired)]
+    [InlineData(AmdRyzenMasterBootstrapState.BootstrapRequired, false, AmdRyzenMasterBootstrapState.BootstrapRequired)]
+    [InlineData(AmdRyzenMasterBootstrapState.BundledAssetsMissing, false, AmdRyzenMasterBootstrapState.BundledAssetsMissing)]
+    public void Requires_administrator_only_when_sdk_is_otherwise_ready(
+        AmdRyzenMasterBootstrapState installState,
+        bool isAdministrator,
+        AmdRyzenMasterBootstrapState expected)
+    {
+        Assert.Equal(expected, AmdRyzenMasterBootstrapLocator.ResolveSamplingState(installState, isAdministrator));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempRoot))

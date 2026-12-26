@@ -11,6 +11,9 @@ use crate::session::models::{
     SessionTimeline,
 };
 
+use crate::session::metric_series::MetricSeriesSet;
+use crate::session::tuning::parse_core_key;
+
 pub use crate::session::models::ReviewTimeRange;
 
 const MINIMAP_PREFERRED_KEYS: [&str; 5] = [
@@ -24,6 +27,11 @@ const PROCESS_APPEARED_IN_SNAPSHOT_DETAILS: &str = "process appeared in snapshot
 const PROCESS_DISAPPEARED_FROM_SNAPSHOT_DETAILS: &str = "process disappeared from snapshot";
 const RANKING_TOP_N: usize = 5;
 const CURRENT_CPU_SAMPLE_MAX_AGE_MS: i64 = 15_000;
+pub const CPU_TEMPERATURE_KEYS: [&str; 2] = ["cpu.package.temp", "raw.temperature.core_(tctl_tdie)"];
+// Ryzen 待机时也会有数度的瞬时波动，短时间内升幅达到阈值才视为异常。
+const TEMPERATURE_RISE_THRESHOLD_C: f64 = 8.0;
+const TEMPERATURE_RISE_WINDOW_MS: i64 = 10_000;
+pub const DEFAULT_MAX_POINTS: usize = 600;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SnapshotStartAggregate {
@@ -55,6 +63,70 @@ pub fn build_review_overview(session: &SessionSummary, timeline: &SessionTimelin
         minimap_metric: pick_minimap_metric(&metric_series),
         metric_summaries,
     }
+}
+
+/// 与 `build_review_overview` 结果一致，但直接使用紧凑曲线，避免载入全部采样。
+pub fn assemble_review_overview(
+    session: &SessionSummary,
+    bounded_session: &SessionSummary,
+    timeline: &SessionTimeline,
+    metrics: &MetricSeriesSet,
+) -> ReviewOverview {
+    let minimap_series = MINIMAP_PREFERRED_KEYS
+        .iter()
+        .find_map(|key| metrics.find(key))
+        .or_else(|| metrics.series().first());
+
+    ReviewOverview {
+        session_id: timeline.session_id.clone(),
+        probe_status: timeline.probe_status.clone(),
+        end_reason: timeline.end_reason.clone(),
+        started_at_utc: session.started_at_utc.clone(),
+        ended_at_utc: session.ended_at_utc.clone(),
+        bounds: resolve_range(bounded_session, timeline, &ReviewTimeRange::default()),
+        minimap_metric: minimap_series
+            .map(|series| metrics.to_review_series(series, DEFAULT_MAX_POINTS)),
+        metric_summaries: summarize_compact_series(metrics),
+    }
+}
+
+/// 摘要和异常基于全部采样计算，只有返回的曲线会抽样。
+pub fn assemble_review_window(
+    session: &SessionSummary,
+    timeline: &SessionTimeline,
+    requested_range: &ReviewTimeRange,
+    metrics: &MetricSeriesSet,
+    max_points: usize,
+) -> ReviewWindow {
+    let bounds = resolve_range(session, timeline, requested_range);
+    let metric_summaries = summarize_compact_series(metrics);
+    let temperature_series = CPU_TEMPERATURE_KEYS
+        .iter()
+        .find_map(|key| metrics.find(key))
+        .map(|series| metrics.to_review_series(series, usize::MAX));
+
+    ReviewWindow {
+        session_id: timeline.session_id.clone(),
+        metric_series: metrics
+            .series()
+            .iter()
+            .map(|series| metrics.to_review_series(series, max_points))
+            .collect(),
+        markers: build_review_markers(timeline, &bounds),
+        anomaly_spans: build_anomaly_spans(temperature_series.as_slice(), &metric_summaries),
+        metric_summaries,
+        bounds,
+    }
+}
+
+fn summarize_compact_series(metrics: &MetricSeriesSet) -> Vec<ReviewMetricSummary> {
+    metrics
+        .series()
+        .iter()
+        .filter_map(|series| {
+            summarize_values(&series.key, &series.unit, series.points.iter().map(|(_, value)| *value))
+        })
+        .collect()
 }
 
 pub fn build_review_window(
@@ -466,14 +538,18 @@ fn build_metric_series(samples: &[PersistedTelemetrySample], bounds: &ReviewTime
 }
 
 fn is_reviewable_metric_sample(sample: &PersistedTelemetrySample) -> bool {
+    is_reviewable_metric_value(&sample.key, sample.value, &sample.quality_flag)
+}
+
+pub fn is_reviewable_metric_value(key: &str, value: f64, quality_flag: &str) -> bool {
     if matches!(
-        sample.quality_flag.as_str(),
+        quality_flag,
         "invalid_zero" | "sentinel_value" | "unsupported"
     ) {
         return false;
     }
 
-    !(sample.key == "raw.temperature.core_(tctl_tdie)" && sample.value == 0.0)
+    !(key == "raw.temperature.core_(tctl_tdie)" && value == 0.0)
 }
 
 fn pick_minimap_metric(metric_series: &[ReviewMetricSeries]) -> Option<ReviewMetricSeries> {
@@ -490,23 +566,33 @@ fn build_metric_summaries(metric_series: &[ReviewMetricSeries]) -> Vec<ReviewMet
     metric_series
         .iter()
         .filter_map(|series| {
-            let values = series.points.iter().map(|point| point.value).collect::<Vec<_>>();
-            let latest_value = values.last().copied()?;
-            let descriptor = describe_metric(&series.key);
-
-            Some(ReviewMetricSummary {
-                key: series.key.clone(),
-                unit: series.unit.clone(),
-                display_label: descriptor.0.to_string(),
-                category_label: descriptor.1.to_string(),
-                latest_value,
-                min_value: values.iter().copied().fold(f64::INFINITY, f64::min),
-                max_value: values.iter().copied().fold(f64::NEG_INFINITY, f64::max),
-            })
+            summarize_values(&series.key, &series.unit, series.points.iter().map(|point| point.value))
         })
         .collect()
 }
 
+fn summarize_values(
+    key: &str,
+    unit: &str,
+    values: impl Iterator<Item = f64>,
+) -> Option<ReviewMetricSummary> {
+    let (min_value, max_value, latest_value) = values.fold(
+        (f64::INFINITY, f64::NEG_INFINITY, None),
+        |(min, max, _), value| (min.min(value), max.max(value), Some(value)),
+    );
+    let latest_value = latest_value?;
+    let (display_label, category_label) = describe_metric(key);
+
+    Some(ReviewMetricSummary {
+        key: key.to_string(),
+        unit: unit.to_string(),
+        display_label,
+        category_label,
+        latest_value,
+        min_value,
+        max_value,
+    })
+}
 fn build_review_markers(timeline: &SessionTimeline, bounds: &ReviewTimeBounds) -> Vec<ReviewMarker> {
     let focused_process_instances = build_real_focus_process_instances(&timeline.events);
     let focused_process_names = focused_process_instances
@@ -709,33 +795,25 @@ fn build_anomaly_spans(
     metric_series: &[ReviewMetricSeries],
     metric_summaries: &[ReviewMetricSummary],
 ) -> Vec<ReviewAnomalySpan> {
-    let temperature_summary = metric_summaries
-        .iter()
-        .find(|summary| summary.category_label == "温度");
-    let Some(temperature_summary) = temperature_summary else {
+    let Some((series, temperature_summary)) = CPU_TEMPERATURE_KEYS.iter().find_map(|key| {
+        let series = metric_series.iter().find(|series| series.key == *key)?;
+        let summary = metric_summaries.iter().find(|summary| summary.key == *key)?;
+        Some((series, summary))
+    }) else {
         return vec![];
     };
-    let Some(series) = metric_series
-        .iter()
-        .find(|series| series.key == temperature_summary.key) else {
-        return vec![];
-    };
-    if series.points.len() < 2 {
-        return vec![];
-    }
 
     let mut strongest_rise: Option<(&ReviewMetricPoint, &ReviewMetricPoint, f64)> = None;
-    for window in series.points.windows(2) {
-        let previous = &window[0];
-        let current = &window[1];
-        let delta = current.value - previous.value;
-        if delta <= 0.0 {
-            continue;
-        }
-
-        match strongest_rise {
-            Some((_, _, existing_delta)) if existing_delta >= delta => {}
-            _ => strongest_rise = Some((previous, current, delta)),
+    for (index, start) in series.points.iter().enumerate() {
+        for end in series.points[index + 1..].iter().take_while(|end| {
+            distance_ms(&start.timestamp_utc, &end.timestamp_utc) <= TEMPERATURE_RISE_WINDOW_MS
+        }) {
+            let delta = end.value - start.value;
+            if delta >= TEMPERATURE_RISE_THRESHOLD_C
+                && strongest_rise.map_or(true, |(_, _, strongest)| delta > strongest)
+            {
+                strongest_rise = Some((start, end, delta));
+            }
         }
     }
 
@@ -1265,16 +1343,104 @@ fn distance_ms(left_utc: &str, right_utc: &str) -> i64 {
     (left - right).abs()
 }
 
-fn describe_metric(metric_key: &str) -> (&'static str, &'static str) {
-    match metric_key {
+fn describe_metric(metric_key: &str) -> (String, String) {
+    // `key#2` 表示同一批次内的第二个同名传感器；`dimm_#1` 中的编号属于名称本身。
+    if let Some((base, occurrence)) = metric_key.rsplit_once('#') {
+        if !base.ends_with('_') && occurrence.parse::<u32>().is_ok() {
+            let (label, category) = describe_metric(base);
+            return (format!("{label} #{occurrence}"), category);
+        }
+    }
+
+    if let Some((core_index, metric)) = parse_core_key(metric_key) {
+        let (name, category) = match metric {
+            "effective_clock" => ("有效频率", "频率"),
+            "clock" => ("当前频率", "频率"),
+            "c0_residency" => ("活跃占比", "负载"),
+            "temp" => ("温度", "温度"),
+            "power" => ("功耗", "功耗"),
+            "vid" => ("VID", "电压"),
+            "multiplier" => ("倍频", "频率"),
+            "thread.0.load" => ("线程 0 负载", "负载"),
+            "thread.1.load" => ("线程 1 负载", "负载"),
+            other => (other, "其他"),
+        };
+        return (format!("CPU 核心 {core_index} {name}"), category.to_string());
+    }
+
+    let (label, category) = match metric_key {
         "cpu.package.temp" | "raw.temperature.core_(tctl_tdie)" => ("CPU 温度", "温度"),
-        "gpu.package.power" | "raw.power.package" => ("GPU 功耗", "功耗"),
+        "cpu.ppt.power" | "cpu.package.power" | "raw.power.package" => ("CPU 功耗", "功耗"),
         "cpu.effective_clock" => ("CPU 频率", "频率"),
-        _ => ("未知指标", "其他"),
+        "cpu.vcore" => ("CPU 核心电压", "电压"),
+        "gpu.core.temp" => ("GPU 温度", "温度"),
+        "gpu.package.power" => ("GPU 功耗", "功耗"),
+        "gpu.board.power" => ("GPU 整卡功耗", "功耗"),
+        "gpu.core.power" => ("GPU 核心功耗", "功耗"),
+        "gpu.core.clock" => ("GPU 频率", "频率"),
+        "gpu.load" => ("GPU 负载", "负载"),
+        "memory.used" | "raw.data.memory_used" => ("已用内存", "内存"),
+        "raw.data.memory_available" => ("可用内存", "内存"),
+        "raw.load.memory" => ("内存负载", "负载"),
+        "raw.data.virtual_memory_used" => ("已用虚拟内存", "内存"),
+        "raw.data.virtual_memory_available" => ("可用虚拟内存", "内存"),
+        "raw.load.virtual_memory" => ("虚拟内存负载", "负载"),
+        "raw.load.cpu_total" => ("CPU 总负载", "负载"),
+        "raw.load.cpu_core_max" => ("CPU 单核峰值负载", "负载"),
+        "raw.temperature.gpu_memory_junction" => ("GPU 显存结温", "温度"),
+        _ => return describe_raw_metric(metric_key),
+    };
+
+    (label.to_string(), category.to_string())
+}
+
+fn describe_raw_metric(metric_key: &str) -> (String, String) {
+    let mut segments = metric_key.trim_start_matches("raw.").splitn(2, '.');
+    let sensor_type = segments.next().unwrap_or_default();
+    let sensor_name = segments.next().unwrap_or(sensor_type);
+    let category = match sensor_type {
+        "temperature" => "温度",
+        "power" => "功耗",
+        "clock" | "frequency" => "频率",
+        "load" => "负载",
+        "voltage" => "电压",
+        "current" => "电流",
+        "fan" => "风扇转速",
+        "control" => "风扇控制",
+        "timing" => "内存时序",
+        "throughput" => "吞吐量",
+        "data" | "smalldata" => "数据量",
+        _ => "其他",
+    };
+    let name = sensor_name
+        .split('_')
+        .filter(|word| !word.is_empty())
+        .map(humanize_metric_word)
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let label = if category == "其他" {
+        name
+    } else {
+        format!("{name} {category}")
+    };
+    (label, category.to_string())
+}
+
+fn humanize_metric_word(word: &str) -> String {
+    let bare = word.trim_matches(|value: char| !value.is_ascii_alphabetic());
+    if matches!(bare, "cpu" | "gpu" | "ccd" | "ccds" | "d3d" | "dimm" | "soc" | "vid" | "smu") {
+        return word.to_ascii_uppercase();
+    }
+
+    let mut characters = word.chars();
+    match characters.next() {
+        Some(first) => first.to_uppercase().chain(characters).collect(),
+        None => String::new(),
     }
 }
 
-fn normalize_metric_unit(metric_key: &str, unit: &str) -> String {
+pub fn normalize_metric_unit(metric_key: &str, unit: &str) -> String {
     if unit != "Unknown" {
         return unit.to_string();
     }

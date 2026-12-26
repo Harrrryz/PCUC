@@ -23,6 +23,7 @@ tower = { version = "0.5", features = ["util"] }
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [
   "Win32_Foundation",
+  "Win32_System_Threading",
   "Win32_UI_WindowsAndMessaging",
 ] }
 
@@ -43,6 +44,14 @@ name = "events_process_resources"
 path = "tests/events/process_resources.rs"
 
 [[test]]
+name = "hardware_errors"
+path = "tests/hardware/errors.rs"
+
+[[test]]
+name = "session_tuning"
+path = "tests/session/tuning.rs"
+
+[[test]]
 name = "probe_bootstrap"
 path = "tests/probe/bootstrap.rs"
 
@@ -53,6 +62,10 @@ path = "tests/probe/ingest.rs"
 [[test]]
 name = "probe_status"
 path = "tests/probe/status.rs"
+
+[[test]]
+name = "probe_task"
+path = "tests/probe/task.rs"
 
 [[test]]
 name = "session_export"

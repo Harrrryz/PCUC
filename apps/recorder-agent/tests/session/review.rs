@@ -57,7 +57,7 @@ fn sample_timeline() -> SessionTimeline {
             PersistedTelemetrySample {
                 timestamp_utc: "2026-04-16T20:00:12Z".to_string(),
                 key: "cpu.package.temp".to_string(),
-                value: 68.4,
+                value: 78.4,
                 unit: "C".to_string(),
                 quality_flag: "valid".to_string(),
             },
@@ -1911,4 +1911,79 @@ fn builds_rankings_excluding_shell_host_when_explorer_focus_title_is_empty() {
         .entries
         .iter()
         .all(|entry| !entry.label.starts_with("explorer.exe")));
+}
+
+fn telemetry_timeline(samples: &[(&str, &str, f64)]) -> SessionTimeline {
+    SessionTimeline {
+        events: vec![],
+        telemetry: samples
+            .iter()
+            .map(|(timestamp_utc, key, value)| PersistedTelemetrySample {
+                timestamp_utc: timestamp_utc.to_string(),
+                key: key.to_string(),
+                value: *value,
+                unit: "C".to_string(),
+                quality_flag: "valid".to_string(),
+            })
+            .collect(),
+        ..sample_timeline()
+    }
+}
+
+#[test]
+fn ignores_idle_temperature_fluctuations() {
+    let timeline = telemetry_timeline(&[
+        ("2026-04-16T20:00:01Z", "cpu.package.temp", 51.9),
+        ("2026-04-16T20:00:02Z", "cpu.package.temp", 56.4),
+        ("2026-04-16T20:00:03Z", "cpu.package.temp", 52.1),
+        // 缓慢升温超出 10 秒窗口，不算瞬时异常。
+        ("2026-04-16T20:01:30Z", "cpu.package.temp", 70.0),
+    ]);
+
+    let window = build_review_window(&sample_session(), &timeline, &ReviewTimeRange::default());
+
+    assert!(window.anomaly_spans.is_empty());
+}
+
+#[test]
+fn detects_temperature_rise_spread_over_several_samples() {
+    let timeline = telemetry_timeline(&[
+        ("2026-04-16T20:00:01Z", "cpu.package.temp", 50.0),
+        ("2026-04-16T20:00:03Z", "cpu.package.temp", 54.0),
+        ("2026-04-16T20:00:05Z", "cpu.package.temp", 59.0),
+    ]);
+
+    let window = build_review_window(&sample_session(), &timeline, &ReviewTimeRange::default());
+
+    assert_eq!(window.anomaly_spans.len(), 1);
+    assert_eq!(window.anomaly_spans[0].start_at_utc, "2026-04-16T20:00:01Z");
+    assert_eq!(window.anomaly_spans[0].end_at_utc, "2026-04-16T20:00:05Z");
+}
+
+#[test]
+fn describes_known_and_raw_metrics() {
+    let keys = [
+        ("cpu.ppt.power", "CPU 功耗", "功耗"),
+        ("gpu.core.temp", "GPU 温度", "温度"),
+        ("raw.power.package", "CPU 功耗", "功耗"),
+        ("cpu.core.0.effective_clock", "CPU 核心 0 有效频率", "频率"),
+        ("cpu.core.11.vid", "CPU 核心 11 VID", "电压"),
+        ("raw.temperature.ccd1_(tdie)", "CCD1 (tdie) 温度", "温度"),
+        ("raw.factor.multiplier", "Multiplier", "其他"),
+        ("raw.load.virtual_memory", "虚拟内存负载", "负载"),
+        ("raw.temperature.dimm_#1", "DIMM #1 温度", "温度"),
+        ("raw.load.d3d_copy#2", "D3D Copy 负载 #2", "负载"),
+        ("gpu.load#2", "GPU 负载 #2", "负载"),
+    ];
+    let samples = keys
+        .iter()
+        .map(|(key, _, _)| ("2026-04-16T20:00:01Z", *key, 1.0))
+        .collect::<Vec<_>>();
+
+    let overview = build_review_overview(&sample_session(), &telemetry_timeline(&samples));
+
+    for (key, label, category) in keys {
+        let summary = overview.metric_summaries.iter().find(|item| item.key == key).unwrap();
+        assert_eq!((summary.display_label.as_str(), summary.category_label.as_str()), (label, category));
+    }
 }

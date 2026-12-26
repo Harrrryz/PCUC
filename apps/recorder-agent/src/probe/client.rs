@@ -14,14 +14,16 @@ pub async fn spawn_probe(command: &str, args: &[&str]) -> anyhow::Result<Child> 
         .args(args)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::inherit())
+        .kill_on_drop(true)
         .spawn()
         .context("failed to spawn hardware probe")
 }
 
-pub async fn pump_probe_lines<R, F>(stdout: R, mut on_envelope: F) -> anyhow::Result<usize>
+/// 逐行读取探针输出；无法解析的行以 `Err` 交给回调，不会中断后续读取。
+pub async fn pump_probe_lines<R, F>(stdout: R, mut on_line: F) -> anyhow::Result<usize>
 where
     R: AsyncRead + Unpin,
-    F: FnMut(ProbeEnvelope) -> anyhow::Result<()>,
+    F: FnMut(anyhow::Result<ProbeEnvelope>) -> anyhow::Result<()>,
 {
     let mut reader = BufReader::new(stdout).lines();
     let mut envelope_count = 0usize;
@@ -31,27 +33,10 @@ where
             continue;
         }
 
-        on_envelope(parse_probe_line(&line)?)?;
-        envelope_count += 1;
+        let envelope = parse_probe_line(&line);
+        envelope_count += usize::from(envelope.is_ok());
+        on_line(envelope)?;
     }
 
     Ok(envelope_count)
-}
-
-pub async fn read_probe_lines(mut child: Child, limit: usize) -> anyhow::Result<Vec<ProbeEnvelope>> {
-    let stdout = child.stdout.take().context("probe stdout missing")?;
-    let mut envelopes = Vec::new();
-    let _ = pump_probe_lines(stdout, |envelope| {
-        envelopes.push(envelope);
-        if envelopes.len() >= limit {
-            return Err(anyhow::anyhow!("probe line limit reached"));
-        }
-
-        Ok(())
-    })
-    .await;
-
-    let _ = child.kill().await;
-
-    Ok(envelopes)
 }

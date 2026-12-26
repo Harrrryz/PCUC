@@ -126,19 +126,7 @@ async fn timeline_endpoint_reads_from_telemetry_table_when_present() {
     let conn = open_database(file.path()).unwrap();
     insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
     update_session_probe_status(&conn, "session-1", "healthy").unwrap();
-    conn.execute(
-        "INSERT INTO telemetry(session_id, timestamp_utc, key, value, unit, quality_flag)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        (
-            "session-1",
-            "2026-04-16T20:00:01Z",
-            "cpu.package.temp",
-            67.5_f64,
-            "C",
-            "valid",
-        ),
-    )
-    .unwrap();
+    insert_telemetry_sample(&conn, "session-1", "2026-04-16T20:00:01Z", "cpu.package.temp", 67.5, "C", "valid").unwrap();
     mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
 
     let app = build_router(
@@ -196,7 +184,7 @@ async fn export_session_json_endpoint_returns_raw_and_analysis_bundle() {
         "session-1",
         "2026-04-16T20:00:03Z",
         "cpu.package.temp",
-        72.4,
+        79.4,
         "C",
         "valid",
     )
@@ -417,7 +405,7 @@ async fn review_window_endpoint_returns_visible_markers_and_anomalies() {
         "session-1",
         "2026-04-16T20:00:12Z",
         "cpu.package.temp",
-        68.4,
+        78.4,
         "C",
         "valid",
     )
@@ -1416,7 +1404,7 @@ async fn rankings_endpoint_returns_honest_group_statuses() {
         "session-1",
         "2026-04-16T20:00:12Z",
         "cpu.package.temp",
-        68.4,
+        78.4,
         "C",
         "valid",
     )
@@ -1614,33 +1602,7 @@ async fn rankings_endpoint_reads_from_process_samples_table_when_present() {
     let file = NamedTempFile::new().unwrap();
     let conn = open_database(file.path()).unwrap();
     insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
-    conn.execute(
-        "INSERT INTO process_samples(
-            session_id,
-            timestamp_utc,
-            process_name,
-            pid,
-            exe_path,
-            parent_pid,
-            has_window,
-            cpu_percent,
-            rss_bytes,
-            sample_reason
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        (
-            "session-1",
-            "2026-04-16T20:00:05Z",
-            "R23.exe",
-            1001_u32,
-            Some("C:/Bench/R23.exe"),
-            Some(500_u32),
-            Some(true),
-            74.8_f64,
-            536_870_912_u64,
-            "top_cpu",
-        ),
-    )
-    .unwrap();
+    insert_process_sample(&conn, "session-1", "2026-04-16T20:00:05Z", "R23.exe", 1001, Some("C:/Bench/R23.exe"), Some(500), Some(true), 74.8, 536_870_912, "top_cpu").unwrap();
     mark_session_ended(&conn, "session-1", "2026-04-16T20:05:00Z", "completed").unwrap();
 
     let app = build_router(
@@ -2086,27 +2048,83 @@ async fn sessions_endpoint_returns_probe_status_and_end_reason() {
 }
 
 #[tokio::test]
-async fn sessions_endpoint_allows_cross_origin_readonly_ui_requests() {
+async fn only_local_pages_can_read_recordings() {
     let file = NamedTempFile::new().unwrap();
     let conn = open_database(file.path()).unwrap();
     insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
-
     let app = build_router(
         file.path().to_path_buf(),
         Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
     );
-    let response = app
-        .oneshot(Request::builder().uri("/sessions").body(Body::empty()).unwrap())
-        .await
-        .unwrap();
 
-    assert_eq!(response.status(), 200);
-    assert_eq!(
-        response.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(),
-        "*"
-    );
+    for (origin, allowed) in [
+        ("http://localhost:1420", true),
+        ("http://tauri.localhost", true),
+        ("https://example.com", false),
+        ("null", false),
+    ] {
+        let request = Request::builder().uri("/sessions").header(header::ORIGIN, origin);
+        let response = app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+        let header = response.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN);
+        assert_eq!(header.is_some(), allowed, "{origin}");
+    }
+
+    for (host, status) in [("127.0.0.1:8787", 200), ("localhost:8787", 200), ("evil.example:8787", 403)] {
+        let request = Request::builder().uri("/sessions").header(header::HOST, host);
+        let response = app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), status, "{host}");
+    }
 }
 
+#[tokio::test]
+async fn deletes_finished_sessions_but_not_the_running_one() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "finished", "2026-04-16T20:00:00Z").unwrap();
+    mark_session_ended(&conn, "finished", "2026-04-16T20:05:00Z", "completed").unwrap();
+    insert_session(&conn, "running", "2026-04-16T21:00:00Z").unwrap();
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+
+    for (session, status) in [("finished", 204), ("finished", 404), ("running", 409)] {
+        let request = Request::builder().method("DELETE").uri(format!("/sessions/{session}"));
+        let response = app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), status, "{session}");
+    }
+}
+
+#[tokio::test]
+async fn review_window_limits_points_and_filters_metrics() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    for second in 0..60 {
+        let timestamp = format!("2026-04-16T20:00:{second:02}Z");
+        let value = if second == 33 { 95.0 } else { 50.0 };
+        for key in ["cpu.package.temp", "cpu.core.0.temp", "gpu.load"] {
+            insert_telemetry_sample(&conn, "session-1", &timestamp, key, value, "C", "valid").unwrap();
+        }
+    }
+    let app = build_router(
+        file.path().to_path_buf(),
+        Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"])))),
+    );
+    let uri = "/sessions/session-1/review-window?max_points=10&metrics=cpu.package.temp,cpu.core.*";
+    let response = app
+        .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+
+    assert_eq!(payload["metric_series"].as_array().unwrap().len(), 2);
+    let points = payload["metric_series"][1]["points"].as_array().unwrap();
+    assert!(points.len() <= 10);
+    assert!(points.iter().any(|point| point["value"] == 95.0));
+    assert_eq!(payload["anomaly_spans"].as_array().unwrap().len(), 1);
+}
 #[tokio::test]
 async fn status_endpoint_returns_sampling_config_runtime_truth_and_data_source_statuses() {
     let file = NamedTempFile::new().unwrap();

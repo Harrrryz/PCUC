@@ -6,7 +6,7 @@ using System.Runtime.Versioning;
 
 namespace PCUCHardwareProbe.Services;
 
-public sealed class AmdRyzenMasterPowerMetricProvider(IAmdRyzenMasterAccessor? accessor = null) : IPowerMetricProvider
+public sealed class AmdRyzenMasterPowerMetricProvider(IAmdRyzenMasterAccessor? accessor = null) : IPowerMetricProvider, IDisposable
 {
     private readonly IAmdRyzenMasterAccessor _accessor = accessor ?? new ChainedAmdRyzenMasterAccessor(
     [
@@ -15,6 +15,11 @@ public sealed class AmdRyzenMasterPowerMetricProvider(IAmdRyzenMasterAccessor? a
     ]);
     private static bool DebugEnabled =>
         string.Equals(Environment.GetEnvironmentVariable("PCUC_DEBUG_POWER"), "1", StringComparison.Ordinal);
+
+    public void Dispose()
+    {
+        (_accessor as IDisposable)?.Dispose();
+    }
 
     public IEnumerable<PowerMetricResult> GetMetrics(IReadOnlyList<SensorReading> readings)
     {
@@ -130,6 +135,11 @@ public sealed class AmdRyzenMasterPowerMetricProvider(IAmdRyzenMasterAccessor? a
         return value is double metricValue && IsPositiveFiniteMetric(metricValue);
     }
 
+    private static bool IsNonNegativeFiniteMetric(double? value)
+    {
+        return value is >= 0 && double.IsFinite(value.Value);
+    }
+
     private static unsafe AmdRyzenMasterSnapshot CreateSnapshot(CPUParameters parameters)
     {
         var cpuCoreSnapshots = CreateCoreSnapshots(parameters.FrequencyData);
@@ -158,25 +168,26 @@ public sealed class AmdRyzenMasterPowerMetricProvider(IAmdRyzenMasterAccessor? a
             if (IsPositiveFiniteMetric(coreSnapshot.CurrentFrequencyMhz))
             {
                 yield return new MetricSample(
-                    $"raw.clock.cpu_core_{coreSnapshot.CoreIndex}_current",
+                    CpuCoreMetricMapper.BuildKey(coreSnapshot.CoreIndex, "clock"),
                     coreSnapshot.CurrentFrequencyMhz!.Value,
                     "MHz",
                     MetricQualityFlags.Valid);
             }
 
-            if (IsPositiveFiniteMetric(coreSnapshot.EffectiveFrequencyMhz))
+            // 休眠核心的有效频率和活跃占比就是 0，需要照常上报。
+            if (IsNonNegativeFiniteMetric(coreSnapshot.EffectiveFrequencyMhz))
             {
                 yield return new MetricSample(
-                    $"raw.clock.cpu_core_{coreSnapshot.CoreIndex}_effective",
+                    CpuCoreMetricMapper.BuildKey(coreSnapshot.CoreIndex, "effective_clock"),
                     coreSnapshot.EffectiveFrequencyMhz!.Value,
                     "MHz",
                     MetricQualityFlags.Valid);
             }
 
-            if (IsPositiveFiniteMetric(coreSnapshot.C0ResidencyPercent))
+            if (IsNonNegativeFiniteMetric(coreSnapshot.C0ResidencyPercent))
             {
                 yield return new MetricSample(
-                    $"raw.load.cpu_core_{coreSnapshot.CoreIndex}_c0_residency",
+                    CpuCoreMetricMapper.BuildKey(coreSnapshot.CoreIndex, "c0_residency"),
                     coreSnapshot.C0ResidencyPercent!.Value,
                     "Percent",
                     MetricQualityFlags.Valid);
@@ -185,7 +196,7 @@ public sealed class AmdRyzenMasterPowerMetricProvider(IAmdRyzenMasterAccessor? a
             if (IsPositiveFiniteMetric(coreSnapshot.TemperatureCelsius))
             {
                 yield return new MetricSample(
-                    $"raw.temperature.cpu_core_{coreSnapshot.CoreIndex}",
+                    CpuCoreMetricMapper.BuildKey(coreSnapshot.CoreIndex, "temp"),
                     coreSnapshot.TemperatureCelsius!.Value,
                     "C",
                     MetricQualityFlags.Valid);
@@ -235,7 +246,7 @@ public sealed class AmdRyzenMasterPowerMetricProvider(IAmdRyzenMasterAccessor? a
         }
 
         var value = values[index];
-        return IsPositiveFiniteMetric(value) ? value : null;
+        return IsNonNegativeFiniteMetric(value) ? value : null;
     }
 
     private static double? TryGetAverageEffectiveClock(IReadOnlyList<AmdRyzenMasterCoreSnapshot> cpuCoreSnapshots)
@@ -245,7 +256,7 @@ public sealed class AmdRyzenMasterPowerMetricProvider(IAmdRyzenMasterAccessor? a
 
         foreach (var coreSnapshot in cpuCoreSnapshots)
         {
-            if (!IsPositiveFiniteMetric(coreSnapshot.EffectiveFrequencyMhz))
+            if (!IsNonNegativeFiniteMetric(coreSnapshot.EffectiveFrequencyMhz))
             {
                 continue;
             }
@@ -257,23 +268,59 @@ public sealed class AmdRyzenMasterPowerMetricProvider(IAmdRyzenMasterAccessor? a
         return count > 0 ? total / count : null;
     }
 
-    private sealed class RuntimeAmdRyzenMasterSdkAccessor : IAmdRyzenMasterAccessor
+    /// <summary>
+    /// 初始化 SDK 很慢，因此在多次采样之间复用同一个会话；读取失败时关闭会话，下次重新初始化。
+    /// </summary>
+    private sealed class RuntimeAmdRyzenMasterSdkAccessor : IAmdRyzenMasterAccessor, IDisposable
     {
+        private static readonly TimeSpan InitializationRetryDelay = TimeSpan.FromSeconds(30);
+
+        private nint _libraryHandle;
+        private nint _platform;
+        private nint _cpu;
+        private long? _lastFailedInitialization;
+
         public bool TryReadCurrentSnapshot(out AmdRyzenMasterSnapshot currentSnapshot)
         {
             currentSnapshot = default;
-            if (!OperatingSystem.IsWindows())
+            return OperatingSystem.IsWindows() &&
+                EnsureSession() &&
+                TryReadFromSession(out currentSnapshot);
+        }
+
+        public void Dispose()
+        {
+            CloseSession();
+        }
+
+        [SupportedOSPlatform("windows")]
+        private bool EnsureSession()
+        {
+            if (_cpu != nint.Zero)
+            {
+                return true;
+            }
+
+            if (_lastFailedInitialization is long failedAt &&
+                System.Diagnostics.Stopwatch.GetElapsedTime(failedAt) < InitializationRetryDelay)
             {
                 return false;
             }
 
-            return TryReadCurrentSnapshotOnWindows(out currentSnapshot);
+            if (TryOpenSession())
+            {
+                _lastFailedInitialization = null;
+                return true;
+            }
+
+            CloseSession();
+            _lastFailedInitialization = System.Diagnostics.Stopwatch.GetTimestamp();
+            return false;
         }
 
         [SupportedOSPlatform("windows")]
-        private static bool TryReadCurrentSnapshotOnWindows(out AmdRyzenMasterSnapshot currentSnapshot)
+        private unsafe bool TryOpenSession()
         {
-            currentSnapshot = default;
             var platformLibraryPath = ResolvePlatformLibraryPath();
             if (string.IsNullOrWhiteSpace(platformLibraryPath))
             {
@@ -281,103 +328,99 @@ public sealed class AmdRyzenMasterPowerMetricProvider(IAmdRyzenMasterAccessor? a
                 return false;
             }
 
-            unsafe
+            try
             {
-                nint libraryHandle = nint.Zero;
-                var platformInitialized = false;
-
-                try
+                _libraryHandle = NativeLibrary.Load(platformLibraryPath);
+                var getPlatformExport = NativeLibrary.GetExport(_libraryHandle, "GetPlatform");
+                var getPlatform = (delegate* unmanaged[Stdcall]<IPlatform*>)getPlatformExport;
+                var platform = getPlatform();
+                if (platform is null || platform->Vtbl is null)
                 {
-                    libraryHandle = NativeLibrary.Load(platformLibraryPath);
-                    var getPlatformExport = NativeLibrary.GetExport(libraryHandle, "GetPlatform");
-                    var getPlatform = (delegate* unmanaged[Stdcall]<IPlatform*>)getPlatformExport;
-                    var platform = getPlatform();
-
-                    if (platform is null || platform->Vtbl is null)
-                    {
-                        Debug("Ryzen Master GetPlatform returned null.");
-                        return false;
-                    }
-
-                    platformInitialized = platform->Vtbl->Init(platform, null, 0) != 0;
-                    if (!platformInitialized)
-                    {
-                        Debug("Ryzen Master platform init failed.");
-                        return false;
-                    }
-
-                    var deviceManager = platform->Vtbl->GetIDeviceManager(platform);
-                    if (deviceManager is null || deviceManager->Vtbl is null)
-                    {
-                        Debug("Ryzen Master device manager unavailable.");
-                        return false;
-                    }
-
-                    var cpu = (ICPUEx*)deviceManager->Vtbl->GetDeviceByType(deviceManager, 0, 0);
-                    if (cpu is null || cpu->Vtbl is null)
-                    {
-                        Debug("Ryzen Master CPU device unavailable.");
-                        return false;
-                    }
-
-                    CPUParameters parameters = default;
-                    var result = cpu->Vtbl->GetCPUParameters(cpu, &parameters);
-                    if (result != 0)
-                    {
-                        Debug($"Ryzen Master GetCPUParameters failed with result {result}.");
-                        return false;
-                    }
-
-                    var snapshot = CreateSnapshot(parameters);
-                    if (!HasAnyMetric(snapshot))
-                    {
-                        Debug("Ryzen Master reported no usable CPU metrics.");
-                        return false;
-                    }
-
-                    currentSnapshot = snapshot;
-                    return true;
-                }
-                catch (DllNotFoundException)
-                {
-                    Debug("Ryzen Master Platform.dll not found while loading.");
+                    Debug("Ryzen Master GetPlatform returned null.");
                     return false;
                 }
-                catch (EntryPointNotFoundException)
-                {
-                    Debug("Ryzen Master GetPlatform export not found.");
-                    return false;
-                }
-                catch (BadImageFormatException)
-                {
-                    Debug("Ryzen Master Platform.dll has unexpected architecture.");
-                    return false;
-                }
-                finally
-                {
-                    if (platformInitialized)
-                    {
-                        try
-                        {
-                            var getPlatformExport = NativeLibrary.GetExport(libraryHandle, "GetPlatform");
-                            var getPlatform = (delegate* unmanaged[Stdcall]<IPlatform*>)getPlatformExport;
-                            var platform = getPlatform();
-                            if (platform is not null && platform->Vtbl is not null)
-                            {
-                                platform->Vtbl->UnInit(platform);
-                            }
-                        }
-                        catch
-                        {
-                            // Best-effort cleanup only.
-                        }
-                    }
 
-                    if (libraryHandle != nint.Zero)
-                    {
-                        NativeLibrary.Free(libraryHandle);
-                    }
+                if (platform->Vtbl->Init(platform, null, 0) == 0)
+                {
+                    Debug("Ryzen Master platform init failed.");
+                    return false;
                 }
+
+                _platform = (nint)platform;
+                var deviceManager = platform->Vtbl->GetIDeviceManager(platform);
+                if (deviceManager is null || deviceManager->Vtbl is null)
+                {
+                    Debug("Ryzen Master device manager unavailable.");
+                    return false;
+                }
+
+                var cpu = (ICPUEx*)deviceManager->Vtbl->GetDeviceByType(deviceManager, 0, 0);
+                if (cpu is null || cpu->Vtbl is null)
+                {
+                    Debug("Ryzen Master CPU device unavailable.");
+                    return false;
+                }
+
+                _cpu = (nint)cpu;
+                return true;
+            }
+            catch (DllNotFoundException)
+            {
+                Debug("Ryzen Master Platform.dll not found while loading.");
+                return false;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                Debug("Ryzen Master GetPlatform export not found.");
+                return false;
+            }
+            catch (BadImageFormatException)
+            {
+                Debug("Ryzen Master Platform.dll has unexpected architecture.");
+                return false;
+            }
+        }
+
+        private unsafe bool TryReadFromSession(out AmdRyzenMasterSnapshot currentSnapshot)
+        {
+            currentSnapshot = default;
+            var cpu = (ICPUEx*)_cpu;
+            CPUParameters parameters = default;
+            var result = cpu->Vtbl->GetCPUParameters(cpu, &parameters);
+            if (result != 0)
+            {
+                Debug($"Ryzen Master GetCPUParameters failed with result {result}.");
+                CloseSession();
+                return false;
+            }
+
+            var snapshot = CreateSnapshot(parameters);
+            if (!HasAnyMetric(snapshot))
+            {
+                Debug("Ryzen Master reported no usable CPU metrics.");
+                CloseSession();
+                return false;
+            }
+
+            currentSnapshot = snapshot;
+            return true;
+        }
+
+        private unsafe void CloseSession()
+        {
+            _cpu = nint.Zero;
+
+            if (_platform != nint.Zero)
+            {
+                var platform = (IPlatform*)_platform;
+                _platform = nint.Zero;
+                platform->Vtbl->UnInit(platform);
+            }
+
+            if (_libraryHandle != nint.Zero)
+            {
+                NativeLibrary.Free(_libraryHandle);
+                _libraryHandle = nint.Zero;
             }
         }
 

@@ -1,4 +1,4 @@
-use pcuc_contracts::EventRecord;
+use pcuc_contracts::{EventRecord, MetricSample};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::session::models::{
@@ -13,11 +13,13 @@ use crate::session::models::{
     parse_event_type,
     SessionTimeline,
 };
+use crate::session::metric_series::{load_metric_series, MetricFilter};
 use crate::session::review::{
+    assemble_review_overview,
+    assemble_review_window,
     build_app_lane_collection,
     build_ranking_panel,
-    build_review_overview,
-    build_review_window,
+    CPU_TEMPERATURE_KEYS,
 };
 
 pub fn insert_session(conn: &Connection, session_id: &str, started_at_utc: &str) -> anyhow::Result<()> {
@@ -64,14 +66,70 @@ pub fn insert_telemetry_sample(
     unit: &str,
     quality_flag: &str,
 ) -> anyhow::Result<()> {
-    conn.execute(
-        "INSERT INTO telemetry(session_id, timestamp_utc, key, value, unit, quality_flag)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![session_id, timestamp_utc, metric_key, metric_value, unit, quality_flag],
-    )?;
+    let batch_id = resolve_batch_id(conn, session_id, timestamp_utc)?;
+    insert_telemetry_value(conn, batch_id, metric_key, metric_value, unit, quality_flag)
+}
+
+/// 在一个事务里写入同一时刻的全部指标。
+pub fn insert_telemetry_batch(
+    conn: &Connection,
+    session_id: &str,
+    timestamp_utc: &str,
+    samples: &[MetricSample],
+) -> anyhow::Result<()> {
+    let transaction = conn.unchecked_transaction()?;
+    let batch_id = resolve_batch_id(&transaction, session_id, timestamp_utc)?;
+    for sample in samples {
+        insert_telemetry_value(
+            &transaction,
+            batch_id,
+            &sample.key,
+            sample.value,
+            &sample.unit,
+            &sample.quality_flag,
+        )?;
+    }
+    transaction.commit()?;
     Ok(())
 }
 
+fn insert_telemetry_value(
+    conn: &Connection,
+    batch_id: i64,
+    key: &str,
+    value: f64,
+    unit: &str,
+    quality_flag: &str,
+) -> anyhow::Result<()> {
+    conn.prepare_cached("INSERT OR IGNORE INTO metrics(key, unit) VALUES (?1, ?2)")?
+        .execute([key, unit])?;
+    let metric_id = conn
+        .prepare_cached("SELECT id FROM metrics WHERE key = ?1 AND unit = ?2")?
+        .query_row([key, unit], |row| row.get::<_, i64>(0))?;
+    let quality_id = resolve_label_id(conn, quality_flag)?;
+    conn.prepare_cached(
+        "INSERT INTO telemetry_values(batch_id, metric_id, occurrence, value, quality_id)
+         SELECT ?1, ?2, COALESCE(MAX(occurrence) + 1, 0), ?3, ?4
+         FROM telemetry_values WHERE batch_id = ?1 AND metric_id = ?2",
+    )?
+    .execute(params![batch_id, metric_id, value, quality_id])?;
+    Ok(())
+}
+
+fn resolve_batch_id(conn: &Connection, session_id: &str, timestamp_utc: &str) -> anyhow::Result<i64> {
+    conn.prepare_cached("INSERT OR IGNORE INTO sample_batches(session_id, timestamp_utc) VALUES (?1, ?2)")?
+        .execute([session_id, timestamp_utc])?;
+    Ok(conn
+        .prepare_cached("SELECT id FROM sample_batches WHERE session_id = ?1 AND timestamp_utc = ?2")?
+        .query_row([session_id, timestamp_utc], |row| row.get(0))?)
+}
+
+fn resolve_label_id(conn: &Connection, name: &str) -> anyhow::Result<i64> {
+    conn.prepare_cached("INSERT OR IGNORE INTO labels(name) VALUES (?1)")?.execute([name])?;
+    Ok(conn
+        .prepare_cached("SELECT id FROM labels WHERE name = ?1")?
+        .query_row([name], |row| row.get(0))?)
+}
 pub fn insert_process_sample(
     conn: &Connection,
     session_id: &str,
@@ -117,39 +175,37 @@ pub fn insert_process_sample_with_app_group(
     app_group_key: Option<&str>,
     app_group_label: Option<&str>,
 ) -> anyhow::Result<()> {
-    conn.execute(
-        "INSERT INTO process_samples(
-            session_id,
-            timestamp_utc,
-            process_name,
-            pid,
-            exe_path,
-            parent_pid,
-            has_window,
-            cpu_percent,
-            rss_bytes,
-            sample_reason,
-            app_group_key,
-            app_group_label
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-        params![
-            session_id,
-            timestamp_utc,
-            process_name,
-            pid,
-            exe_path,
-            parent_pid,
-            has_window,
-            cpu_percent,
-            rss_bytes,
-            sample_reason,
-            app_group_key,
-            app_group_label
-        ],
-    )?;
+    let batch_id = resolve_batch_id(conn, session_id, timestamp_utc)?;
+    let reason_id = resolve_label_id(conn, sample_reason)?;
+    let identity = params![process_name, pid, exe_path, parent_pid, app_group_key, app_group_label];
+    let existing_id = conn
+        .prepare_cached(
+            "SELECT id FROM processes
+             WHERE process_name = ?1 AND pid = ?2 AND exe_path IS ?3 AND parent_pid IS ?4
+               AND app_group_key IS ?5 AND app_group_label IS ?6",
+        )?
+        .query_row(identity, |row| row.get::<_, i64>(0))
+        .optional()?;
+    let process_id = match existing_id {
+        Some(process_id) => process_id,
+        None => {
+            conn.prepare_cached(
+                "INSERT INTO processes(process_name, pid, exe_path, parent_pid, app_group_key, app_group_label)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?
+            .execute(identity)?;
+            conn.last_insert_rowid()
+        }
+    };
+
+    conn.prepare_cached(
+        "INSERT INTO process_values(batch_id, process_id, occurrence, has_window, cpu_percent, rss_bytes, reason_id)
+         SELECT ?1, ?2, COALESCE(MAX(occurrence) + 1, 0), ?3, ?4, ?5, ?6
+         FROM process_values WHERE batch_id = ?1 AND process_id = ?2",
+    )?
+    .execute(params![batch_id, process_id, has_window, cpu_percent, rss_bytes, reason_id])?;
     Ok(())
 }
-
 pub fn mark_session_ended(
     conn: &Connection,
     session_id: &str,
@@ -166,17 +222,66 @@ pub fn mark_session_ended(
     Ok(())
 }
 
-pub fn recover_incomplete_sessions(conn: &Connection, recovered_at_utc: &str) -> anyhow::Result<usize> {
+/// 异常中断的录制以最后一次采样或事件的时间作为结束时间。
+pub fn recover_incomplete_sessions(conn: &Connection) -> anyhow::Result<usize> {
     let updated = conn.execute(
         "UPDATE sessions
-         SET ended_at_utc = ?1,
-             end_reason = 'recovered_after_crash'
+         SET end_reason = 'recovered_after_crash',
+             ended_at_utc = MAX(
+               started_at_utc,
+               COALESCE((SELECT MAX(timestamp_utc) FROM sample_batches
+                         WHERE session_id = sessions.session_id), ''),
+               COALESCE((SELECT MAX(timestamp_utc) FROM events
+                         WHERE session_id = sessions.session_id), ''))
          WHERE ended_at_utc IS NULL",
-        params![recovered_at_utc],
+        [],
     )?;
     Ok(updated)
 }
 
+/// 删除一次录制的全部数据并归还磁盘空间，录制不存在时返回 `false`。
+pub fn delete_session(conn: &Connection, session_id: &str) -> anyhow::Result<bool> {
+    let transaction = conn.unchecked_transaction()?;
+    for table in ["telemetry_values", "process_values"] {
+        transaction.execute(
+            &format!(
+                "DELETE FROM {table} WHERE batch_id IN (SELECT id FROM sample_batches WHERE session_id = ?1)"
+            ),
+            [session_id],
+        )?;
+    }
+    for table in [
+        "sample_batches",
+        "events",
+        "session_cpu_cores",
+        "hardware_errors",
+        "session_tuning_profiles",
+    ] {
+        transaction.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [session_id])?;
+    }
+    transaction.execute(
+        "DELETE FROM processes WHERE id NOT IN (SELECT process_id FROM process_values)",
+        [],
+    )?;
+    let deleted = transaction.execute("DELETE FROM sessions WHERE session_id = ?1", [session_id])? > 0;
+    transaction.commit()?;
+
+    let mut reclaim = conn.prepare("PRAGMA incremental_vacuum")?;
+    let mut rows = reclaim.query([])?;
+    while rows.next()?.is_some() {}
+    Ok(deleted)
+}
+
+pub fn delete_sessions_ended_before(conn: &Connection, cutoff_utc: &str) -> anyhow::Result<usize> {
+    let session_ids = conn
+        .prepare("SELECT session_id FROM sessions WHERE ended_at_utc < ?1")?
+        .query_map([cutoff_utc], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for session_id in &session_ids {
+        delete_session(conn, session_id)?;
+    }
+    Ok(session_ids.len())
+}
 pub fn list_sessions(conn: &Connection) -> anyhow::Result<Vec<pcuc_contracts::SessionSummary>> {
     let mut statement = conn.prepare(
         "SELECT session_id, started_at_utc, ended_at_utc, probe_status, end_reason
@@ -225,23 +330,18 @@ pub fn load_session_summary(
 }
 
 pub fn load_session_timeline(conn: &Connection, session_id: &str) -> anyhow::Result<Option<SessionTimeline>> {
-    let session_row = conn
-        .query_row(
-            "SELECT session_id, probe_status, end_reason
-             FROM sessions
-             WHERE session_id = ?1",
-            params![session_id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            },
-        )
-        .optional()?;
+    let Some(timeline) = load_session_events(conn, session_id)? else {
+        return Ok(None);
+    };
+    Ok(Some(SessionTimeline {
+        telemetry: load_telemetry_samples(conn, session_id, None, None)?,
+        ..timeline
+    }))
+}
 
-    let Some((session_id, probe_status, end_reason)) = session_row else {
+/// 只读取会话信息和事件，`telemetry` 留空，由调用方按需加载。
+fn load_session_events(conn: &Connection, session_id: &str) -> anyhow::Result<Option<SessionTimeline>> {
+    let Some(session) = load_session_summary(conn, session_id)? else {
         return Ok(None);
     };
 
@@ -263,17 +363,31 @@ pub fn load_session_timeline(conn: &Connection, session_id: &str) -> anyhow::Res
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
-    let telemetry = load_telemetry_samples(conn, &session_id, None, None)?;
-
     Ok(Some(SessionTimeline {
-        session_id,
-        probe_status,
-        end_reason,
+        session_id: session.session_id,
+        probe_status: session.probe_status,
+        end_reason: session.end_reason,
         events,
-        telemetry,
+        telemetry: vec![],
     }))
 }
 
+/// 没有加载全部采样时，用最后一次采样时间补齐会话的结束边界。
+fn load_bounded_session(
+    conn: &Connection,
+    session_id: &str,
+) -> anyhow::Result<Option<pcuc_contracts::SessionSummary>> {
+    let Some(mut session) = load_session_summary(conn, session_id)? else {
+        return Ok(None);
+    };
+    let last_sample_at_utc = conn.query_row(
+        "SELECT MAX(timestamp_utc) FROM sample_batches WHERE session_id = ?1",
+        [session_id],
+        |row| row.get::<_, Option<String>>(0),
+    )?;
+    session.ended_at_utc = session.ended_at_utc.max(last_sample_at_utc);
+    Ok(Some(session))
+}
 pub fn load_telemetry_samples(
     conn: &Connection,
     session_id: &str,
@@ -296,37 +410,43 @@ pub fn load_review_overview(conn: &Connection, session_id: &str) -> anyhow::Resu
     let Some(session) = load_session_summary(conn, session_id)? else {
         return Ok(None);
     };
-    let Some(timeline) = load_session_timeline(conn, session_id)? else {
+    let Some(bounded_session) = load_bounded_session(conn, session_id)? else {
         return Ok(None);
     };
+    let Some(timeline) = load_session_events(conn, session_id)? else {
+        return Ok(None);
+    };
+    let metrics = load_metric_series(conn, session_id, &ReviewTimeRange::default(), &MetricFilter::default())?;
 
-    Ok(Some(build_review_overview(&session, &timeline)))
+    Ok(Some(assemble_review_overview(&session, &bounded_session, &timeline, &metrics)))
 }
 
 pub fn load_review_window(
     conn: &Connection,
     session_id: &str,
     range: &ReviewTimeRange,
+    filter: &MetricFilter,
+    max_points: usize,
 ) -> anyhow::Result<Option<ReviewWindow>> {
-    let Some(session) = load_session_summary(conn, session_id)? else {
+    let Some(session) = load_bounded_session(conn, session_id)? else {
         return Ok(None);
     };
-    let Some(timeline) = load_session_timeline(conn, session_id)? else {
+    let Some(timeline) = load_session_events(conn, session_id)? else {
         return Ok(None);
     };
+    let metrics = load_metric_series(conn, session_id, range, filter)?;
 
-    Ok(Some(build_review_window(&session, &timeline, range)))
+    Ok(Some(assemble_review_window(&session, &timeline, range, &metrics, max_points)))
 }
-
 pub fn load_app_lane_collection(
     conn: &Connection,
     session_id: &str,
     range: &ReviewTimeRange,
 ) -> anyhow::Result<Option<AppLaneCollection>> {
-    let Some(session) = load_session_summary(conn, session_id)? else {
+    let Some(session) = load_bounded_session(conn, session_id)? else {
         return Ok(None);
     };
-    let Some(timeline) = load_session_timeline(conn, session_id)? else {
+    let Some(timeline) = load_session_events(conn, session_id)? else {
         return Ok(None);
     };
     let process_samples = load_process_samples(
@@ -349,12 +469,13 @@ pub fn load_ranking_panel(
     session_id: &str,
     range: &ReviewTimeRange,
 ) -> anyhow::Result<Option<RankingPanel>> {
-    let Some(session) = load_session_summary(conn, session_id)? else {
+    let Some(session) = load_bounded_session(conn, session_id)? else {
         return Ok(None);
     };
-    let Some(timeline) = load_session_timeline(conn, session_id)? else {
+    let Some(mut timeline) = load_session_events(conn, session_id)? else {
         return Ok(None);
     };
+    timeline.telemetry = load_telemetry_samples_for_keys(conn, session_id, range, &CPU_TEMPERATURE_KEYS)?;
     let process_samples = load_process_samples(
         conn,
         session_id,
@@ -368,6 +489,44 @@ pub fn load_ranking_panel(
         &process_samples,
         range,
     )))
+}
+
+fn load_telemetry_samples_for_keys(
+    conn: &Connection,
+    session_id: &str,
+    range: &ReviewTimeRange,
+    keys: &[&str],
+) -> anyhow::Result<Vec<PersistedTelemetrySample>> {
+    let mut samples = Vec::new();
+    let mut statement = conn.prepare(
+        "SELECT timestamp_utc, key, value, unit, quality_flag
+         FROM telemetry
+         WHERE session_id = ?1 AND timestamp_utc >= ?2 AND timestamp_utc <= ?3 AND key = ?4
+         ORDER BY timestamp_utc ASC",
+    )?;
+    for key in keys {
+        let rows = statement.query_map(
+            params![
+                session_id,
+                range.start_at_utc.as_deref().unwrap_or(""),
+                range.end_at_utc.as_deref().unwrap_or("9999-12-31T23:59:59Z"),
+                key
+            ],
+            |row| {
+                Ok(PersistedTelemetrySample {
+                    timestamp_utc: row.get(0)?,
+                    key: row.get(1)?,
+                    value: row.get(2)?,
+                    unit: row.get(3)?,
+                    quality_flag: row.get(4)?,
+                })
+            },
+        )?;
+        for sample in rows {
+            samples.push(sample?);
+        }
+    }
+    Ok(samples)
 }
 
 fn load_telemetry_samples_from_table(
@@ -457,7 +616,7 @@ fn load_process_samples_from_table(
 
 fn table_exists(conn: &Connection, table: &str) -> anyhow::Result<bool> {
     Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?1)",
         [table],
         |row| row.get(0),
     )?)

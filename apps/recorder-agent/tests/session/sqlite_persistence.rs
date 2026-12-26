@@ -3,6 +3,8 @@ use recorder_agent::session::storage::{
     insert_event,
     insert_process_sample,
     insert_process_sample_with_app_group,
+    delete_session,
+    delete_sessions_ended_before,
     insert_telemetry_sample,
     insert_session,
     list_sessions,
@@ -15,7 +17,7 @@ use recorder_agent::session::storage::{
 };
 use rusqlite::Connection;
 use serde_json::Value;
-use tempfile::NamedTempFile;
+use tempfile::{tempdir, NamedTempFile};
 
 #[test]
 fn persists_session_event_and_telemetry_sample() {
@@ -103,8 +105,9 @@ fn loads_telemetry_samples_from_telemetry_table_when_present() {
 
 #[test]
 fn migrates_legacy_telemetry_table_into_current_schema() {
-    let file = NamedTempFile::new().unwrap();
-    let legacy = Connection::open(file.path()).unwrap();
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("legacy.db");
+    let legacy = Connection::open(&path).unwrap();
     legacy
         .execute_batch(
             "
@@ -144,7 +147,7 @@ fn migrates_legacy_telemetry_table_into_current_schema() {
         .unwrap();
     drop(legacy);
 
-    let conn = open_database(file.path()).unwrap();
+    let conn = open_database(&path).unwrap();
 
     let telemetry = load_telemetry_samples(&conn, "session-1", None, None).unwrap();
     let legacy_table_exists: bool = conn
@@ -207,19 +210,7 @@ fn loads_session_timeline_from_telemetry_table_when_present() {
     let conn = open_database(file.path()).unwrap();
 
     insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
-    conn.execute(
-        "INSERT INTO telemetry(session_id, timestamp_utc, key, value, unit, quality_flag)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        (
-            "session-1",
-            "2026-04-16T20:00:01Z",
-            "cpu.package.temp",
-            67.5_f64,
-            "C",
-            "valid",
-        ),
-    )
-    .unwrap();
+    insert_telemetry_sample(&conn, "session-1", "2026-04-16T20:00:01Z", "cpu.package.temp", 67.5, "C", "valid").unwrap();
 
     let timeline = load_session_timeline(&conn, "session-1").unwrap().unwrap();
 
@@ -351,33 +342,7 @@ fn loads_process_samples_from_process_samples_table_when_present() {
     let conn = open_database(file.path()).unwrap();
 
     insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
-    conn.execute(
-        "INSERT INTO process_samples(
-            session_id,
-            timestamp_utc,
-            process_name,
-            pid,
-            exe_path,
-            parent_pid,
-            has_window,
-            cpu_percent,
-            rss_bytes,
-            sample_reason
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        (
-            "session-1",
-            "2026-04-16T20:00:01Z",
-            "R23.exe",
-            1001_u32,
-            Some("C:/Bench/R23.exe"),
-            Some(500_u32),
-            Some(true),
-            72.4_f64,
-            536_870_912_u64,
-            "top_cpu",
-        ),
-    )
-    .unwrap();
+    insert_process_sample(&conn, "session-1", "2026-04-16T20:00:01Z", "R23.exe", 1001, Some("C:/Bench/R23.exe"), Some(500), Some(true), 72.4, 536_870_912, "top_cpu").unwrap();
 
     let samples = load_process_samples(&conn, "session-1", Some("2026-04-16T20:00:00Z"), Some("2026-04-16T20:01:00Z")).unwrap();
 
@@ -481,21 +446,23 @@ fn recovers_incomplete_sessions_after_crash() {
     let conn = open_database(file.path()).unwrap();
 
     insert_session(&conn, "session-1", "2026-04-16T20:00:00Z").unwrap();
+    insert_telemetry_sample(&conn, "session-1", "2026-04-16T20:03:00Z", "cpu.package.temp", 60.0, "C", "valid").unwrap();
 
-    let recovered = recover_incomplete_sessions(&conn, "2026-04-16T20:10:00Z").unwrap();
+    let recovered = recover_incomplete_sessions(&conn).unwrap();
 
     assert_eq!(recovered, 1);
 
     let sessions = list_sessions(&conn).unwrap();
     assert_eq!(sessions.len(), 1);
-    assert_eq!(sessions[0].ended_at_utc.as_deref(), Some("2026-04-16T20:10:00Z"));
+    assert_eq!(sessions[0].ended_at_utc.as_deref(), Some("2026-04-16T20:03:00Z"));
     assert_eq!(sessions[0].end_reason, "recovered_after_crash");
 }
 
 #[test]
 fn upgrades_legacy_telemetry_table_without_quality_flag() {
-    let file = NamedTempFile::new().unwrap();
-    let legacy = Connection::open(file.path()).unwrap();
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("legacy.db");
+    let legacy = Connection::open(&path).unwrap();
     legacy
         .execute_batch(
             "
@@ -534,7 +501,7 @@ fn upgrades_legacy_telemetry_table_without_quality_flag() {
         .unwrap();
     drop(legacy);
 
-    let conn = open_database(file.path()).unwrap();
+    let conn = open_database(&path).unwrap();
     let timeline = load_session_timeline(&conn, "legacy-session").unwrap().unwrap();
     let legacy_table_exists: bool = conn
         .query_row(
@@ -613,20 +580,20 @@ fn migrates_legacy_process_samples_table_into_current_schema() {
 }
 
 #[test]
-fn creates_telemetry_and_process_samples_tables_for_new_schema() {
+fn exposes_telemetry_and_process_samples_views_for_new_schema() {
     let file = NamedTempFile::new().unwrap();
     let conn = open_database(file.path()).unwrap();
 
     let telemetry_exists: bool = conn
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'telemetry')",
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = 'telemetry')",
             [],
             |row| row.get(0),
         )
         .unwrap();
     let process_samples_exists: bool = conn
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'process_samples')",
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = 'process_samples')",
             [],
             |row| row.get(0),
         )
@@ -634,4 +601,75 @@ fn creates_telemetry_and_process_samples_tables_for_new_schema() {
 
     assert!(telemetry_exists);
     assert!(process_samples_exists);
+}
+
+const V1_SCHEMA: &str = "
+    CREATE TABLE sessions (session_id TEXT PRIMARY KEY, started_at_utc TEXT NOT NULL, ended_at_utc TEXT,
+      probe_status TEXT NOT NULL DEFAULT 'unknown', end_reason TEXT NOT NULL DEFAULT 'running');
+    CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, timestamp_utc TEXT NOT NULL,
+      event_type TEXT NOT NULL, process_name TEXT NOT NULL, pid INTEGER NOT NULL, details TEXT NOT NULL);
+    CREATE TABLE telemetry (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, timestamp_utc TEXT NOT NULL,
+      key TEXT NOT NULL, value REAL NOT NULL, unit TEXT NOT NULL, quality_flag TEXT NOT NULL DEFAULT 'valid');
+    CREATE TABLE process_samples (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, timestamp_utc TEXT NOT NULL,
+      process_name TEXT NOT NULL, pid INTEGER NOT NULL, exe_path TEXT, parent_pid INTEGER, has_window INTEGER,
+      cpu_percent REAL NOT NULL, rss_bytes INTEGER NOT NULL, sample_reason TEXT NOT NULL,
+      app_group_key TEXT, app_group_label TEXT);
+    INSERT INTO sessions(session_id, started_at_utc) VALUES ('s', '2026-04-16T20:00:00Z');
+    INSERT INTO telemetry(session_id, timestamp_utc, key, value, unit) VALUES
+      ('s', '2026-04-16T20:00:01Z', 'raw.data.memory_used', 51, 'Unknown'),
+      ('s', '2026-04-16T20:00:01Z', 'raw.data.memory_used', 24, 'Unknown'),
+      ('s', '2026-04-16T20:00:02Z', 'raw.data.memory_used', 52, 'Unknown');
+    INSERT INTO process_samples(session_id, timestamp_utc, process_name, pid, cpu_percent, rss_bytes, sample_reason) VALUES
+      ('s', '2026-04-16T20:00:01Z', 'a.exe', 1, 5, 100, 'top_cpu'),
+      ('s', '2026-04-16T20:00:02Z', 'a.exe', 1, 6, 110, 'top_cpu');
+";
+
+#[test]
+fn compacts_v1_database_without_losing_rows_and_keeps_backup() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("v1.db");
+    Connection::open(&path).unwrap().execute_batch(V1_SCHEMA).unwrap();
+
+    drop(open_database(&path).unwrap());
+    let conn = open_database(&path).unwrap();
+
+    let telemetry = load_telemetry_samples(&conn, "s", None, None).unwrap();
+    assert_eq!(telemetry.iter().map(|sample| sample.value).collect::<Vec<_>>(), [51.0, 24.0, 52.0]);
+    let processes = load_process_samples(&conn, "s", None, None).unwrap();
+    assert_eq!(processes.iter().map(|sample| sample.rss_bytes).collect::<Vec<_>>(), [100, 110]);
+    let identities: i64 = conn.query_row("SELECT COUNT(*) FROM processes", [], |row| row.get(0)).unwrap();
+    assert_eq!(identities, 1);
+
+    let backup = Connection::open(directory.path().join("v1.db.v1-backup")).unwrap();
+    let rows: i64 = backup.query_row("SELECT COUNT(*) FROM telemetry", [], |row| row.get(0)).unwrap();
+    assert_eq!(rows, 3);
+    assert!(!directory.path().join("v1.db.v1-backup-2").exists());
+}
+
+#[test]
+fn refuses_databases_from_newer_versions() {
+    let file = NamedTempFile::new().unwrap();
+    Connection::open(file.path()).unwrap().pragma_update(None, "user_version", 99).unwrap();
+
+    assert!(open_database(file.path()).is_err());
+}
+
+#[test]
+fn deletes_only_the_requested_session() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    for (session, ended) in [("old", "2026-01-01T00:00:00Z"), ("new", "2026-04-16T20:05:00Z")] {
+        insert_session(&conn, session, "2026-01-01T00:00:00Z").unwrap();
+        insert_telemetry_sample(&conn, session, "2026-04-16T20:00:01Z", "k", 1.0, "C", "valid").unwrap();
+        insert_process_sample(&conn, session, "2026-04-16T20:00:01Z", session, 1, None, None, None, 1.0, 1, "top_cpu").unwrap();
+        mark_session_ended(&conn, session, ended, "completed").unwrap();
+    }
+    insert_session(&conn, "running", "2025-01-01T00:00:00Z").unwrap();
+
+    assert_eq!(delete_sessions_ended_before(&conn, "2026-02-01T00:00:00Z").unwrap(), 1);
+    assert_eq!(list_sessions(&conn).unwrap().len(), 2);
+    assert_eq!(load_telemetry_samples(&conn, "new", None, None).unwrap().len(), 1);
+    let processes: i64 = conn.query_row("SELECT COUNT(*) FROM processes", [], |row| row.get(0)).unwrap();
+    assert_eq!(processes, 1);
+    assert!(!delete_session(&conn, "old").unwrap());
 }

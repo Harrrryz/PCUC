@@ -122,14 +122,14 @@ public class AmdRyzenMasterPowerMetricProviderTests
             new SensorReading("Cpu", "AMD Ryzen 9 9900X", "Power", "CPU Package", 42.0),
         ]).ToList();
 
-        Assert.Contains(results, result => result.Sample?.Key == "raw.clock.cpu_core_0_current" && result.Sample.Value == 5375.0 && result.Sample.Unit == "MHz");
-        Assert.Contains(results, result => result.Sample?.Key == "raw.clock.cpu_core_0_effective" && result.Sample.Value == 3209.7 && result.Sample.Unit == "MHz");
-        Assert.Contains(results, result => result.Sample?.Key == "raw.load.cpu_core_0_c0_residency" && result.Sample.Value == 59.8 && result.Sample.Unit == "Percent");
-        Assert.Contains(results, result => result.Sample?.Key == "raw.temperature.cpu_core_0" && result.Sample.Value == 51.7 && result.Sample.Unit == "C");
-        Assert.Contains(results, result => result.Sample?.Key == "raw.clock.cpu_core_1_current" && result.Sample.Value == 4949.7);
-        Assert.Contains(results, result => result.Sample?.Key == "raw.clock.cpu_core_1_effective" && result.Sample.Value == 1952.4);
-        Assert.Contains(results, result => result.Sample?.Key == "raw.load.cpu_core_1_c0_residency" && result.Sample.Value == 38.2);
-        Assert.Contains(results, result => result.Sample?.Key == "raw.temperature.cpu_core_1" && result.Sample.Value == 50.5);
+        Assert.Contains(results, result => result.Sample?.Key == "cpu.core.0.clock" && result.Sample.Value == 5375.0 && result.Sample.Unit == "MHz");
+        Assert.Contains(results, result => result.Sample?.Key == "cpu.core.0.effective_clock" && result.Sample.Value == 3209.7 && result.Sample.Unit == "MHz");
+        Assert.Contains(results, result => result.Sample?.Key == "cpu.core.0.c0_residency" && result.Sample.Value == 59.8 && result.Sample.Unit == "Percent");
+        Assert.Contains(results, result => result.Sample?.Key == "cpu.core.0.temp" && result.Sample.Value == 51.7 && result.Sample.Unit == "C");
+        Assert.Contains(results, result => result.Sample?.Key == "cpu.core.1.clock" && result.Sample.Value == 4949.7);
+        Assert.Contains(results, result => result.Sample?.Key == "cpu.core.1.effective_clock" && result.Sample.Value == 1952.4);
+        Assert.Contains(results, result => result.Sample?.Key == "cpu.core.1.c0_residency" && result.Sample.Value == 38.2);
+        Assert.Contains(results, result => result.Sample?.Key == "cpu.core.1.temp" && result.Sample.Value == 50.5);
     }
 
     private sealed class StubAccessor(AmdRyzenMasterSnapshot? snapshot) : IAmdRyzenMasterAccessor

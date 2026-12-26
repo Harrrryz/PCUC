@@ -8,6 +8,7 @@ use crate::events::window_watcher::visible_window_pids;
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProcessSnapshot {
     pub process_name: String,
+    pub start_time: u64,
     pub exe_path: Option<String>,
     pub parent_pid: Option<u32>,
     pub has_window: Option<bool>,
@@ -39,6 +40,7 @@ pub fn take_process_snapshot(system: &mut System) -> BTreeMap<u32, ProcessSnapsh
                 pid.as_u32(),
                 ProcessSnapshot {
                     process_name: process.name().to_string(),
+                    start_time: process.start_time(),
                     exe_path: process
                         .exe()
                         .map(|path| path.to_string_lossy().to_string())

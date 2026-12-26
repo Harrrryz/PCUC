@@ -1,30 +1,49 @@
 use std::path::PathBuf;
 
 use axum::{
-    extract::{Path, Query, State},
-    http::{Method, StatusCode},
-    routing::get,
+    extract::{Path, Query, Request, State},
+    http::{
+        header::{CONTENT_TYPE, HOST},
+        HeaderValue,
+        Method,
+        StatusCode,
+    },
+    middleware::{self, Next},
+    response::Response,
+    routing::{delete, get},
     Json,
     Router,
 };
 use serde::Deserialize;
 use serde_json::json;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::{
     app::runtime_status::{RecorderRuntimeStatus, SharedRecorderRuntimeStatus},
-    db::open_existing_database,
+    db::{open_existing_database, open_existing_database_for_write},
+    hardware::whea::HardwareError,
     session::{
         export::load_session_export,
         models::{ReviewTimeRange, SessionTimelineResponse},
+        metric_series::MetricFilter,
+        review::DEFAULT_MAX_POINTS,
         storage::{
+            delete_session,
             list_sessions,
             load_app_lane_collection,
             load_process_samples,
             load_ranking_panel,
             load_review_overview,
             load_review_window,
+            load_session_summary,
             load_session_timeline,
+        },
+        tuning::{compare_core_tuning, CoreTuningComparison, CoreTuningReport, TuningProfile},
+        tuning_storage::{
+            load_core_tuning_report,
+            load_hardware_errors,
+            load_tuning_profile,
+            save_tuning_profile,
         },
     },
 };
@@ -98,9 +117,19 @@ async fn review_overview(
     }
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct ReviewWindowQuery {
+    start_at_utc: Option<String>,
+    end_at_utc: Option<String>,
+    /// 每条曲线最多返回的点数。
+    max_points: Option<usize>,
+    /// 逗号分隔的指标名称，支持 `cpu.core.*` 这样的前缀。
+    metrics: Option<String>,
+}
+
 async fn review_window(
     Path(session_id): Path<String>,
-    Query(query): Query<ReviewRangeQuery>,
+    Query(query): Query<ReviewWindowQuery>,
     State(state): State<AppState>,
 ) -> Result<Json<crate::session::models::ReviewWindow>, StatusCode> {
     let conn = open_existing_database(&state.db_path).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -111,6 +140,8 @@ async fn review_window(
             start_at_utc: query.start_at_utc,
             end_at_utc: query.end_at_utc,
         },
+        &MetricFilter::parse(query.metrics.as_deref()),
+        query.max_points.unwrap_or(DEFAULT_MAX_POINTS),
     )
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     match window {
@@ -161,21 +192,150 @@ async fn rankings(
     }
 }
 
+async fn core_tuning(
+    Path(session_id): Path<String>,
+    Query(query): Query<ReviewRangeQuery>,
+    State(state): State<AppState>,
+) -> Result<Json<CoreTuningReport>, StatusCode> {
+    let conn = open_existing_database(&state.db_path).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    load_core_tuning_report(
+        &conn,
+        &session_id,
+        query.start_at_utc.as_deref(),
+        query.end_at_utc.as_deref(),
+    )
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map(Json)
+    .ok_or(StatusCode::NOT_FOUND)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct CoreTuningComparisonQuery {
+    base: String,
+    target: String,
+}
+
+async fn core_tuning_comparison(
+    Query(query): Query<CoreTuningComparisonQuery>,
+    State(state): State<AppState>,
+) -> Result<Json<CoreTuningComparison>, StatusCode> {
+    let conn = open_existing_database(&state.db_path).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let load = |session_id: &str| {
+        load_core_tuning_report(&conn, session_id, None, None)
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .ok_or(StatusCode::NOT_FOUND)
+    };
+    Ok(Json(compare_core_tuning(&load(&query.base)?, &load(&query.target)?)))
+}
+
+async fn hardware_errors(
+    Path(session_id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<HardwareError>>, StatusCode> {
+    let conn = open_existing_database(&state.db_path).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    require_session(&conn, &session_id)?;
+    load_hardware_errors(&conn, &session_id)
+        .map(Json)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+async fn tuning_profile(
+    Path(session_id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<TuningProfile>, StatusCode> {
+    let conn = open_existing_database(&state.db_path).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    require_session(&conn, &session_id)?;
+    load_tuning_profile(&conn, &session_id)
+        .map(Json)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+async fn update_tuning_profile(
+    Path(session_id): Path<String>,
+    State(state): State<AppState>,
+    Json(profile): Json<TuningProfile>,
+) -> Result<Json<TuningProfile>, StatusCode> {
+    profile.validate().map_err(|_| StatusCode::BAD_REQUEST)?;
+    let conn = open_existing_database_for_write(&state.db_path)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    require_session(&conn, &session_id)?;
+    save_tuning_profile(&conn, &session_id, &profile).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(profile))
+}
+
+async fn remove_session(
+    Path(session_id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<StatusCode, StatusCode> {
+    let conn = open_existing_database_for_write(&state.db_path)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let session = load_session_summary(&conn, &session_id)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    if session.ended_at_utc.is_none() {
+        return Err(StatusCode::CONFLICT);
+    }
+    delete_session(&conn, &session_id).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn require_session(conn: &rusqlite::Connection, session_id: &str) -> Result<(), StatusCode> {
+    load_session_summary(conn, session_id)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map(|_| ())
+        .ok_or(StatusCode::NOT_FOUND)
+}
+
+/// 只有本机页面和桌面应用可以跨域访问，避免任意网页读取或修改录制数据。
+fn is_local_origin(origin: &HeaderValue) -> bool {
+    let Ok(origin) = origin.to_str() else {
+        return false;
+    };
+    let Some((_, authority)) = origin.split_once("://") else {
+        return false;
+    };
+    is_local_host(authority)
+}
+
+fn is_local_host(authority: &str) -> bool {
+    let host = authority.split(':').next().unwrap_or_default();
+    matches!(host, "localhost" | "127.0.0.1" | "tauri.localhost")
+}
+
+/// 拒绝用其他域名访问本机接口的请求，防止 DNS 重绑定绕过跨域限制。
+async fn require_local_host(request: Request, next: Next) -> Result<Response, StatusCode> {
+    match request.headers().get(HOST).map(HeaderValue::to_str) {
+        None => Ok(next.run(request).await),
+        Some(Ok(host)) if is_local_host(host) => Ok(next.run(request).await),
+        Some(_) => Err(StatusCode::FORBIDDEN),
+    }
+}
+
 pub fn build_router(db_path: PathBuf, runtime_status: SharedRecorderRuntimeStatus) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/status", get(status))
         .route("/sessions", get(sessions))
+        .route("/sessions/:session_id", delete(remove_session))
+        .route(
+            "/sessions/:session_id/tuning-profile",
+            get(tuning_profile).put(update_tuning_profile),
+        )
         .route("/sessions/:session_id/timeline", get(timeline))
         .route("/sessions/:session_id/export-session-json", get(export_session_json))
         .route("/sessions/:session_id/review-overview", get(review_overview))
         .route("/sessions/:session_id/review-window", get(review_window))
         .route("/sessions/:session_id/app-lanes", get(app_lanes))
         .route("/sessions/:session_id/rankings", get(rankings))
+        .route("/sessions/:session_id/core-tuning", get(core_tuning))
+        .route("/sessions/:session_id/hardware-errors", get(hardware_errors))
+        .route("/core-tuning/compare", get(core_tuning_comparison))
         .layer(
             CorsLayer::new()
-                .allow_origin(Any)
-                .allow_methods([Method::GET, Method::OPTIONS]),
+                .allow_origin(AllowOrigin::predicate(|origin, _| is_local_origin(origin)))
+                .allow_methods([Method::GET, Method::PUT, Method::DELETE])
+                .allow_headers([CONTENT_TYPE]),
         )
+        .layer(middleware::from_fn(require_local_host))
         .with_state(AppState { db_path, runtime_status })
 }

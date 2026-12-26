@@ -11,7 +11,7 @@ public class MetricSampleComposerTests
     [Fact]
     public void Filters_invalid_cpu_package_power_without_falling_back_to_raw_sample()
     {
-        var composer = new MetricSampleComposer();
+        var composer = new MetricSampleComposer([new LibreHardwareMonitorPowerMetricProvider()]);
 
         var samples = composer.Compose(
         [
@@ -27,7 +27,7 @@ public class MetricSampleComposerTests
     [Fact]
     public void Filters_invalid_package_power_from_real_world_cpu_sensor_name()
     {
-        var composer = new MetricSampleComposer();
+        var composer = new MetricSampleComposer([new LibreHardwareMonitorPowerMetricProvider()]);
 
         var samples = composer.Compose(
         [
@@ -40,7 +40,7 @@ public class MetricSampleComposerTests
     [Fact]
     public void Promotes_gpu_package_power_to_stable_metric_key()
     {
-        var composer = new MetricSampleComposer();
+        var composer = new MetricSampleComposer([new LibreHardwareMonitorPowerMetricProvider()]);
 
         var samples = composer.Compose(
         [
@@ -145,10 +145,10 @@ public class MetricSampleComposerTests
             new SensorReading("Cpu", "AMD Ryzen 9 9900X", "Power", "CPU Package", 42.0),
         ]);
 
-        Assert.Contains(samples, sample => sample.Key == "raw.clock.cpu_core_0_current" && sample.Value == 5375.0);
-        Assert.Contains(samples, sample => sample.Key == "raw.clock.cpu_core_0_effective" && sample.Value == 3209.7);
-        Assert.Contains(samples, sample => sample.Key == "raw.load.cpu_core_0_c0_residency" && sample.Value == 59.8);
-        Assert.Contains(samples, sample => sample.Key == "raw.temperature.cpu_core_0" && sample.Value == 51.7);
+        Assert.Contains(samples, sample => sample.Key == "cpu.core.0.clock" && sample.Value == 5375.0);
+        Assert.Contains(samples, sample => sample.Key == "cpu.core.0.effective_clock" && sample.Value == 3209.7);
+        Assert.Contains(samples, sample => sample.Key == "cpu.core.0.c0_residency" && sample.Value == 59.8);
+        Assert.Contains(samples, sample => sample.Key == "cpu.core.0.temp" && sample.Value == 51.7);
     }
 
     [Fact]
@@ -183,6 +183,109 @@ public class MetricSampleComposerTests
         Assert.Contains(samples, sample => sample.Key == "cpu.package.temp" && sample.Value == 74.0);
         Assert.Contains(samples, sample => sample.Key == "cpu.effective_clock" && sample.Value == 4680.0);
         Assert.Contains(samples, sample => sample.Key == "cpu.vcore" && sample.Value == 1.19);
+    }
+
+    [Fact]
+    public void Keeps_physical_virtual_and_dimm_memory_metrics_separate()
+    {
+        var composer = new MetricSampleComposer([]);
+
+        var samples = composer.Compose(
+        [
+            new SensorReading("Memory", "Virtual Memory", "Data", "Memory Used", 51),
+            new SensorReading("Memory", "Virtual Memory", "Load", "Memory", 78),
+            new SensorReading("Memory", "Total Memory", "Data", "Memory Used", 24),
+            new SensorReading("Memory", "Total Memory", "Load", "Memory", 52),
+            new SensorReading("Memory", "G Skill (#1)", "Data", "Capacity", 24),
+            new SensorReading("Memory", "G Skill (#3)", "Data", "Capacity", 32),
+            new SensorReading("Memory", "G Skill (#3)", "Temperature", "DIMM #3", 39),
+        ]);
+
+        Assert.Equal(
+            [
+                ("raw.data.virtual_memory_used", 51.0),
+                ("raw.load.virtual_memory", 78.0),
+                ("raw.data.memory_used", 24.0),
+                ("raw.load.memory", 52.0),
+                ("raw.data.dimm_#1_capacity", 24.0),
+                ("raw.data.dimm_#3_capacity", 32.0),
+                ("raw.temperature.dimm_#3", 39.0),
+            ],
+            samples.Select(sample => (sample.Key, sample.Value)));
+    }
+
+    [Fact]
+    public void Unifies_core_metrics_and_prefers_official_values_including_sleeping_cores()
+    {
+        const string cpu = "AMD Ryzen 9 9900X";
+        var composer = new MetricSampleComposer(
+        [
+            new AmdRyzenMasterPowerMetricProvider(
+                new StubRyzenMasterAccessor(
+                    new AmdRyzenMasterSnapshot(
+                        CpuCoreSnapshots: [new AmdRyzenMasterCoreSnapshot(0, 5375.0, 0, 0, 40.0)]))),
+        ]);
+
+        var samples = composer.Compose(
+        [
+            new SensorReading("Cpu", cpu, "Clock", "Core #1", 4225),
+            new SensorReading("Cpu", cpu, "Clock", "Core #1 (Effective)", 12),
+            new SensorReading("Cpu", cpu, "Clock", "Core #2", 3000),
+            new SensorReading("Cpu", cpu, "Clock", "Core #2 (Effective)", 900),
+            new SensorReading("Cpu", cpu, "Power", "Core #2 (SMU)", 4.5),
+            new SensorReading("Cpu", cpu, "Voltage", "Core #2 VID", 1.2),
+            new SensorReading("Cpu", cpu, "Load", "CPU Core #1", 10),
+            new SensorReading("Cpu", cpu, "Load", "CPU Core #2", 20),
+            new SensorReading("Cpu", cpu, "Load", "CPU Core #3", 30),
+            new SensorReading("Cpu", cpu, "Load", "CPU Core #4", 40),
+        ]);
+
+        var values = samples.ToDictionary(sample => sample.Key, sample => sample.Value);
+        Assert.Equal(5375.0, values["cpu.core.0.clock"]);
+        Assert.Equal(0, values["cpu.core.0.effective_clock"]);
+        Assert.Equal(0, values["cpu.core.0.c0_residency"]);
+        Assert.Equal(3000, values["cpu.core.1.clock"]);
+        Assert.Equal(900, values["cpu.core.1.effective_clock"]);
+        Assert.Equal(4.5, values["cpu.core.1.power"]);
+        Assert.Equal(1.2, values["cpu.core.1.vid"]);
+        Assert.Equal(20, values["cpu.core.0.thread.1.load"]);
+        Assert.Equal(30, values["cpu.core.1.thread.0.load"]);
+        Assert.DoesNotContain(samples, sample => sample.Key.StartsWith("raw."));
+    }
+
+    [Theory]
+    [InlineData(5400, 0.38, "unsupported")]
+    [InlineData(5400, 1.2, "valid")]
+    [InlineData(600, 0.38, "valid")]
+    public void Flags_core_vid_that_cannot_sustain_the_running_clock(double clock, double vid, string expected)
+    {
+        var composer = new MetricSampleComposer([]);
+
+        var samples = composer.Compose(
+        [
+            new SensorReading("Cpu", "AMD Ryzen 9 9900X", "Clock", "Core #1", clock),
+            new SensorReading("Cpu", "AMD Ryzen 9 9900X", "Voltage", "Core #1 VID", vid),
+        ]);
+
+        Assert.Equal(expected, samples.Single(sample => sample.Key == "cpu.core.0.vid").QualityFlag);
+        Assert.Equal("valid", samples.Single(sample => sample.Key == "cpu.core.0.clock").QualityFlag);
+    }
+
+    [Fact]
+    public void Numbers_remaining_duplicate_metric_keys()
+    {
+        var composer = new MetricSampleComposer([]);
+
+        var samples = composer.Compose(
+        [
+            new SensorReading("GpuNvidia", "NVIDIA", "Load", "D3D Copy", 1),
+            new SensorReading("GpuNvidia", "NVIDIA", "Load", "D3D Copy", 2),
+            new SensorReading("GpuNvidia", "NVIDIA", "Load", "D3D Copy", 3),
+        ]);
+
+        Assert.Equal(
+            ["raw.load.d3d_copy", "raw.load.d3d_copy#2", "raw.load.d3d_copy#3"],
+            samples.Select(sample => sample.Key));
     }
 
     private sealed class StubPowerMetricProvider(MetricSample sample) : IPowerMetricProvider

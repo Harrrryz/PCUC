@@ -1,26 +1,135 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use anyhow::Context;
 use rusqlite::{Connection, OpenFlags};
 
+use crate::support::logging::{log_info, log_warn};
+
 const INIT_MIGRATION: &str = include_str!("../migrations/0001_init.sql");
+const COMPACT_SAMPLES_MIGRATION: &str = include_str!("../migrations/0002_compact_samples.sql");
+const COPY_LEGACY_SAMPLES: &str = include_str!("../migrations/0002_copy_legacy_samples.sql");
+const SCHEMA_VERSION: i64 = 2;
+const LEGACY_SAMPLE_TABLES: [&str; 4] =
+    ["telemetry", "process_samples", "metric_samples", "process_resource_samples"];
 
 pub fn open_database(path: &Path) -> anyhow::Result<Connection> {
     let conn = Connection::open(path)?;
+    let is_new = conn.query_row("PRAGMA page_count", [], |row| row.get::<_, i64>(0))? == 0;
+    if is_new {
+        // 必须在建表之前设置，删除录制后才能归还磁盘空间。
+        conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
+    }
     configure_connection(&conn, false)?;
-    conn.execute_batch(INIT_MIGRATION)?;
-    ensure_session_columns(&conn)?;
-    ensure_raw_tables(&conn)?;
-    migrate_legacy_raw_tables(&conn)?;
+
+    let version = conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?;
+    if version > SCHEMA_VERSION {
+        anyhow::bail!("数据库版本 {version} 比当前程序支持的 {SCHEMA_VERSION} 更新，请升级录制器");
+    }
+
+    let mut legacy_tables = Vec::new();
+    for table in LEGACY_SAMPLE_TABLES {
+        if table_exists(&conn, table)? {
+            legacy_tables.push(table);
+        }
+    }
+    if legacy_tables.is_empty() {
+        let transaction = conn.unchecked_transaction()?;
+        create_current_schema(&transaction)?;
+        transaction.commit()?;
+    } else {
+        migrate_to_compact_samples(&conn, path, &legacy_tables)?;
+    }
+
     Ok(conn)
 }
 
+fn create_current_schema(conn: &Connection) -> anyhow::Result<()> {
+    conn.execute_batch(INIT_MIGRATION)?;
+    ensure_session_columns(conn)?;
+    conn.execute_batch(COMPACT_SAMPLES_MIGRATION)?;
+    conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    Ok(())
+}
+
+/// 先完整备份，再在单个事务里转换；行数对不上时整体回滚，原数据不变。
+fn migrate_to_compact_samples(
+    conn: &Connection,
+    path: &Path,
+    legacy_tables: &[&str],
+) -> anyhow::Result<()> {
+    let mut has_rows = false;
+    for table in legacy_tables {
+        has_rows |= conn.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {table})"), [], |row| {
+            row.get::<_, bool>(0)
+        })?;
+    }
+    if has_rows {
+        let backup_path = available_backup_path(path);
+        conn.execute("VACUUM INTO ?1", [backup_path.to_string_lossy()])
+            .context("升级数据库前备份失败，未做任何改动")?;
+        log_info("db", &format!("数据库升级前已备份到 {}", backup_path.display()));
+    }
+
+    let transaction = conn.unchecked_transaction()?;
+    transaction.execute_batch(INIT_MIGRATION)?;
+    ensure_session_columns(&transaction)?;
+    ensure_raw_tables(&transaction)?;
+    migrate_legacy_raw_tables(&transaction)?;
+    transaction.execute_batch(
+        "ALTER TABLE telemetry RENAME TO legacy_telemetry;
+         ALTER TABLE process_samples RENAME TO legacy_process_samples;",
+    )?;
+    create_current_schema(&transaction)?;
+    transaction.execute_batch(COPY_LEGACY_SAMPLES)?;
+    verify_row_count(&transaction, "legacy_telemetry", "telemetry")?;
+    verify_row_count(&transaction, "legacy_process_samples", "process_samples")?;
+    transaction.execute_batch("DROP TABLE legacy_telemetry; DROP TABLE legacy_process_samples;")?;
+    transaction.commit()?;
+
+    let compacted = conn
+        .pragma_update(None, "auto_vacuum", "INCREMENTAL")
+        .and_then(|_| conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);"));
+    if let Err(error) = compacted {
+        log_warn("db", &format!("数据库已升级，但释放磁盘空间失败: {error}"));
+    }
+    Ok(())
+}
+
+fn verify_row_count(conn: &Connection, legacy: &str, current: &str) -> anyhow::Result<()> {
+    let count = |name: &str| {
+        conn.query_row(&format!("SELECT COUNT(*) FROM {name}"), [], |row| row.get::<_, i64>(0))
+    };
+    let (expected, actual) = (count(legacy)?, count(current)?);
+    if expected != actual {
+        anyhow::bail!("数据库升级校验失败（{current}: {actual}/{expected}），已回滚");
+    }
+    Ok(())
+}
+
+fn available_backup_path(path: &Path) -> PathBuf {
+    let candidate = |suffix: String| PathBuf::from(format!("{}.v1-backup{suffix}", path.display()));
+    (1..)
+        .map(|index| candidate(if index == 1 { String::new() } else { format!("-{index}") }))
+        .find(|candidate| !candidate.exists())
+        .expect("an unused backup name exists")
+}
 pub fn open_existing_database(path: &Path) -> anyhow::Result<Connection> {
     let conn = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     configure_connection(&conn, true)?;
+    Ok(conn)
+}
+
+/// 供 API 写入已有数据库，不创建文件也不执行迁移。
+pub fn open_existing_database_for_write(path: &Path) -> anyhow::Result<Connection> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    configure_connection(&conn, false)?;
     Ok(conn)
 }
 

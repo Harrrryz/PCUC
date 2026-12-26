@@ -130,6 +130,29 @@ Environment assumptions:
 - `.NET 10 SDK`
 - vendor runtime or SDK assets are required if you want to validate official AMD or NVIDIA telemetry paths
 
+### Recordings
+
+- Repeated text is stored once and referenced by id. Databases from older versions are upgraded on first start, after a full copy is saved next to them as `<name>.v1-backup`.
+- `GET /sessions/:id/review-window` returns at most 600 points per series and keeps peaks. Use `max_points` and `metrics=cpu.package.temp,cpu.core.*` to adjust it.
+- `DELETE /sessions/:id` removes a finished session. `start-phase2-recorder.ps1 -RetainDays 30` also removes sessions older than 30 days at startup; nothing is removed by default.
+- The API only answers pages served from this machine.
+- `scripts/windows/build-release.ps1` creates a standalone build that needs neither Rust nor the .NET SDK.
+
+### Per-core tuning
+
+Describe the current BIOS settings in `.artifacts/tuning-profile.json`; `start-phase2-recorder.ps1` attaches it to every new session. Core numbers start at 0 and match the `cpu.core.N.*` metrics.
+
+```json
+{ "note": "PBO +200", "core_offsets": { "0": -20, "6": -30 } }
+```
+
+- `GET /sessions/:id/core-tuning`: per-core clocks, temperature, power and WHEA errors under load
+- `GET /core-tuning/compare?base=:id&target=:id`: differences between two sessions
+- `GET /sessions/:id/hardware-errors`: WHEA errors recorded by Windows during the session
+- `GET` / `PUT /sessions/:id/tuning-profile`: read or correct the BIOS notes of a session
+
+`apic_core_id` is the hardware core id. It skips disabled cores, so check it against the BIOS numbering before changing a single core.
+
 ## Docs
 
 - [Documentation Index](./doc/README.md)

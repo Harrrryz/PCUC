@@ -1,0 +1,27 @@
+﻿[CmdletBinding()]
+param(
+    [string]$OutputDir = "target/pcuc-release"
+)
+
+$ErrorActionPreference = "Stop"
+
+# 生成不依赖 Rust 和 .NET SDK 的发布目录，录制器会自动使用同目录下的探针。
+$repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\.."))
+$releaseDir = Join-Path $repoRoot $OutputDir
+
+Push-Location $repoRoot
+try {
+    & cargo build --release -p recorder-agent
+    if ($LASTEXITCODE -ne 0) { throw "录制器编译失败" }
+
+    & dotnet publish "apps/hardware-probe/PCUCHardwareProbe.csproj" -c Release -r win-x64 --self-contained true -o (Join-Path $releaseDir "hardware-probe")
+    if ($LASTEXITCODE -ne 0) { throw "硬件探针发布失败" }
+
+    Copy-Item -LiteralPath "target/release/recorder-agent.exe" -Destination $releaseDir -Force
+}
+finally {
+    Pop-Location
+}
+
+Write-Host "已生成：$releaseDir"
+Write-Host "目标电脑仍需安装 AMD Ryzen Master Monitoring SDK 和 PawnIO 驱动，并以管理员身份运行。"

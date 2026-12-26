@@ -16,26 +16,31 @@ CREATE TABLE IF NOT EXISTS events (
   details TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS telemetry (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+CREATE INDEX IF NOT EXISTS idx_events_session_time ON events(session_id, timestamp_utc);
+
+CREATE TABLE IF NOT EXISTS session_cpu_cores (
   session_id TEXT NOT NULL,
-  timestamp_utc TEXT NOT NULL,
-  key TEXT NOT NULL,
-  value REAL NOT NULL,
-  unit TEXT NOT NULL,
-  quality_flag TEXT NOT NULL DEFAULT 'valid'
+  core_index INTEGER NOT NULL,
+  ccd_index INTEGER,
+  apic_core_id INTEGER NOT NULL,
+  PRIMARY KEY (session_id, core_index)
 );
 
-CREATE TABLE IF NOT EXISTS process_samples (
+CREATE TABLE IF NOT EXISTS hardware_errors (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   session_id TEXT NOT NULL,
+  record_id INTEGER NOT NULL,
   timestamp_utc TEXT NOT NULL,
-  process_name TEXT NOT NULL,
-  pid INTEGER NOT NULL,
-  exe_path TEXT,
-  parent_pid INTEGER,
-  has_window INTEGER,
-  cpu_percent REAL NOT NULL,
-  rss_bytes INTEGER NOT NULL,
-  sample_reason TEXT NOT NULL
+  event_id INTEGER NOT NULL,
+  severity TEXT NOT NULL,
+  component TEXT NOT NULL,
+  error_type TEXT,
+  apic_id INTEGER,
+  core_index INTEGER,
+  UNIQUE (session_id, record_id)
+);
+
+CREATE TABLE IF NOT EXISTS session_tuning_profiles (
+  session_id TEXT PRIMARY KEY,
+  profile_json TEXT NOT NULL
 );

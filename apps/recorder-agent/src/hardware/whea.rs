@@ -1,0 +1,109 @@
+use anyhow::Context;
+use chrono::{DateTime, SecondsFormat, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::hardware::topology::CpuTopology;
+
+/// Windows 事件日志中的一条 WHEA 硬件错误。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HardwareError {
+    pub record_id: u64,
+    pub timestamp_utc: String,
+    pub event_id: u32,
+    /// `corrected`（已自动纠正）或 `error`。
+    pub severity: String,
+    /// `cpu`、`memory`、`pcie` 或 `other`。
+    pub component: String,
+    pub error_type: Option<String>,
+    pub apic_id: Option<u32>,
+    pub core_index: Option<u32>,
+}
+
+pub fn parse_hardware_errors(xml: &str, topology: &CpuTopology) -> Vec<HardwareError> {
+    xml.split("</Event>")
+        .filter_map(|event| parse_hardware_error(event, topology))
+        .collect()
+}
+
+fn parse_hardware_error(event: &str, topology: &CpuTopology) -> Option<HardwareError> {
+    let event_id = element_text(event, "EventID")?.parse().ok()?;
+    let record_id = element_text(event, "EventRecordID")?.parse().ok()?;
+    let system_time = event.split_once("SystemTime=")?.1;
+    let quote = system_time.chars().next()?;
+    let timestamp = DateTime::parse_from_rfc3339(system_time[1..].split(quote).next()?).ok()?;
+    let component = match event_id {
+        18..=20 => "cpu",
+        46 | 47 => "memory",
+        17 => "pcie",
+        _ => "other",
+    };
+    let apic_id = (component == "cpu")
+        .then(|| data_text(event, "ApicId").and_then(parse_number))
+        .flatten();
+
+    Some(HardwareError {
+        record_id,
+        timestamp_utc: timestamp.with_timezone(&Utc).to_rfc3339(),
+        event_id,
+        severity: match element_text(event, "Level") {
+            Some("3" | "4") => "corrected".to_string(),
+            _ => "error".to_string(),
+        },
+        component: component.to_string(),
+        error_type: data_text(event, "ErrorType").map(str::to_string),
+        apic_id,
+        core_index: apic_id.and_then(|apic_id| {
+            topology
+                .cores
+                .iter()
+                .find(|core| core.apic_core_id == apic_id >> topology.smt_shift)
+                .map(|core| core.core_index)
+        }),
+    })
+}
+
+fn element_text<'a>(event: &'a str, name: &str) -> Option<&'a str> {
+    let after_name = event.split_once(&format!("<{name}"))?.1;
+    Some(after_name.split_once('>')?.1.split_once('<')?.0.trim())
+}
+
+fn data_text<'a>(event: &'a str, name: &str) -> Option<&'a str> {
+    let after_name = ['\'', '"']
+        .iter()
+        .find_map(|quote| event.split_once(&format!("Name={quote}{name}{quote}>")))?
+        .1;
+    Some(after_name.split_once('<')?.0.trim())
+}
+
+fn parse_number(value: &str) -> Option<u32> {
+    match value.strip_prefix("0x").or_else(|| value.strip_prefix("0X")) {
+        Some(hex) => u32::from_str_radix(hex, 16).ok(),
+        None => value.parse().ok(),
+    }
+}
+
+/// 读取时间范围内的 WHEA 事件原文，读取系统日志不需要管理员权限。
+#[cfg(windows)]
+pub fn query_event_xml(start: DateTime<Utc>, end: DateTime<Utc>) -> anyhow::Result<String> {
+    let format = |time: DateTime<Utc>| time.to_rfc3339_opts(SecondsFormat::Millis, true);
+    let query = format!(
+        "*[System[Provider[@Name='Microsoft-Windows-WHEA-Logger'] and TimeCreated[@SystemTime>='{}' and @SystemTime<='{}']]]",
+        format(start),
+        format(end),
+    );
+    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    let output = std::process::Command::new(format!(r"{system_root}\System32\wevtutil.exe"))
+        .args(["qe", "System", "/f:xml", &format!("/q:{query}")])
+        .output()
+        .context("failed to query WHEA events")?;
+    if !output.status.success() {
+        anyhow::bail!("wevtutil failed: {}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+#[cfg(not(windows))]
+pub fn query_event_xml(_start: DateTime<Utc>, _end: DateTime<Utc>) -> anyhow::Result<String> {
+    Ok(String::new()).context("WHEA events are only available on Windows")
+}

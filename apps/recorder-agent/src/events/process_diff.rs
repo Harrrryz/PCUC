@@ -13,7 +13,7 @@ pub fn diff_processes(
     let mut events = Vec::new();
 
     for (pid, process) in previous {
-        if !current.contains_key(pid) {
+        if !contains_same_process(current, pid, process) {
             events.push(make_event(
                 timestamp_utc,
                 EventType::ProcessExited,
@@ -25,7 +25,7 @@ pub fn diff_processes(
     }
 
     for (pid, process) in current {
-        if !previous.contains_key(pid) {
+        if !contains_same_process(previous, pid, process) {
             events.push(make_event(
                 timestamp_utc,
                 EventType::ProcessStarted,
@@ -38,4 +38,15 @@ pub fn diff_processes(
 
     events.sort_by(|a, b| a.process_name.cmp(&b.process_name));
     events
+}
+
+/// PID 会被系统复用，需要连同名称和启动时间一起判断是否为同一进程。
+fn contains_same_process(
+    snapshot: &BTreeMap<u32, ProcessSnapshot>,
+    pid: &u32,
+    process: &ProcessSnapshot,
+) -> bool {
+    snapshot.get(pid).is_some_and(|other| {
+        other.process_name == process.process_name && other.start_time == process.start_time
+    })
 }

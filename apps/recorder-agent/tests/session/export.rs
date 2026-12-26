@@ -46,7 +46,7 @@ fn exports_session_json_with_summary_events_and_telemetry() {
         "session-1",
         "2026-04-16T20:00:03Z",
         "cpu.package.temp",
-        72.4,
+        79.4,
         "C",
         "valid",
     )

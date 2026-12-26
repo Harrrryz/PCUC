@@ -1,0 +1,191 @@
+use std::sync::Arc;
+
+use axum::{
+    body::{to_bytes, Body},
+    http::{header, Method, Request, StatusCode},
+    Router,
+};
+use recorder_agent::{
+    api::build_router,
+    app::runtime_status::RecorderRuntimeStatus,
+    config::AppConfig,
+    db::open_database,
+    hardware::{topology::CpuCore, whea::HardwareError},
+    session::{
+        storage::{insert_session, insert_telemetry_sample},
+        tuning_storage::{
+            insert_cpu_cores, insert_hardware_errors, load_hardware_errors, load_last_incomplete_session,
+        },
+    },
+};
+use serde_json::{json, Value};
+use tempfile::NamedTempFile;
+use tokio::sync::RwLock;
+use tower::ServiceExt;
+
+const SESSION: &str = "session-1";
+
+fn hardware_error(record_id: u64, core_index: Option<u32>) -> HardwareError {
+    HardwareError {
+        record_id,
+        timestamp_utc: "2026-04-16T20:00:03+00:00".into(),
+        event_id: 19,
+        severity: "corrected".into(),
+        component: "cpu".into(),
+        error_type: None,
+        apic_id: None,
+        core_index,
+    }
+}
+
+/// 4 个核心满载 5 个采样、休眠 5 个采样，其中核心 2 频率偏低。
+fn seed_session(file: &NamedTempFile, session_id: &str, clock_offset: f64) {
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, session_id, "2026-04-16T20:00:00Z").unwrap();
+    let cores = (0..4)
+        .map(|index| CpuCore { core_index: index, ccd_index: Some(0), apic_core_id: index })
+        .collect::<Vec<_>>();
+    insert_cpu_cores(&conn, session_id, &cores).unwrap();
+
+    for second in 0..10 {
+        let timestamp = format!("2026-04-16T20:00:0{second}Z");
+        let loaded = second < 5;
+        let vcore = if loaded { 1.18 } else { 0.9 };
+        insert_telemetry_sample(&conn, session_id, &timestamp, "raw.voltage.vcore", vcore, "V", "valid").unwrap();
+        for core in 0..4 {
+            let clock = if core == 2 { 5000.0 } else { 5400.0 } + clock_offset;
+            for (metric, value) in [
+                ("c0_residency", if loaded { 100.0 } else { 0.0 }),
+                ("effective_clock", if loaded { clock } else { 0.0 }),
+                ("vid", if loaded { 1.2 } else { 0.4 }),
+                ("temp", if loaded { 75.0 } else { 40.0 }),
+            ] {
+                let key = format!("cpu.core.{core}.{metric}");
+                let quality = if metric == "vid" { "unsupported" } else { "valid" };
+                insert_telemetry_sample(&conn, session_id, &timestamp, &key, value, "", quality).unwrap();
+            }
+        }
+    }
+}
+
+fn app(file: &NamedTempFile) -> Router {
+    let status = RecorderRuntimeStatus::from_config(&AppConfig::from_args(["recorder-agent"]));
+    build_router(file.path().to_path_buf(), Arc::new(RwLock::new(status)))
+}
+
+async fn send(app: Router, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn summarizes_each_core_under_load() {
+    let file = NamedTempFile::new().unwrap();
+    seed_session(&file, SESSION, 0.0);
+    let conn = open_database(file.path()).unwrap();
+    let errors = [hardware_error(1, Some(2)), hardware_error(2, None)];
+    assert_eq!(insert_hardware_errors(&conn, SESSION, &errors).unwrap(), 2);
+    assert_eq!(insert_hardware_errors(&conn, SESSION, &errors).unwrap(), 0);
+    assert_eq!(load_hardware_errors(&conn, SESSION).unwrap(), errors);
+
+    let profile = json!({ "note": "CO test", "core_offsets": { "2": -30 } });
+    let uri = format!("/sessions/{SESSION}/tuning-profile");
+    let (status, _) = send(app(&file), Method::PUT, &uri, Some(profile.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(send(app(&file), Method::GET, &uri, None).await.1, profile);
+
+    let (status, report) =
+        send(app(&file), Method::GET, &format!("/sessions/{SESSION}/core-tuning"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(report["cores"].as_array().unwrap().len(), 4);
+    let core = &report["cores"][2];
+    assert_eq!(core["bios_offset"], -30);
+    assert_eq!(core["sample_count"], 10);
+    assert_eq!(core["loaded_sample_count"], 5);
+    assert_eq!(core["loaded_effective_clock_mhz"], 5000.0);
+    assert_eq!(core["max_temperature_c"], 75.0);
+    assert_eq!(core["loaded_vid_volts"], Value::Null);
+    assert!((core["loaded_board_vcore_volts"].as_f64().unwrap() - 1.18).abs() < 1e-9);
+    assert_eq!(core["hardware_error_count"], 1);
+    assert_eq!(core["clock_below_peers"], true);
+    assert_eq!(report["cores"][0]["clock_below_peers"], false);
+    assert_eq!(report["unassigned_hardware_error_count"], 1);
+}
+
+#[tokio::test]
+async fn compares_two_sessions() {
+    let file = NamedTempFile::new().unwrap();
+    seed_session(&file, "before", 0.0);
+    seed_session(&file, "after", 50.0);
+
+    let (status, comparison) = send(
+        app(&file),
+        Method::GET,
+        "/core-tuning/compare?base=before&target=after",
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(comparison["cores"][0]["loaded_effective_clock_mhz"], 50.0);
+    assert_eq!(comparison["cores"][0]["hardware_error_count"], 0);
+    assert_eq!(comparison["cores"][0]["bios_offset"], Value::Null);
+    let missing = send(app(&file), Method::GET, "/core-tuning/compare?base=before&target=x", None).await;
+    assert_eq!(missing.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn rejects_invalid_profiles_and_unknown_sessions() {
+    let file = NamedTempFile::new().unwrap();
+    seed_session(&file, SESSION, 0.0);
+    let invalid = json!({ "core_offsets": { "0": 99999 } });
+
+    let known = format!("/sessions/{SESSION}/tuning-profile");
+    assert_eq!(send(app(&file), Method::PUT, &known, Some(invalid)).await.0, StatusCode::BAD_REQUEST);
+    let unknown = "/sessions/missing/tuning-profile";
+    assert_eq!(send(app(&file), Method::PUT, unknown, Some(json!({}))).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn only_local_pages_may_write_across_origins() {
+    let file = NamedTempFile::new().unwrap();
+    seed_session(&file, SESSION, 0.0);
+
+    for (origin, allowed) in [
+        ("http://localhost:1420", true),
+        ("http://tauri.localhost", true),
+        ("https://example.com", false),
+        ("https://localhost.example.com", false),
+    ] {
+        let request = Request::builder()
+            .method(Method::OPTIONS)
+            .uri(format!("/sessions/{SESSION}/tuning-profile"))
+            .header(header::ORIGIN, origin)
+            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "PUT")
+            .body(Body::empty())
+            .unwrap();
+        let response = app(&file).oneshot(request).await.unwrap();
+        let header = response.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN);
+        assert_eq!(header.is_some(), allowed, "{origin}");
+    }
+}
+
+#[test]
+fn finds_last_activity_of_incomplete_session() {
+    let file = NamedTempFile::new().unwrap();
+    seed_session(&file, SESSION, 0.0);
+    let conn = open_database(file.path()).unwrap();
+
+    let session = load_last_incomplete_session(&conn).unwrap().unwrap();
+
+    assert_eq!(session.0, SESSION);
+    assert_eq!(session.2, "2026-04-16T20:00:09Z");
+}

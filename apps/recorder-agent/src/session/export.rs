@@ -16,6 +16,7 @@ use crate::{
             ReviewTimeRange,
         },
         storage::{load_process_samples, load_session_summary, load_session_timeline},
+        tuning_storage::{load_core_tuning_report, load_hardware_errors},
     },
 };
 
@@ -34,6 +35,10 @@ pub fn load_session_export(
         bail!("session `{session_id}` export mismatch");
     }
     let process_samples = load_process_samples(conn, session_id, None, None)?;
+    let hardware_errors = load_hardware_errors(conn, session_id)?;
+    let Some(core_tuning) = load_core_tuning_report(conn, session_id, None, None)? else {
+        return Ok(None);
+    };
     let overview = build_review_overview(&session, &timeline);
     let window = build_review_window(&session, &timeline, &ReviewTimeRange::default());
     let app_lanes = build_app_lane_collection(
@@ -55,6 +60,8 @@ pub fn load_session_export(
         events: timeline.events,
         telemetry: timeline.telemetry,
         process_samples,
+        hardware_errors,
+        core_tuning,
         analysis_bundle,
     }))
 }

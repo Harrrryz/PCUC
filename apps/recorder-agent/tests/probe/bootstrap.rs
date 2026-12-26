@@ -1,4 +1,4 @@
-use recorder_agent::probe::bootstrap::{ensure_amd_sdk_ready, AmdSdkBootstrapRunner};
+use recorder_agent::probe::bootstrap::{build_probe_args, ensure_amd_sdk_ready, AmdSdkBootstrapRunner};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Call {
@@ -42,6 +42,12 @@ impl AmdSdkBootstrapRunner for FakeRunner {
 
         Ok(self.bootstrap_results.remove(0))
     }
+}
+
+#[test]
+fn passes_project_path_only_when_running_through_dotnet() {
+    assert_eq!(build_probe_args("C:/tools/dotnet.exe", &["--once"])[0], "run");
+    assert_eq!(build_probe_args("hardware-probe/PCUCHardwareProbe.exe", &["--once"]), ["--once"]);
 }
 
 #[test]
@@ -107,6 +113,25 @@ fn runs_elevated_bootstrap_once_when_status_requires_it() {
             ]),
         ]
     );
+}
+
+#[test]
+fn reports_administrator_requirement_without_running_bootstrap() {
+    let mut runner = FakeRunner::new(vec![12], vec![]);
+
+    let error = ensure_amd_sdk_ready("AMD Ryzen 9 9900X", "dotnet", &mut runner).unwrap_err();
+
+    assert!(error.to_string().contains("需要管理员权限"));
+    assert_eq!(runner.calls.len(), 1);
+}
+
+#[test]
+fn reports_administrator_requirement_after_bootstrap() {
+    let mut runner = FakeRunner::new(vec![10, 12], vec![0]);
+
+    let error = ensure_amd_sdk_ready("AMD Ryzen 9 9900X", "dotnet", &mut runner).unwrap_err();
+
+    assert!(error.to_string().contains("需要管理员权限"));
 }
 
 #[test]

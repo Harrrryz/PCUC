@@ -37,6 +37,7 @@ public sealed class HardwareReader : IDisposable
 
     public void Dispose()
     {
+        _composer.Dispose();
         _computer.Close();
     }
 

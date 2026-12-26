@@ -3,7 +3,7 @@ using PCUCHardwareProbe.Services;
 
 if (args.Contains("--check-amd-sdk"))
 {
-    Environment.ExitCode = (int)AmdRyzenMasterBootstrapLocator.ResolveRuntimeStatus().State;
+    Environment.ExitCode = (int)AmdRyzenMasterBootstrapLocator.ResolveSamplingState();
     return;
 }
 
@@ -28,11 +28,13 @@ if (once)
     return;
 }
 
-while (true)
+// 按固定节奏采样，读取耗时不会累加到间隔里。
+using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(intervalMs));
+do
 {
     Console.WriteLine(JsonSerializer.Serialize(reader.ReadOnce(), serializerOptions));
-    await Task.Delay(intervalMs);
 }
+while (await timer.WaitForNextTickAsync());
 
 static int GetIntervalMs(string[] args)
 {
