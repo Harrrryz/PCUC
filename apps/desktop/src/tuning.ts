@@ -1,90 +1,59 @@
 import type { CoreTuningEntry, CoreTuningReport, TemperatureRise, TimeRange } from "./api";
 import { formatApp, formatDateTime, formatNumber } from "./format";
 
-/** 探针每秒采样一次；满载不到一分钟不下结论。 */
+/** 探针每秒采样一次；满载不到一分钟不算测过。 */
 const MIN_LOADED_SAMPLES = 60;
-const OFFSET_STEP = 5;
 const MAX_REPORTED_RISES = 5;
 
 export type Verdict = "error" | "slow" | "untested" | "ok";
 
-export interface CoreAssessment {
+export interface CoreResult {
   verdict: Verdict;
   label: string;
-  advice: string;
 }
 
-export function assessCore(core: CoreTuningEntry): CoreAssessment {
-  const relaxed =
-    core.bios_offset !== null && core.bios_offset < 0
-      ? `${core.bios_offset} → ${Math.min(0, core.bios_offset + OFFSET_STEP)}`
-      : null;
+/** 只陈述测到的结果；怎么调由用户决定。 */
+export function describeCore(core: CoreTuningEntry): CoreResult {
   if (core.hardware_error_count > 0) {
-    return {
-      verdict: "error",
-      label: `报错 ${core.hardware_error_count} 次`,
-      advice: relaxed ? `往回调：${relaxed}` : "先取消超频再测",
-    };
+    return { verdict: "error", label: `报错 ${core.hardware_error_count} 次` };
   }
   if (core.clock_below_peers) {
-    return {
-      verdict: "slow",
-      label: "频率偏低",
-      advice: relaxed ? `可能降多了，试试 ${relaxed}` : "检查散热和功耗上限",
-    };
+    return { verdict: "slow", label: "比同组慢" };
   }
   if (core.loaded_sample_count < MIN_LOADED_SAMPLES) {
-    return { verdict: "untested", label: "没测够", advice: "跑一次满载测试" };
+    return { verdict: "untested", label: "满载数据不足" };
   }
-  return { verdict: "ok", label: "没发现问题", advice: "先不动" };
+  return { verdict: "ok", label: "没有报错" };
 }
 
 export interface Summary {
   verdict: Verdict;
   title: string;
-  next: string;
 }
 
 export function summarize(report: CoreTuningReport): Summary {
   const withVerdict = (verdict: Verdict) =>
-    report.cores.filter((core) => assessCore(core).verdict === verdict).map((core) => core.core_index);
+    report.cores.filter((core) => describeCore(core).verdict === verdict).map((core) => core.core_index);
   const errors = withVerdict("error");
   const slow = withVerdict("slow");
   const untested = withVerdict("untested");
 
   if (errors.length > 0) {
-    return {
-      verdict: "error",
-      title: `核心 ${errors.join("、")} 报过硬件错误`,
-      next: "先按下面的建议往回调，再重新测一次。",
-    };
+    return { verdict: "error", title: `核心 ${errors.join("、")} 报过硬件错误` };
   }
   if (report.unassigned_hardware_error_count > 0) {
     return {
       verdict: "error",
       title: `有 ${report.unassigned_hardware_error_count} 条硬件错误，对不上具体核心`,
-      next: "可能是内存或主板设备的问题，先检查内存超频，暂时不要继续降压。",
     };
   }
   if (slow.length > 0) {
-    return {
-      verdict: "slow",
-      title: `核心 ${slow.join("、")} 满载时比同组慢`,
-      next: "没有报错，但可能降压太多，频率反而上不去。",
-    };
+    return { verdict: "slow", title: `核心 ${slow.join("、")} 满载时比同组慢` };
   }
   if (untested.length > 0) {
-    return {
-      verdict: "untested",
-      title: untested.length === report.cores.length ? "还没有足够的满载数据" : `核心 ${untested.join("、")} 还没测够`,
-      next: "跑一次 Cinebench R23 多核测试（10 分钟），再点“重新分析”。",
-    };
+    return { verdict: "untested", title: "没有硬件错误，满载数据不足" };
   }
-  return {
-    verdict: "ok",
-    title: `${report.cores.length} 个核心都没发现问题`,
-    next: "没报错不等于稳定，单核和待机也可能出错。想再往下调，一次只降 3 到 5，然后重新测。",
-  };
+  return { verdict: "ok", title: "没有硬件错误" };
 }
 
 const average = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -147,7 +116,7 @@ export function buildAiReport({
       formatNumber(core.loaded_power_watts, 1),
       formatNumber(core.loaded_board_vcore_volts, 3),
       core.hardware_error_count,
-      assessCore(core).label,
+      describeCore(core).label,
     ].join(" | "),
   );
   const biggestRises = [...rises]

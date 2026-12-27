@@ -199,13 +199,13 @@ describe("App", () => {
     expect(await screen.findByText("没有 CPU 温度数据，无法判断。")).toBeInTheDocument();
   });
 
-  it("gives a conclusion for live data and copies a report for AI", async () => {
+  it("shows live results and copies a report for AI", async () => {
     const fetchMock = stubRecorder();
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
     renderApp("/tuning");
 
-    expect(await screen.findByText("1 个核心都没发现问题")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "没有硬件错误" })).toBeInTheDocument();
     expect(screen.getByText("偏移由程序自动读取")).toBeInTheDocument();
     // 不分析 BIOS 偏移变化之前的数据。
     const [url] = fetchMock.mock.calls.find(([url]) => url.includes("/sessions/live/core-tuning"))!;
@@ -223,7 +223,7 @@ describe("App", () => {
 
     expect(await screen.findByText("核心 6 报过硬件错误")).toBeInTheDocument();
     expect(screen.getByLabelText("分析的数据")).toHaveValue("s1");
-    expect(screen.getByText("往回调：-20 → -15")).toBeInTheDocument();
+    expect(screen.queryByText(/往回调|建议/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "修改" }));
     const offset = screen.getByLabelText("核心 6 BIOS 偏移");
     fireEvent.change(offset, { target: { value: "abc" } });

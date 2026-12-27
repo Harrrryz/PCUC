@@ -17,7 +17,7 @@ import {
 import { LoadError, Message } from "../components";
 import { formatDateTime, formatNumber } from "../format";
 import { Toolbar } from "../Shell";
-import { assessCore, buildAiReport, describeChange, describeOffsetSource, summarize } from "../tuning";
+import { buildAiReport, describeChange, describeCore, describeOffsetSource, summarize } from "../tuning";
 
 const LIVE = "live";
 const LIVE_HOURS = 2;
@@ -167,7 +167,6 @@ function Conclusion({ report }: { report: CoreTuningReport }) {
   return (
     <div className="conclusion" data-verdict={summary.verdict}>
       <h1>{summary.title}</h1>
-      <p className="muted">{summary.next}</p>
     </div>
   );
 }
@@ -198,12 +197,11 @@ function Cores({ sessionId, report }: { sessionId: string; report: CoreTuningRep
                 <th className="number">BIOS 偏移</th>
                 <th className="number">全核满载频率</th>
                 <th>结果</th>
-                <th>建议</th>
               </tr>
             </thead>
             <tbody>
               {report.cores.map((core) => {
-                const { verdict, label, advice } = assessCore(core);
+                const { verdict, label } = describeCore(core);
                 return (
                   <tr key={core.core_index}>
                     <td>
@@ -217,7 +215,6 @@ function Cores({ sessionId, report }: { sessionId: string; report: CoreTuningRep
                     <td className="verdict" data-verdict={verdict}>
                       {label}
                     </td>
-                    <td>{advice}</td>
                   </tr>
                 );
               })}

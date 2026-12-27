@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { CoreTuningReport } from "./api";
 import { at, coreEntry, reviewWindow } from "./test/fixtures";
-import { assessCore, buildAiReport, describeChange, summarize } from "./tuning";
+import { buildAiReport, describeChange, describeCore, summarize } from "./tuning";
 
 const report = (cores: CoreTuningReport["cores"], unassigned = 0): CoreTuningReport => ({
   loaded_threshold_percent: 80,
@@ -11,17 +11,12 @@ const report = (cores: CoreTuningReport["cores"], unassigned = 0): CoreTuningRep
   unassigned_hardware_error_count: unassigned,
 });
 
-describe("tuning advice", () => {
-  it("moves failing cores back towards zero without going past it", () => {
-    expect(assessCore({ ...coreEntry, hardware_error_count: 2 }).advice).toBe("往回调：-25 → -20");
-    expect(assessCore({ ...coreEntry, hardware_error_count: 1, bios_offset: -3 }).advice).toBe("往回调：-3 → 0");
-    expect(assessCore({ ...coreEntry, hardware_error_count: 1, bios_offset: null }).advice).toBe("先取消超频再测");
-    expect(assessCore({ ...coreEntry, clock_below_peers: true }).verdict).toBe("slow");
-  });
-
-  it("does not call a core fine without enough load", () => {
-    expect(assessCore({ ...coreEntry, loaded_sample_count: 59 }).verdict).toBe("untested");
-    expect(assessCore(coreEntry).verdict).toBe("ok");
+describe("tuning results", () => {
+  it("states what was measured without telling the user what to change", () => {
+    expect(describeCore({ ...coreEntry, hardware_error_count: 2 })).toEqual({ verdict: "error", label: "报错 2 次" });
+    expect(describeCore({ ...coreEntry, clock_below_peers: true }).verdict).toBe("slow");
+    expect(describeCore({ ...coreEntry, loaded_sample_count: 59 }).verdict).toBe("untested");
+    expect(describeCore(coreEntry)).toEqual({ verdict: "ok", label: "没有报错" });
   });
 
   it("puts the most urgent problem first", () => {
@@ -30,7 +25,7 @@ describe("tuning advice", () => {
     expect(summarize(report([coreEntry, slow, failing])).title).toBe("核心 3 报过硬件错误");
     expect(summarize(report([coreEntry], 2)).title).toContain("对不上具体核心");
     expect(summarize(report([coreEntry, slow])).title).toBe("核心 5 满载时比同组慢");
-    expect(summarize(report([{ ...coreEntry, loaded_sample_count: 0 }])).title).toBe("还没有足够的满载数据");
+    expect(summarize(report([{ ...coreEntry, loaded_sample_count: 0 }])).title).toBe("没有硬件错误，满载数据不足");
     expect(summarize(report([coreEntry])).verdict).toBe("ok");
   });
 
