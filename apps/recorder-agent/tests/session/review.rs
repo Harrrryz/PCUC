@@ -96,6 +96,7 @@ fn sample_process_samples() -> Vec<PersistedProcessSample> {
             sample_reason: "top_cpu".to_string(),
         app_group_key: None,
         app_group_label: None,
+        process_count: None,
         },
         PersistedProcessSample {
             timestamp_utc: "2026-04-16T20:00:08Z".to_string(),
@@ -109,6 +110,7 @@ fn sample_process_samples() -> Vec<PersistedProcessSample> {
             sample_reason: "top_memory".to_string(),
         app_group_key: None,
         app_group_label: None,
+        process_count: None,
         },
     ]
 }
@@ -863,6 +865,7 @@ fn builds_app_lanes_does_not_mark_explorer_process_app_like_from_shell_samples_o
         sample_reason: "top_cpu".to_string(),
         app_group_key: None,
         app_group_label: None,
+        process_count: None,
     }];
 
     let lanes = build_app_lane_collection(&session, &timeline, &process_samples, &ReviewTimeRange::default());
@@ -1012,6 +1015,7 @@ fn builds_app_lanes_limit_app_like_process_lanes_to_windowed_or_focused_instance
             sample_reason: "top_cpu".to_string(),
         app_group_key: None,
         app_group_label: None,
+        process_count: None,
         },
         PersistedProcessSample {
             timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1025,6 +1029,7 @@ fn builds_app_lanes_limit_app_like_process_lanes_to_windowed_or_focused_instance
             sample_reason: "top_memory".to_string(),
         app_group_key: None,
         app_group_label: None,
+        process_count: None,
         },
     ];
 
@@ -1178,6 +1183,7 @@ fn builds_app_lanes_with_app_like_hints_from_windowed_samples_and_foreground_ide
             sample_reason: "top_cpu".to_string(),
         app_group_key: None,
         app_group_label: None,
+        process_count: None,
         },
         PersistedProcessSample {
             timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1191,6 +1197,7 @@ fn builds_app_lanes_with_app_like_hints_from_windowed_samples_and_foreground_ide
             sample_reason: "top_memory".to_string(),
         app_group_key: None,
         app_group_label: None,
+        process_count: None,
         },
     ];
 
@@ -1427,6 +1434,7 @@ fn builds_rankings_from_latest_window_tail_samples_and_machine_cpu_percent() {
                 sample_reason: "top_cpu,top_memory".to_string(),
             app_group_key: None,
             app_group_label: None,
+            process_count: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:50Z".to_string(),
@@ -1440,6 +1448,7 @@ fn builds_rankings_from_latest_window_tail_samples_and_machine_cpu_percent() {
                 sample_reason: "top_cpu,top_memory".to_string(),
             app_group_key: None,
             app_group_label: None,
+            process_count: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:54Z".to_string(),
@@ -1453,6 +1462,7 @@ fn builds_rankings_from_latest_window_tail_samples_and_machine_cpu_percent() {
                 sample_reason: "top_cpu,top_memory".to_string(),
             app_group_key: None,
             app_group_label: None,
+            process_count: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:01:30Z".to_string(),
@@ -1466,6 +1476,7 @@ fn builds_rankings_from_latest_window_tail_samples_and_machine_cpu_percent() {
                 sample_reason: "top_cpu,top_memory".to_string(),
             app_group_key: None,
             app_group_label: None,
+            process_count: None,
             },
         ],
         &range,
@@ -1504,6 +1515,7 @@ fn builds_rankings_by_aggregating_process_groups_and_including_non_windowed_reso
                 sample_reason: "top_memory".to_string(),
             app_group_key: None,
             app_group_label: None,
+            process_count: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1517,6 +1529,7 @@ fn builds_rankings_by_aggregating_process_groups_and_including_non_windowed_reso
                 sample_reason: "top_cpu,top_memory".to_string(),
             app_group_key: None,
             app_group_label: None,
+            process_count: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1530,6 +1543,7 @@ fn builds_rankings_by_aggregating_process_groups_and_including_non_windowed_reso
                 sample_reason: "top_cpu,top_memory".to_string(),
             app_group_key: None,
             app_group_label: None,
+            process_count: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1543,6 +1557,7 @@ fn builds_rankings_by_aggregating_process_groups_and_including_non_windowed_reso
                 sample_reason: "top_cpu,top_memory".to_string(),
             app_group_key: None,
             app_group_label: None,
+            process_count: None,
             },
         ],
         &ReviewTimeRange::default(),
@@ -1595,6 +1610,7 @@ fn builds_rankings_excluding_process_instances_that_exit_before_window_end() {
                 sample_reason: "top_cpu,top_memory".to_string(),
             app_group_key: None,
             app_group_label: None,
+            process_count: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1608,6 +1624,7 @@ fn builds_rankings_excluding_process_instances_that_exit_before_window_end() {
                 sample_reason: "top_cpu,top_memory".to_string(),
             app_group_key: None,
             app_group_label: None,
+            process_count: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:01:51Z".to_string(),
@@ -1621,6 +1638,7 @@ fn builds_rankings_excluding_process_instances_that_exit_before_window_end() {
                 sample_reason: "top_cpu,top_memory".to_string(),
             app_group_key: None,
             app_group_label: None,
+            process_count: None,
             },
         ],
         &ReviewTimeRange::default(),
@@ -1662,6 +1680,7 @@ fn builds_cpu_rankings_ignoring_stale_tail_samples() {
                 sample_reason: "top_cpu,top_memory".to_string(),
             app_group_key: None,
             app_group_label: None,
+            process_count: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:01:52Z".to_string(),
@@ -1675,6 +1694,7 @@ fn builds_cpu_rankings_ignoring_stale_tail_samples() {
                 sample_reason: "top_cpu,top_memory".to_string(),
             app_group_key: None,
             app_group_label: None,
+            process_count: None,
             },
         ],
         &ReviewTimeRange::default(),
@@ -1709,6 +1729,7 @@ fn builds_rankings_grouping_different_process_names_by_app_identity() {
                 sample_reason: "top_cpu,top_memory".to_string(),
                 app_group_key: Some("pfn:AppleInc.AppleMusicWin_nzyj5cx40ttqa".to_string()),
                 app_group_label: Some("Apple Music".to_string()),
+                process_count: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:01:51Z".to_string(),
@@ -1722,6 +1743,7 @@ fn builds_rankings_grouping_different_process_names_by_app_identity() {
                 sample_reason: "top_cpu,top_memory".to_string(),
                 app_group_key: Some("pfn:AppleInc.AppleMusicWin_nzyj5cx40ttqa".to_string()),
                 app_group_label: Some("AMPLibraryAgent".to_string()),
+                process_count: None,
             },
         ],
         &ReviewTimeRange::default(),
@@ -1755,6 +1777,7 @@ fn builds_cpu_rankings_preserving_app_group_label_when_primary_app_sample_is_sta
                 sample_reason: "top_memory".to_string(),
                 app_group_key: Some("pfn:AppleInc.AppleMusicWin_nzyj5cx40ttqa".to_string()),
                 app_group_label: Some("Apple Music".to_string()),
+                process_count: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:01:51Z".to_string(),
@@ -1768,6 +1791,7 @@ fn builds_cpu_rankings_preserving_app_group_label_when_primary_app_sample_is_sta
                 sample_reason: "top_cpu,top_memory".to_string(),
                 app_group_key: Some("pfn:AppleInc.AppleMusicWin_nzyj5cx40ttqa".to_string()),
                 app_group_label: Some("AMPLibraryAgent".to_string()),
+                process_count: None,
             },
         ],
         &ReviewTimeRange::default(),
@@ -1810,6 +1834,7 @@ fn builds_rankings_excluding_shell_host_when_real_app_like_candidates_exist() {
                 sample_reason: "top_cpu,top_memory".to_string(),
             app_group_key: None,
             app_group_label: None,
+            process_count: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1823,6 +1848,7 @@ fn builds_rankings_excluding_shell_host_when_real_app_like_candidates_exist() {
                 sample_reason: "top_cpu,top_memory".to_string(),
             app_group_key: None,
             app_group_label: None,
+            process_count: None,
             },
         ],
         &ReviewTimeRange::default(),
@@ -1883,6 +1909,7 @@ fn builds_rankings_excluding_shell_host_when_explorer_focus_title_is_empty() {
                 sample_reason: "top_cpu,top_memory".to_string(),
             app_group_key: None,
             app_group_label: None,
+            process_count: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1896,6 +1923,7 @@ fn builds_rankings_excluding_shell_host_when_explorer_focus_title_is_empty() {
                 sample_reason: "top_cpu,top_memory".to_string(),
             app_group_key: None,
             app_group_label: None,
+            process_count: None,
             },
         ],
         &ReviewTimeRange::default(),
@@ -1986,4 +2014,198 @@ fn describes_known_and_raw_metrics() {
         let summary = overview.metric_summaries.iter().find(|item| item.key == key).unwrap();
         assert_eq!((summary.display_label.as_str(), summary.category_label.as_str()), (label, category));
     }
+}
+
+#[test]
+fn fills_missing_units_by_sensor_type() {
+    let expected = [
+        ("raw.load.memory", "%"),
+        ("raw.load.cpu_total", "%"),
+        ("raw.fan.cpu_fan", "RPM"),
+        ("raw.voltage.vcore", "V"),
+        ("raw.data.memory_used", "GiB"),
+        ("raw.clock.gpu_memory", "MHz"),
+    ];
+    let samples = expected.map(|(key, _)| ("2026-04-16T20:00:01Z", key, 1.0));
+    let mut timeline = telemetry_timeline(&samples);
+    timeline.telemetry.iter_mut().for_each(|sample| sample.unit = "Unknown".to_string());
+
+    let overview = build_review_overview(&sample_session(), &timeline);
+
+    for (key, unit) in expected {
+        let summary = overview.metric_summaries.iter().find(|item| item.key == key).unwrap();
+        assert_eq!(summary.unit, unit, "{key}");
+    }
+}
+
+fn focus_event(second_ms: &str, process_name: &str, details: &str) -> EventRecord {
+    EventRecord {
+        timestamp_utc: format!("2026-04-16T20:00:{second_ms}Z"),
+        event_type: EventType::ForegroundWindowChanged,
+        process_name: process_name.to_string(),
+        pid: if process_name == "foreground-window" { 0 } else { 7 },
+        details: details.to_string(),
+    }
+}
+
+#[test]
+fn shows_only_real_app_switches() {
+    let timeline = SessionTimeline {
+        events: vec![
+            focus_event("01.000", "WindowsTerminal.exe", "⠼ PCUC"),
+            focus_event("01.200", "WindowsTerminal.exe", "⠴ PCUC"),
+            focus_event("05.000", "explorer.exe", "任务切换"),
+            focus_event("07.000", "chrome.exe", "a"),
+            focus_event("07.400", "Code.exe", "b"),
+            focus_event("20.000", "explorer.exe", "Program Manager"),
+            focus_event("25.000", "Code.exe", "c"),
+            focus_event("30.000", "explorer.exe", "下载"),
+        ],
+        telemetry: vec![],
+        ..sample_timeline()
+    };
+
+    let window = build_review_window(&sample_session(), &timeline, &ReviewTimeRange::default());
+    let labels = window.markers.iter().map(|marker| marker.label.as_str()).collect::<Vec<_>>();
+    assert_eq!(labels, ["WindowsTerminal.exe", "Code.exe", "explorer.exe"]);
+
+    let lanes = build_app_lane_collection(&sample_session(), &timeline, &[], &ReviewTimeRange::default());
+    let code = lanes.lanes.iter().find(|lane| lane.label == "Code.exe").unwrap();
+    assert_eq!(code.segments.len(), 1);
+    assert_eq!(code.segments[0].end_at_utc, "2026-04-16T20:00:30.000Z");
+}
+
+#[test]
+fn merges_spinner_titles_in_recordings_without_process_names() {
+    let timeline = SessionTimeline {
+        events: ["⠼ PCUC", "⠴ PCUC", "⠦ PCUC", "✳ PCUC"]
+            .iter()
+            .enumerate()
+            .map(|(index, title)| focus_event(&format!("0{}.000", index * 2), "foreground-window", title))
+            .collect(),
+        telemetry: vec![],
+        ..sample_timeline()
+    };
+
+    let window = build_review_window(&sample_session(), &timeline, &ReviewTimeRange::default());
+
+    assert_eq!(window.markers.len(), 1);
+    assert_eq!(window.markers[0].label, "PCUC");
+}
+
+#[test]
+fn ranks_app_totals_without_counting_replaced_representatives_twice() {
+    let sample = |second: u32, pid, rss_bytes, count| PersistedProcessSample {
+        timestamp_utc: format!("2026-04-16T20:00:{second:02}Z"),
+        process_name: "chrome.exe".to_string(),
+        pid,
+        rss_bytes,
+        process_count: Some(count),
+        app_group_label: Some("Google Chrome".to_string()),
+        ..sample_process_samples()[1].clone()
+    };
+    let samples = [sample(10, 1, 3_221_225_472, 118), sample(11, 2, 4_294_967_296, 120)];
+
+    let panel = build_ranking_panel(&sample_session(), &sample_timeline(), &samples, &ReviewTimeRange::default());
+
+    let memory = &panel.groups[1].entries;
+    assert_eq!(memory.len(), 1);
+    assert_eq!((memory[0].label.as_str(), memory[0].value_label.as_str()), ("Google Chrome ×120", "4.0 GiB"));
+}
+
+#[test]
+fn explains_temperature_rise_with_web_page_and_busiest_app() {
+    let mut timeline = telemetry_timeline(&[
+        ("2026-04-16T20:00:10.000Z", "cpu.package.temp", 50.0),
+        ("2026-04-16T20:00:14.000Z", "cpu.package.temp", 66.0),
+    ]);
+    timeline.events = vec![
+        focus_event("01.000", "chrome.exe", "新标签页 - Google Chrome"),
+        focus_event("09.000", "chrome.exe", "哔哩哔哩 - Google Chrome"),
+        focus_event("30.000", "Code.exe", "PCUC - Visual Studio Code"),
+        focus_event("40.000", "Code.exe", "other - Visual Studio Code"),
+    ];
+    let sample = |name: &str, cpu_percent| PersistedProcessSample {
+        timestamp_utc: "2026-04-16T20:00:12.000Z".to_string(),
+        process_name: name.to_string(),
+        cpu_percent,
+        process_count: Some(29),
+        ..sample_process_samples()[1].clone()
+    };
+    let samples = [sample("chrome.exe", 300.0), sample("Code.exe", 20.0)];
+    let range = ReviewTimeRange::default();
+
+    let window = build_review_window(&sample_session(), &timeline, &range);
+    let titles = window.foreground_activity.iter().map(|item| item.title.as_str()).collect::<Vec<_>>();
+    assert_eq!(
+        titles,
+        [
+            "新标签页 - Google Chrome",
+            "哔哩哔哩 - Google Chrome",
+            "PCUC - Visual Studio Code",
+            "other - Visual Studio Code"
+        ]
+    );
+    // 网页和项目变化不会算作切换软件。
+    assert_eq!(window.markers.iter().filter(|marker| marker.kind == "focus").count(), 2);
+    assert_eq!(window.anomaly_spans[0].foreground_title.as_deref(), Some("哔哩哔哩 - Google Chrome"));
+
+    let panel = build_ranking_panel(&sample_session(), &timeline, &samples, &range);
+    let thermal = &panel.groups[2].entries[0];
+    assert_eq!(thermal.label, "chrome.exe");
+    assert!(thermal.reason.contains("哔哩哔哩"));
+}
+
+#[test]
+fn marks_every_temperature_rise_with_its_own_cause() {
+    // 每秒一个点：B 站、VS Code、R23 依次升温，R23 满载期间有波动。
+    let temperature = |second: u32| match second {
+        0..=9 => 50.0,
+        10..=14 => 60.0,
+        15..=39 => 50.0,
+        40..=44 => 62.0,
+        45..=69 => 50.0,
+        70 => 58.0,
+        71 => 66.0,
+        72..=74 => 80.0,
+        75..=76 => 71.0,
+        _ => 82.0,
+    };
+    let timestamps = (0..100)
+        .map(|second| format!("2026-04-16T20:{:02}:{:02}.000Z", second / 60, second % 60))
+        .collect::<Vec<_>>();
+    let points = timestamps
+        .iter()
+        .enumerate()
+        .map(|(second, timestamp)| (timestamp.as_str(), "cpu.package.temp", temperature(second as u32)))
+        .collect::<Vec<_>>();
+    let mut timeline = telemetry_timeline(&points);
+    timeline.events = [(5, "chrome.exe", "哔哩哔哩"), (35, "Code.exe", "PCUC"), (65, "R23.exe", "Cinebench")]
+        .map(|(second, app, title)| EventRecord {
+            timestamp_utc: timestamps[second].clone(),
+            ..focus_event("00.000", app, title)
+        })
+        .to_vec();
+    let samples = [(10, "chrome.exe"), (40, "Code.exe"), (72, "R23.exe")].map(|(second, app)| {
+        PersistedProcessSample {
+            timestamp_utc: timestamps[second].clone(),
+            process_name: app.to_string(),
+            cpu_percent: 100.0,
+            process_count: Some(1),
+            ..sample_process_samples()[1].clone()
+        }
+    });
+    let range = ReviewTimeRange::default();
+
+    let window = build_review_window(&sample_session(), &timeline, &range);
+    let spans = window
+        .anomaly_spans
+        .iter()
+        .map(|span| (span.foreground_app.as_deref().unwrap(), span.start_value, span.peak_value))
+        .collect::<Vec<_>>();
+    assert_eq!(spans, [("chrome.exe", 50.0, 60.0), ("Code.exe", 50.0, 62.0), ("R23.exe", 50.0, 82.0)]);
+
+    let panel = build_ranking_panel(&sample_session(), &timeline, &samples, &range);
+    let apps = panel.groups[2].entries.iter().map(|entry| entry.label.as_str()).collect::<Vec<_>>();
+    assert_eq!(apps, ["R23.exe", "Code.exe", "chrome.exe"]);
 }

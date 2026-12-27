@@ -1,6 +1,8 @@
 use pcuc_contracts::{EventRecord, MetricSample};
 use rusqlite::{params, Connection, OptionalExtension};
 
+use crate::{db::column_exists, events::process_watcher::AppSample};
+
 use crate::session::models::{
     AppLaneCollection,
     RankingPanel,
@@ -175,9 +177,42 @@ pub fn insert_process_sample_with_app_group(
     app_group_key: Option<&str>,
     app_group_label: Option<&str>,
 ) -> anyhow::Result<()> {
+    insert_app_sample(
+        conn,
+        session_id,
+        timestamp_utc,
+        &AppSample {
+            process_name: process_name.to_string(),
+            pid,
+            exe_path: exe_path.map(str::to_string),
+            parent_pid,
+            has_window,
+            cpu_percent,
+            rss_bytes,
+            sample_reason: sample_reason.to_string(),
+            app_group_key: app_group_key.map(str::to_string),
+            app_group_label: app_group_label.map(str::to_string),
+            process_count: None,
+        },
+    )
+}
+
+pub fn insert_app_sample(
+    conn: &Connection,
+    session_id: &str,
+    timestamp_utc: &str,
+    sample: &AppSample,
+) -> anyhow::Result<()> {
     let batch_id = resolve_batch_id(conn, session_id, timestamp_utc)?;
-    let reason_id = resolve_label_id(conn, sample_reason)?;
-    let identity = params![process_name, pid, exe_path, parent_pid, app_group_key, app_group_label];
+    let reason_id = resolve_label_id(conn, &sample.sample_reason)?;
+    let identity = params![
+        sample.process_name,
+        sample.pid,
+        sample.exe_path,
+        sample.parent_pid,
+        sample.app_group_key,
+        sample.app_group_label
+    ];
     let existing_id = conn
         .prepare_cached(
             "SELECT id FROM processes
@@ -199,11 +234,19 @@ pub fn insert_process_sample_with_app_group(
     };
 
     conn.prepare_cached(
-        "INSERT INTO process_values(batch_id, process_id, occurrence, has_window, cpu_percent, rss_bytes, reason_id)
-         SELECT ?1, ?2, COALESCE(MAX(occurrence) + 1, 0), ?3, ?4, ?5, ?6
+        "INSERT INTO process_values(batch_id, process_id, occurrence, has_window, cpu_percent, rss_bytes, reason_id, process_count)
+         SELECT ?1, ?2, COALESCE(MAX(occurrence) + 1, 0), ?3, ?4, ?5, ?6, ?7
          FROM process_values WHERE batch_id = ?1 AND process_id = ?2",
     )?
-    .execute(params![batch_id, process_id, has_window, cpu_percent, rss_bytes, reason_id])?;
+    .execute(params![
+        batch_id,
+        process_id,
+        sample.has_window,
+        sample.cpu_percent,
+        sample.rss_bytes,
+        reason_id,
+        sample.process_count
+    ])?;
     Ok(())
 }
 pub fn mark_session_ended(
@@ -574,7 +617,7 @@ fn load_process_samples_from_table(
     let start_at_utc = start_at_utc.unwrap_or("");
     let end_at_utc = end_at_utc.unwrap_or("9999-12-31T23:59:59Z");
     let sql = format!(
-        "SELECT timestamp_utc, process_name, pid, exe_path, parent_pid, has_window, cpu_percent, rss_bytes, sample_reason, {app_group_key}, {app_group_label}
+        "SELECT timestamp_utc, process_name, pid, exe_path, parent_pid, has_window, cpu_percent, rss_bytes, sample_reason, {app_group_key}, {app_group_label}, {process_count}
          FROM {table}
          WHERE session_id = ?1
            AND timestamp_utc >= ?2
@@ -590,6 +633,11 @@ fn load_process_samples_from_table(
             "app_group_label"
         } else {
             "NULL AS app_group_label"
+        },
+        process_count = if column_exists(conn, table, "process_count")? {
+            "process_count"
+        } else {
+            "NULL AS process_count"
         }
     );
     let mut statement = conn.prepare(&sql)?;
@@ -607,6 +655,7 @@ fn load_process_samples_from_table(
                 sample_reason: row.get(8)?,
                 app_group_key: row.get(9)?,
                 app_group_label: row.get(10)?,
+                process_count: row.get(11)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -620,14 +669,4 @@ fn table_exists(conn: &Connection, table: &str) -> anyhow::Result<bool> {
         [table],
         |row| row.get(0),
     )?)
-}
-
-fn column_exists(conn: &Connection, table: &str, column: &str) -> anyhow::Result<bool> {
-    let pragma = format!("PRAGMA table_info({table})");
-    let mut statement = conn.prepare(&pragma)?;
-    let columns = statement
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-
-    Ok(columns.iter().any(|existing| existing == column))
 }

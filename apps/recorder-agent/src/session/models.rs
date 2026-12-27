@@ -70,6 +70,20 @@ pub struct ReviewAnomalySpan {
     pub start_at_utc: String,
     pub end_at_utc: String,
     pub severity: String,
+    pub start_value: f64,
+    pub peak_value: f64,
+    /// 异常发生时正在使用的软件和窗口标题。
+    pub foreground_app: Option<String>,
+    pub foreground_title: Option<String>,
+}
+
+/// 前台软件及其内部活动，例如浏览器的网页、编辑器的项目。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ForegroundActivity {
+    pub app: String,
+    pub title: String,
+    pub start_at_utc: String,
+    pub end_at_utc: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -79,6 +93,7 @@ pub struct ReviewWindow {
     pub metric_series: Vec<ReviewMetricSeries>,
     pub metric_summaries: Vec<ReviewMetricSummary>,
     pub markers: Vec<ReviewMarker>,
+    pub foreground_activity: Vec<ForegroundActivity>,
     pub anomaly_spans: Vec<ReviewAnomalySpan>,
 }
 
@@ -192,6 +207,9 @@ pub struct PersistedProcessSample {
     pub app_group_key: Option<String>,
     #[serde(skip_serializing, skip_deserializing, default)]
     pub app_group_label: Option<String>,
+    /// 按软件合计的进程数；为空表示旧录制中的单个进程样本。
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub process_count: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

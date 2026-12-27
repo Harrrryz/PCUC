@@ -9,7 +9,7 @@ use crate::support::logging::{log_info, log_warn};
 const INIT_MIGRATION: &str = include_str!("../migrations/0001_init.sql");
 const COMPACT_SAMPLES_MIGRATION: &str = include_str!("../migrations/0002_compact_samples.sql");
 const COPY_LEGACY_SAMPLES: &str = include_str!("../migrations/0002_copy_legacy_samples.sql");
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 const LEGACY_SAMPLE_TABLES: [&str; 4] =
     ["telemetry", "process_samples", "metric_samples", "process_resource_samples"];
 
@@ -48,6 +48,13 @@ fn create_current_schema(conn: &Connection) -> anyhow::Result<()> {
     conn.execute_batch(INIT_MIGRATION)?;
     ensure_session_columns(conn)?;
     conn.execute_batch(COMPACT_SAMPLES_MIGRATION)?;
+    if !column_exists(conn, "process_values", "process_count")? {
+        // 版本 2 的记录是单个进程，新增列保持为空；视图需要重建才能包含新列。
+        conn.execute_batch(
+            "ALTER TABLE process_values ADD COLUMN process_count INTEGER; DROP VIEW process_samples;",
+        )?;
+        conn.execute_batch(COMPACT_SAMPLES_MIGRATION)?;
+    }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(())
 }
@@ -328,21 +335,19 @@ fn migrate_legacy_process_samples_table(conn: &Connection) -> anyhow::Result<()>
 }
 
 fn ensure_column(conn: &Connection, table: &str, column: &str, definition: &str) -> anyhow::Result<()> {
-    let pragma = format!("PRAGMA table_info({table})");
-    let mut statement = conn.prepare(&pragma)?;
-    let columns = statement
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-
-    if columns.iter().any(|existing| existing == column) {
-        return Ok(());
+    if !column_exists(conn, table, column)? {
+        conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {definition}"), [])?;
     }
-
-    let alter = format!("ALTER TABLE {table} ADD COLUMN {definition}");
-    conn.execute(&alter, [])?;
     Ok(())
 }
 
+pub fn column_exists(conn: &Connection, table: &str, column: &str) -> anyhow::Result<bool> {
+    let mut statement = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let columns = statement
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(columns.iter().any(|existing| existing == column))
+}
 fn table_exists(conn: &Connection, table: &str) -> anyhow::Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",

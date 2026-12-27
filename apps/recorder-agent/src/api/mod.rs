@@ -3,19 +3,20 @@ use std::path::PathBuf;
 use axum::{
     extract::{Path, Query, Request, State},
     http::{
-        header::{CONTENT_TYPE, HOST},
+        header::{CONTENT_TYPE, HOST, ORIGIN},
         HeaderValue,
         Method,
         StatusCode,
     },
     middleware::{self, Next},
     response::Response,
-    routing::{delete, get},
+    routing::{delete, get, post},
     Json,
     Router,
 };
 use serde::Deserialize;
 use serde_json::json;
+use tokio::sync::mpsc;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::{
@@ -52,10 +53,22 @@ use crate::{
 struct AppState {
     db_path: PathBuf,
     runtime_status: SharedRecorderRuntimeStatus,
+    shutdown_tx: Option<mpsc::Sender<()>>,
 }
 
 async fn health() -> Json<serde_json::Value> {
     Json(json!({ "status": "ok" }))
+}
+
+/// 正常结束录制，供没有共享控制台的停止脚本使用。
+async fn shutdown(State(state): State<AppState>) -> StatusCode {
+    match state.shutdown_tx {
+        Some(shutdown_tx) => {
+            let _ = shutdown_tx.try_send(());
+            StatusCode::ACCEPTED
+        }
+        None => StatusCode::NOT_FOUND,
+    }
 }
 
 async fn status(State(state): State<AppState>) -> Json<RecorderRuntimeStatus> {
@@ -302,8 +315,11 @@ fn is_local_host(authority: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "tauri.localhost")
 }
 
-/// 拒绝用其他域名访问本机接口的请求，防止 DNS 重绑定绕过跨域限制。
+/// 拒绝其他网站发起的请求，以及用其他域名访问本机接口的 DNS 重绑定请求。
 async fn require_local_host(request: Request, next: Next) -> Result<Response, StatusCode> {
+    if request.headers().get(ORIGIN).is_some_and(|origin| !is_local_origin(origin)) {
+        return Err(StatusCode::FORBIDDEN);
+    }
     match request.headers().get(HOST).map(HeaderValue::to_str) {
         None => Ok(next.run(request).await),
         Some(Ok(host)) if is_local_host(host) => Ok(next.run(request).await),
@@ -312,9 +328,18 @@ async fn require_local_host(request: Request, next: Next) -> Result<Response, St
 }
 
 pub fn build_router(db_path: PathBuf, runtime_status: SharedRecorderRuntimeStatus) -> Router {
+    build_router_with_shutdown(db_path, runtime_status, None)
+}
+
+pub fn build_router_with_shutdown(
+    db_path: PathBuf,
+    runtime_status: SharedRecorderRuntimeStatus,
+    shutdown_tx: Option<mpsc::Sender<()>>,
+) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/status", get(status))
+        .route("/shutdown", post(shutdown))
         .route("/sessions", get(sessions))
         .route("/sessions/:session_id", delete(remove_session))
         .route(
@@ -337,5 +362,5 @@ pub fn build_router(db_path: PathBuf, runtime_status: SharedRecorderRuntimeStatu
                 .allow_headers([CONTENT_TYPE]),
         )
         .layer(middleware::from_fn(require_local_host))
-        .with_state(AppState { db_path, runtime_status })
+        .with_state(AppState { db_path, runtime_status, shutdown_tx })
 }

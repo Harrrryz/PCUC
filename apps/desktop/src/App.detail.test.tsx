@@ -231,7 +231,7 @@ function stubReviewFetch(
   failure?: ReviewRouteFailure,
 ) {
   const fetchMock = vi.fn().mockImplementation((input: string) => {
-      const url = new URL(input, "http://127.0.0.1:8787");
+      const url = new URL(input, "http://127.0.0.1:18787");
       const payload = buildReviewPayload(
         session,
         timeline,
@@ -583,7 +583,7 @@ describe("App 会话详情", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((input: string) => {
-        const url = new URL(input, "http://127.0.0.1:8787");
+        const url = new URL(input, "http://127.0.0.1:18787");
 
         if (url.pathname === "/status") {
           return Promise.resolve(
@@ -782,7 +782,7 @@ describe("App 会话详情", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((input: string) => {
-        const url = new URL(input, "http://127.0.0.1:8787");
+        const url = new URL(input, "http://127.0.0.1:18787");
 
         if (url.pathname === "/status") {
           return Promise.resolve(

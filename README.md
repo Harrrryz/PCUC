@@ -135,6 +135,8 @@ Environment assumptions:
 - Repeated text is stored once and referenced by id. Databases from older versions are upgraded on first start, after a full copy is saved next to them as `<name>.v1-backup`.
 - `GET /sessions/:id/review-window` returns at most 600 points per series and keeps peaks. Use `max_points` and `metrics=cpu.package.temp,cpu.core.*` to adjust it.
 - `DELETE /sessions/:id` removes a finished session. `start-phase2-recorder.ps1 -RetainDays 30` also removes sessions older than 30 days at startup; nothing is removed by default.
+- `start-phase2-recorder.ps1 -Serve` only serves existing recordings on `http://127.0.0.1:18787`. It records nothing and needs no administrator rights.
+- Over SSH, use `start-phase2-recorder.ps1 -Desktop` so the recorder runs in the logged-on desktop session and can see windows. Stop it with `stop-phase2-recorder.ps1`.
 - The API only answers pages served from this machine.
 - `scripts/windows/build-release.ps1` creates a standalone build that needs neither Rust nor the .NET SDK.
 

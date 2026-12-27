@@ -2,10 +2,11 @@ use axum::{
     body::{to_bytes, Body},
     http::{header, Request},
 };
-use recorder_agent::api::build_router;
+use recorder_agent::api::{build_router, build_router_with_shutdown};
 use recorder_agent::app::runtime_status::RecorderRuntimeStatus;
 use recorder_agent::config::AppConfig;
 use recorder_agent::db::open_database;
+use recorder_agent::events::window_watcher::has_interactive_desktop;
 use recorder_agent::session::storage::{
     insert_event,
     insert_process_sample,
@@ -2162,12 +2163,37 @@ async fn status_endpoint_returns_sampling_config_runtime_truth_and_data_source_s
     );
     assert_eq!(
         payload["runtime"]["foreground_window_support"],
-        if cfg!(windows) { "native" } else { "degraded" }
+        if has_interactive_desktop() { "native" } else { "degraded" }
     );
     assert_eq!(payload["data_sources"]["process_events"], "healthy");
     assert_eq!(
         payload["data_sources"]["foreground_window"],
-        if cfg!(windows) { "healthy" } else { "degraded" }
+        if has_interactive_desktop() { "healthy" } else { "degraded" }
     );
     assert_eq!(payload["data_sources"]["hardware_probe"], "unknown");
+}
+
+#[tokio::test]
+async fn shutdown_is_limited_to_local_callers() {
+    let file = NamedTempFile::new().unwrap();
+    let config = AppConfig::from_args(["recorder-agent", "--serve"]);
+    let status = Arc::new(RwLock::new(RecorderRuntimeStatus::from_config(&config)));
+    assert_eq!(status.read().await.data_sources.process_events, "disabled");
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::mpsc::channel(1);
+    let app = build_router_with_shutdown(file.path().to_path_buf(), status, Some(shutdown_tx));
+    let request = |origin: Option<&str>| {
+        let builder = Request::builder().method("POST").uri("/shutdown");
+        let builder = match origin {
+            Some(origin) => builder.header(header::ORIGIN, origin),
+            None => builder,
+        };
+        builder.body(Body::empty()).unwrap()
+    };
+
+    let foreign = app.clone().oneshot(request(Some("https://example.com"))).await.unwrap();
+    assert_eq!(foreign.status(), 403);
+    assert!(shutdown_rx.try_recv().is_err());
+
+    assert_eq!(app.oneshot(request(None)).await.unwrap().status(), 202);
+    assert!(shutdown_rx.try_recv().is_ok());
 }

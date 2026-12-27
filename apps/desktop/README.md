@@ -64,6 +64,6 @@ bun run tauri dev
 
 说明：
 
-- 当前前端默认直连 `http://127.0.0.1:8787`
+- 当前前端默认直连 `http://127.0.0.1:18787`
 - 如需改成本地 recorder 其他地址，可设置 `VITE_RECORDER_BASE_URL`
 - Linux 开发宿主若缺少 `pkg-config`、`webkit2gtk` / `rsvg2`，Tauri 壳层可能无法本机启动；这不影响前端测试与构建

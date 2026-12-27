@@ -4,13 +4,14 @@ use pcuc_contracts::{EventRecord, EventType, SessionSummary};
 
 use crate::session::models::{
     AnalysisAnomalyCandidate, AnalysisBundle, AnalysisEvidenceRef, AnalysisMetricSummary,
-    AppLane, AppLaneCollection, AppLaneSegment, PersistedProcessSample,
+    AppLane, AppLaneCollection, AppLaneSegment, ForegroundActivity, PersistedProcessSample,
     PersistedTelemetrySample,
     RankingEntry, RankingGroup, RankingPanel, ReviewAnomalySpan, ReviewMarker, ReviewMetricPoint,
     ReviewMetricSeries, ReviewMetricSummary, ReviewOverview, ReviewTimeBounds, ReviewWindow,
     SessionTimeline,
 };
 
+use crate::events::foreground_tracker::normalize_window_title;
 use crate::session::metric_series::MetricSeriesSet;
 use crate::session::tuning::parse_core_key;
 
@@ -26,6 +27,7 @@ const MINIMAP_PREFERRED_KEYS: [&str; 5] = [
 const PROCESS_APPEARED_IN_SNAPSHOT_DETAILS: &str = "process appeared in snapshot";
 const PROCESS_DISAPPEARED_FROM_SNAPSHOT_DETAILS: &str = "process disappeared from snapshot";
 const RANKING_TOP_N: usize = 5;
+const MIN_FOCUS_DURATION_MS: i64 = 1_000;
 const CURRENT_CPU_SAMPLE_MAX_AGE_MS: i64 = 15_000;
 pub const CPU_TEMPERATURE_KEYS: [&str; 2] = ["cpu.package.temp", "raw.temperature.core_(tctl_tdie)"];
 // Ryzen 待机时也会有数度的瞬时波动，短时间内升幅达到阈值才视为异常。
@@ -104,6 +106,7 @@ pub fn assemble_review_window(
         .iter()
         .find_map(|key| metrics.find(key))
         .map(|series| metrics.to_review_series(series, usize::MAX));
+    let foreground_activity = build_foreground_activity(&timeline.events, &bounds);
 
     ReviewWindow {
         session_id: timeline.session_id.clone(),
@@ -113,7 +116,12 @@ pub fn assemble_review_window(
             .map(|series| metrics.to_review_series(series, max_points))
             .collect(),
         markers: build_review_markers(timeline, &bounds),
-        anomaly_spans: build_anomaly_spans(temperature_series.as_slice(), &metric_summaries),
+        anomaly_spans: build_anomaly_spans(
+            temperature_series.as_slice(),
+            &metric_summaries,
+            &foreground_activity,
+        ),
+        foreground_activity,
         metric_summaries,
         bounds,
     }
@@ -138,7 +146,9 @@ pub fn build_review_window(
     let metric_series = build_metric_series(&timeline.telemetry, &bounds);
     let metric_summaries = build_metric_summaries(&metric_series);
     let markers = build_review_markers(timeline, &bounds);
-    let anomaly_spans = build_anomaly_spans(&metric_series, &metric_summaries);
+    let foreground_activity = build_foreground_activity(&timeline.events, &bounds);
+    let anomaly_spans =
+        build_anomaly_spans(&metric_series, &metric_summaries, &foreground_activity);
 
     ReviewWindow {
         session_id: timeline.session_id.clone(),
@@ -146,6 +156,7 @@ pub fn build_review_window(
         metric_series,
         metric_summaries,
         markers,
+        foreground_activity,
         anomaly_spans,
     }
 }
@@ -243,14 +254,10 @@ pub fn build_app_lane_collection(
 
     let mut focus_lanes = BTreeMap::<String, AppLane>::new();
     let mut focus_app_like_hints = BTreeMap::<String, Option<bool>>::new();
-    let focus_events = timeline
-        .events
-        .iter()
-        .filter_map(|event| {
-            if event.event_type != EventType::ForegroundWindowChanged {
-                return None;
-            }
-
+    let focus_events = visible_focus_indexes(&timeline.events)
+        .into_iter()
+        .filter_map(|index| {
+            let event = &timeline.events[index];
             let label = focus_display_label(event)?;
             let is_app_like = if is_placeholder_foreground_process_name(&event.process_name) {
                 None
@@ -316,7 +323,7 @@ pub fn build_ranking_panel(
 ) -> RankingPanel {
     let bounds = resolve_range(session, timeline, requested_range);
     let window = build_review_window(session, timeline, requested_range);
-    let thermal_entry = build_thermal_ranking_entry(&window);
+    let thermal_entries = build_thermal_entries(&window, process_samples);
     let latest_rankable_samples =
         build_latest_rankable_samples(&timeline.events, process_samples, &bounds);
     let fresh_cpu_samples = select_fresh_cpu_samples(&latest_rankable_samples);
@@ -356,13 +363,13 @@ pub fn build_ranking_panel(
             RankingGroup {
                 id: "thermal".to_string(),
                 title: "温度关联候选".to_string(),
-                status: if thermal_entry.is_some() {
+                status: if !thermal_entries.is_empty() {
                     "available".to_string()
                 } else {
                     "insufficient_data".to_string()
                 },
                 empty_state: "当前窗口内没有足够的温度异常证据。".to_string(),
-                entries: thermal_entry.into_iter().collect(),
+                entries: thermal_entries,
             },
             RankingGroup {
                 id: "frequency".to_string(),
@@ -595,6 +602,7 @@ fn summarize_values(
 }
 fn build_review_markers(timeline: &SessionTimeline, bounds: &ReviewTimeBounds) -> Vec<ReviewMarker> {
     let focused_process_instances = build_real_focus_process_instances(&timeline.events);
+    let visible_focus = visible_focus_indexes(&timeline.events);
     let focused_process_names = focused_process_instances
         .iter()
         .map(|(process_name, _)| process_name.clone())
@@ -656,6 +664,9 @@ fn build_review_markers(timeline: &SessionTimeline, bounds: &ReviewTimeBounds) -
                 EventType::ProcessStarted => ("start", format!("{} 启动", event.process_name)),
                 EventType::ProcessExited => ("stop", format!("{} 退出", event.process_name)),
                 EventType::ForegroundWindowChanged => {
+                    if visible_focus.binary_search(&index).is_err() {
+                        return None;
+                    }
                     let Some(label) = focus_display_label(event) else {
                         return None;
                     };
@@ -720,6 +731,81 @@ fn build_initial_snapshot_start_aggregates(
     }
 
     aggregates
+}
+
+/// 时间轴上值得显示的前台切换：合并连续相同的软件，并去掉桌面、任务切换和一闪而过的窗口。
+fn visible_focus_indexes(events: &[EventRecord]) -> Vec<usize> {
+    let mut switches = Vec::<(usize, Option<String>)>::new();
+    for (index, event) in events.iter().enumerate() {
+        if event.event_type != EventType::ForegroundWindowChanged {
+            continue;
+        }
+        let label = focus_display_label(event);
+        if switches.last().map_or(true, |(_, previous)| *previous != label) {
+            switches.push((index, label));
+        }
+    }
+
+    let mut visible = Vec::<(usize, &String)>::new();
+    for (position, (index, label)) in switches.iter().enumerate() {
+        let Some(label) = label else {
+            continue;
+        };
+        let is_transient = switches.get(position + 1).is_some_and(|(next, _)| {
+            distance_ms(&events[*index].timestamp_utc, &events[*next].timestamp_utc) < MIN_FOCUS_DURATION_MS
+        });
+        if !is_transient && visible.last().map_or(true, |(_, previous)| *previous != label) {
+            visible.push((*index, label));
+        }
+    }
+    visible.into_iter().map(|(index, _)| index).collect()
+}
+
+/// 按软件和标题列出前台活动，停留不足 1 秒的不计入。
+fn build_foreground_activity(
+    events: &[EventRecord],
+    bounds: &ReviewTimeBounds,
+) -> Vec<ForegroundActivity> {
+    let focus_events = events
+        .iter()
+        .filter(|event| event.event_type == EventType::ForegroundWindowChanged)
+        .collect::<Vec<_>>();
+    let mut activities = Vec::<ForegroundActivity>::new();
+    for (index, event) in focus_events.iter().enumerate() {
+        let Some(app) = focus_display_label(event) else {
+            continue;
+        };
+        let end_at_utc = focus_events
+            .get(index + 1)
+            .map_or(&bounds.end_at_utc, |next| &next.timestamp_utc);
+        let title = normalize_window_title(&event.details);
+        if let Some(previous) = activities.last_mut() {
+            if previous.app == app && previous.title == title && previous.end_at_utc == event.timestamp_utc {
+                previous.end_at_utc = end_at_utc.clone();
+                continue;
+            }
+        }
+        activities.push(ForegroundActivity {
+            app,
+            title: title.to_string(),
+            start_at_utc: event.timestamp_utc.clone(),
+            end_at_utc: end_at_utc.clone(),
+        });
+    }
+
+    activities
+        .into_iter()
+        .filter(|activity| {
+            activity.end_at_utc >= bounds.start_at_utc
+                && activity.start_at_utc <= bounds.end_at_utc
+                && distance_ms(&activity.start_at_utc, &activity.end_at_utc) >= MIN_FOCUS_DURATION_MS
+        })
+        .map(|activity| ForegroundActivity {
+            start_at_utc: activity.start_at_utc.max(bounds.start_at_utc.clone()),
+            end_at_utc: activity.end_at_utc.min(bounds.end_at_utc.clone()),
+            ..activity
+        })
+        .collect()
 }
 
 fn build_real_focus_process_instances(events: &[EventRecord]) -> BTreeSet<(String, u32)> {
@@ -794,6 +880,7 @@ fn initial_snapshot_start_details(count: usize) -> String {
 fn build_anomaly_spans(
     metric_series: &[ReviewMetricSeries],
     metric_summaries: &[ReviewMetricSummary],
+    foreground_activity: &[ForegroundActivity],
 ) -> Vec<ReviewAnomalySpan> {
     let Some((series, temperature_summary)) = CPU_TEMPERATURE_KEYS.iter().find_map(|key| {
         let series = metric_series.iter().find(|series| series.key == *key)?;
@@ -803,35 +890,137 @@ fn build_anomaly_spans(
         return vec![];
     };
 
-    let mut strongest_rise: Option<(&ReviewMetricPoint, &ReviewMetricPoint, f64)> = None;
-    for (index, start) in series.points.iter().enumerate() {
-        for end in series.points[index + 1..].iter().take_while(|end| {
-            distance_ms(&start.timestamp_utc, &end.timestamp_utc) <= TEMPERATURE_RISE_WINDOW_MS
-        }) {
-            let delta = end.value - start.value;
-            if delta >= TEMPERATURE_RISE_THRESHOLD_C
-                && strongest_rise.map_or(true, |(_, _, strongest)| delta > strongest)
-            {
-                strongest_rise = Some((start, end, delta));
+    find_temperature_rises(&series.points)
+        .into_iter()
+        .map(|(start, peak)| {
+            let foreground = foreground_activity.iter().rev().find(|activity| {
+                activity.start_at_utc <= peak.timestamp_utc && activity.end_at_utc >= start.timestamp_utc
+            });
+            ReviewAnomalySpan {
+                id: format!("{}-{}", temperature_summary.key, start.timestamp_utc),
+                label: format!("{} 抬升", temperature_summary.display_label),
+                start_at_utc: start.timestamp_utc.clone(),
+                end_at_utc: peak.timestamp_utc.clone(),
+                severity: "warning".to_string(),
+                start_value: start.value,
+                peak_value: peak.value,
+                foreground_app: foreground.map(|activity| activity.app.clone()),
+                foreground_title: foreground.map(|activity| activity.title.clone()),
             }
-        }
-    }
-
-    let Some((start, end, _)) = strongest_rise else {
-        return vec![];
-    };
-
-    vec![ReviewAnomalySpan {
-        id: format!("{}-{}", temperature_summary.key, start.timestamp_utc),
-        label: format!("{} 抬升", temperature_summary.display_label),
-        start_at_utc: start.timestamp_utc.clone(),
-        end_at_utc: end.timestamp_utc.clone(),
-        severity: "warning".to_string(),
-    }]
+        })
+        .collect()
 }
 
-fn build_thermal_ranking_entry(window: &ReviewWindow) -> Option<RankingEntry> {
-    let anomaly = window.anomaly_spans.first()?;
+/// 按时间顺序找出每次快速升温的起点和峰值；间隔很短的升温属于同一次负载，合并为一段。
+fn find_temperature_rises(points: &[ReviewMetricPoint]) -> Vec<(&ReviewMetricPoint, &ReviewMetricPoint)> {
+    let highest_within_window = |from: usize| {
+        (from..points.len())
+            .take_while(|index| {
+                distance_ms(&points[from].timestamp_utc, &points[*index].timestamp_utc)
+                    <= TEMPERATURE_RISE_WINDOW_MS
+            })
+            .reduce(|best, index| if points[index].value > points[best].value { index } else { best })
+            .unwrap_or(from)
+    };
+
+    let mut rises = Vec::<(usize, usize)>::new();
+    let mut index = 0;
+    while index < points.len() {
+        let mut peak = highest_within_window(index);
+        if points[peak].value - points[index].value < TEMPERATURE_RISE_THRESHOLD_C {
+            index += 1;
+            continue;
+        }
+
+        // 起点取升温前的最低点，峰值沿着持续升温继续向后找。
+        let start = (index..peak)
+            .reduce(|lowest, next| if points[next].value <= points[lowest].value { next } else { lowest })
+            .unwrap_or(index);
+        loop {
+            let next = highest_within_window(peak);
+            if next == peak {
+                break;
+            }
+            peak = next;
+        }
+
+        match rises.last_mut() {
+            Some((_, previous_peak))
+                if distance_ms(&points[*previous_peak].timestamp_utc, &points[start].timestamp_utc)
+                    <= TEMPERATURE_RISE_WINDOW_MS =>
+            {
+                if points[peak].value > points[*previous_peak].value {
+                    *previous_peak = peak;
+                }
+            }
+            _ => rises.push((start, peak)),
+        }
+        index = peak + 1;
+    }
+
+    rises.into_iter().map(|(start, peak)| (&points[start], &points[peak])).collect()
+}
+/// 每次升温各给出一个最可能的软件，升幅大的排在前面。
+fn build_thermal_entries(
+    window: &ReviewWindow,
+    process_samples: &[PersistedProcessSample],
+) -> Vec<RankingEntry> {
+    let mut anomalies = window.anomaly_spans.iter().collect::<Vec<_>>();
+    anomalies.sort_by(|left, right| {
+        (right.peak_value - right.start_value).total_cmp(&(left.peak_value - left.start_value))
+    });
+    anomalies
+        .into_iter()
+        .filter_map(|anomaly| {
+            build_busiest_app_during_anomaly(anomaly, process_samples)
+                .or_else(|| build_thermal_ranking_entry(window, anomaly))
+        })
+        .take(RANKING_TOP_N)
+        .collect()
+}
+
+/// 升温期间 CPU 占用最高的软件，并附上当时的前台活动。
+fn build_busiest_app_during_anomaly(
+    anomaly: &ReviewAnomalySpan,
+    process_samples: &[PersistedProcessSample],
+) -> Option<RankingEntry> {
+    let mut polls = BTreeSet::new();
+    let mut totals = BTreeMap::<String, (String, f64)>::new();
+    for sample in process_samples.iter().filter(|sample| {
+        sample.process_count.is_some()
+            && sample.timestamp_utc >= anomaly.start_at_utc
+            && sample.timestamp_utc <= anomaly.end_at_utc
+    }) {
+        polls.insert(sample.timestamp_utc.as_str());
+        totals
+            .entry(ranking_group_key(sample))
+            .or_insert_with(|| (ranking_group_label(sample), 0.0))
+            .1 += sample.cpu_percent;
+    }
+
+    let (group_key, (label, total)) =
+        totals.into_iter().max_by(|left, right| left.1 .1.total_cmp(&right.1 .1))?;
+    let cpu_percent = normalize_cpu_percent(total / polls.len() as f64, logical_processor_count());
+    let foreground = match (&anomaly.foreground_app, &anomaly.foreground_title) {
+        (Some(app), Some(title)) if !title.is_empty() && title != app => format!("当时正在使用 {app}：{title}"),
+        (Some(app), _) => format!("当时正在使用 {app}"),
+        _ => "当时没有前台窗口信息".to_string(),
+    };
+    Some(RankingEntry {
+        id: format!("thermal-{group_key}-{}", anomaly.start_at_utc),
+        label,
+        value_label: format!("{cpu_percent:.1} %"),
+        reason: format!(
+            "温度从 {:.0}°C 升到 {:.0}°C，期间 CPU 平均占用最高。{foreground}。",
+            anomaly.start_value, anomaly.peak_value
+        ),
+    })
+}
+
+fn build_thermal_ranking_entry(
+    window: &ReviewWindow,
+    anomaly: &ReviewAnomalySpan,
+) -> Option<RankingEntry> {
     let candidate = window
         .markers
         .iter()
@@ -839,7 +1028,7 @@ fn build_thermal_ranking_entry(window: &ReviewWindow) -> Option<RankingEntry> {
         .min_by_key(|marker| distance_ms(&marker.timestamp_utc, &anomaly.start_at_utc))?;
 
     Some(RankingEntry {
-        id: format!("thermal-{}", candidate.id),
+        id: format!("thermal-{}-{}", candidate.id, anomaly.start_at_utc),
         label: candidate.process_name.clone(),
         value_label: anomaly.label.clone(),
         reason: "该进程事件最接近当前窗口内的温度抬升区间。".to_string(),
@@ -858,7 +1047,19 @@ fn build_latest_rankable_samples(
         })
         .cloned()
         .collect::<Vec<_>>();
-    let latest_samples = select_latest_samples(&bounded_samples, &bounds.end_at_utc);
+    let mut latest_samples = select_latest_samples(&bounded_samples, &bounds.end_at_utc);
+    // 合计样本每次都重新排名，过期说明已不在前列；旧录制的单进程样本保持原有规则。
+    let last_app_sample_at_utc = latest_samples
+        .iter()
+        .filter(|sample| sample.process_count.is_some())
+        .map(|sample| sample.timestamp_utc.clone())
+        .max();
+    latest_samples.retain(|sample| {
+        sample.process_count.is_none()
+            || last_app_sample_at_utc.as_ref().is_some_and(|latest| {
+                distance_ms(&sample.timestamp_utc, latest) <= CURRENT_CPU_SAMPLE_MAX_AGE_MS
+            })
+    });
     filter_samples_still_alive_at_window_end(events, latest_samples, &bounds.end_at_utc)
 }
 
@@ -887,6 +1088,7 @@ fn build_rankable_process_groups(
     let preferred_group_labels = build_preferred_group_labels(label_samples);
 
     for sample in aggregate_samples {
+        let instance_count = sample.process_count.map_or(1, |count| count as usize);
         let group_key = ranking_group_key(sample);
         let group_label = preferred_group_labels
             .get(&group_key)
@@ -897,14 +1099,14 @@ fn build_rankable_process_groups(
             .and_modify(|group| {
                 group.total_cpu_percent += sample.cpu_percent;
                 group.total_rss_bytes = group.total_rss_bytes.saturating_add(sample.rss_bytes);
-                group.instance_count += 1;
+                group.instance_count += instance_count;
             })
             .or_insert_with(|| RankingProcessGroup {
                 group_key,
                 group_label,
                 total_cpu_percent: sample.cpu_percent,
                 total_rss_bytes: sample.rss_bytes,
-                instance_count: 1,
+                instance_count,
             });
     }
 
@@ -963,13 +1165,17 @@ fn select_latest_samples(
     process_samples: &[PersistedProcessSample],
     end_at_utc: &str,
 ) -> Vec<PersistedProcessSample> {
-    let mut latest_samples = BTreeMap::<(String, u32), PersistedProcessSample>::new();
+    let mut latest_samples = BTreeMap::<(String, String, u32), PersistedProcessSample>::new();
 
     for sample in process_samples
         .iter()
         .filter(|sample| sample.timestamp_utc.as_str() <= end_at_utc)
     {
-        let key = (sample.process_name.clone(), sample.pid);
+        // 合计样本的代表进程可能变化，按软件去重，避免重复计算。
+        let key = match sample.process_count {
+            Some(_) => (ranking_group_key(sample), sample.process_name.clone(), 0),
+            None => (String::new(), sample.process_name.clone(), sample.pid),
+        };
         latest_samples
             .entry(key)
             .and_modify(|current| {
@@ -1247,12 +1453,21 @@ fn is_placeholder_foreground_process_name(process_name: &str) -> bool {
     process_name.trim().eq_ignore_ascii_case("foreground-window")
 }
 
+fn is_shell_surface_process_name(process_name: &str) -> bool {
+    ["SearchHost.exe", "StartMenuExperienceHost.exe", "ShellExperienceHost.exe"]
+        .iter()
+        .any(|name| process_name.trim().eq_ignore_ascii_case(name))
+}
+
 fn is_shell_host_process_name(process_name: &str) -> bool {
     process_name.trim().eq_ignore_ascii_case("explorer.exe")
 }
 
 fn focus_display_label(event: &EventRecord) -> Option<String> {
-    let details = event.details.trim();
+    let details = normalize_window_title(&event.details);
+    if is_shell_surface_process_name(&event.process_name) {
+        return None;
+    }
     if is_shell_overlay_focus_label(details) {
         return None;
     }
@@ -1297,6 +1512,7 @@ fn is_shell_overlay_focus_label(label: &str) -> bool {
     normalized == "任务切换"
         || normalized == "taskswitching"
         || normalized == "alttab"
+        || normalized == "programmanager"
         || normalized == "系统托盘溢出窗口"
 }
 
@@ -1441,17 +1657,32 @@ fn humanize_metric_word(word: &str) -> String {
 }
 
 pub fn normalize_metric_unit(metric_key: &str, unit: &str) -> String {
+    if unit == "Percent" {
+        return "%".to_string();
+    }
     if unit != "Unknown" {
         return unit.to_string();
     }
-
-    if metric_key.starts_with("raw.temperature.") || metric_key == "gpu.core.temp" {
+    if metric_key == "gpu.core.temp" {
         return "C".to_string();
     }
 
-    if metric_key.contains("memory") {
-        return "GiB".to_string();
+    // 旧录制没有保存单位，按 LibreHardwareMonitor 的传感器类型补全。
+    let sensor_type = metric_key.strip_prefix("raw.").and_then(|key| key.split('.').next());
+    match sensor_type {
+        Some("temperature") => "C",
+        Some("load" | "control" | "level") => "%",
+        Some("clock") => "MHz",
+        Some("voltage") => "V",
+        Some("current") => "A",
+        Some("power") => "W",
+        Some("fan") => "RPM",
+        Some("data") => "GiB",
+        Some("smalldata") => "MiB",
+        Some("throughput") => "B/s",
+        Some("timing") => "ns",
+        Some("factor") => "x",
+        _ => unit,
     }
-
-    unit.to_string()
+    .to_string()
 }

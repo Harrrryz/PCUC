@@ -24,6 +24,17 @@ public static class MetricKeyNormalizer
         return sensorType switch
         {
             "Temperature" => "C",
+            "Load" or "Control" or "Level" => "Percent",
+            "Clock" => "MHz",
+            "Voltage" => "V",
+            "Current" => "A",
+            "Power" => "W",
+            "Fan" => "RPM",
+            "Data" => "GiB",
+            "SmallData" => "MiB",
+            "Throughput" => "B/s",
+            "Timing" => "ns",
+            "Factor" => "x",
             _ => "Unknown",
         };
     }

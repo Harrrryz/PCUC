@@ -12,6 +12,8 @@ fn default_probe_command() -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppMode {
     Record,
+    /// 只提供读取接口，不录制。
+    Serve,
     ExportSessionJson { session_id: String },
 }
 
@@ -45,7 +47,7 @@ impl AppConfig {
             poll_interval_ms: 500,
             print_events: false,
             db_path: "pcuc-phase0.db".into(),
-            api_port: 8787,
+            api_port: 18787,
             enable_probe: true,
             probe_command: default_probe_command(),
             probe_interval_ms: 1000,
@@ -60,6 +62,7 @@ impl AppConfig {
             match arg.as_str() {
                 "--print-events" => config.print_events = true,
                 "--no-probe" => config.enable_probe = false,
+                "--serve" => config.mode = AppMode::Serve,
                 "--export-session-json" => {
                     if let Some(value) = args.next() {
                         config.mode = AppMode::ExportSessionJson { session_id: value };

@@ -673,3 +673,25 @@ fn deletes_only_the_requested_session() {
     assert_eq!(processes, 1);
     assert!(!delete_session(&conn, "old").unwrap());
 }
+
+#[test]
+fn upgrades_version_2_databases_in_place() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("v2.db");
+    let conn = open_database(&path).unwrap();
+    insert_session(&conn, "s", "2026-04-16T20:00:00Z").unwrap();
+    insert_process_sample(&conn, "s", "2026-04-16T20:00:01Z", "a.exe", 1, None, None, None, 1.0, 1, "top_cpu").unwrap();
+    conn.execute_batch(
+        "DROP VIEW process_samples;
+         ALTER TABLE process_values DROP COLUMN process_count;
+         CREATE VIEW process_samples AS SELECT process_id AS id FROM process_values;
+         PRAGMA user_version = 2;",
+    )
+    .unwrap();
+    drop(conn);
+
+    let samples = load_process_samples(&open_database(&path).unwrap(), "s", None, None).unwrap();
+
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0].process_count, None);
+}

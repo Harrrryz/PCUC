@@ -3,7 +3,10 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 
-use crate::config::AppConfig;
+use crate::{
+    config::{AppConfig, AppMode},
+    events::window_watcher::has_interactive_desktop,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SamplingStatus {
@@ -39,6 +42,9 @@ pub type SharedRecorderRuntimeStatus = Arc<RwLock<RecorderRuntimeStatus>>;
 impl RecorderRuntimeStatus {
     pub fn from_config(config: &AppConfig) -> Self {
         let runtime = RuntimeTruthStatus::detect();
+        if config.mode == AppMode::Serve {
+            return Self::read_only(config, runtime);
+        }
 
         Self {
             sampling: SamplingStatus {
@@ -48,7 +54,7 @@ impl RecorderRuntimeStatus {
             },
             data_sources: DataSourceStatus {
                 process_events: "healthy".into(),
-                foreground_window: if runtime.host_is_windows {
+                foreground_window: if runtime.foreground_window_support == "native" {
                     "healthy".into()
                 } else {
                     "degraded".into()
@@ -58,6 +64,23 @@ impl RecorderRuntimeStatus {
                 } else {
                     "disabled".into()
                 },
+            },
+            runtime,
+        }
+    }
+
+    /// 只看不录模式：没有任何采集在运行。
+    fn read_only(config: &AppConfig, runtime: RuntimeTruthStatus) -> Self {
+        Self {
+            sampling: SamplingStatus {
+                poll_interval_ms: config.poll_interval_ms,
+                probe_enabled: false,
+                probe_interval_ms: None,
+            },
+            data_sources: DataSourceStatus {
+                process_events: "disabled".into(),
+                foreground_window: "disabled".into(),
+                hardware_probe: "disabled".into(),
             },
             runtime,
         }
@@ -80,7 +103,7 @@ impl RuntimeTruthStatus {
             } else {
                 "non-windows-preview".into()
             },
-            foreground_window_support: if host_is_windows {
+            foreground_window_support: if has_interactive_desktop() {
                 "native".into()
             } else {
                 "degraded".into()

@@ -14,14 +14,24 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
-    api::build_router,
+    api::build_router_with_shutdown,
     app::runtime_status::{RecorderRuntimeStatus, SharedRecorderRuntimeStatus},
     config::AppConfig,
     db::open_database,
     events::{
+        foreground_tracker::ForegroundTracker,
         process_diff::diff_processes,
-        process_watcher::{select_process_samples, take_process_snapshot, ProcessSnapshot},
-        window_watcher::{current_foreground_window, ForegroundWindowSnapshot},
+        process_watcher::{
+            select_app_samples,
+            take_process_snapshot,
+            AppIdentityCache,
+            ProcessSnapshot,
+        },
+        window_watcher::{
+            current_foreground_window,
+            has_interactive_desktop,
+            ForegroundWindowSnapshot,
+        },
     },
     hardware::{
         topology::{detect_topology, CpuTopology},
@@ -36,7 +46,7 @@ use crate::{
         models::make_window_event,
         storage::{
             insert_event,
-            insert_process_sample_with_app_group,
+            insert_app_sample,
             delete_sessions_ended_before,
             insert_telemetry_batch,
             insert_session,
@@ -60,16 +70,41 @@ const HARDWARE_ERROR_POLL_INTERVAL: Duration = Duration::from_secs(10);
 /// 严重错误可能在死机重启后才写入日志，因此补录时多看一段时间。
 const CRASH_HARDWARE_ERROR_WINDOW_MINUTES: i64 = 30;
 
+/// 只提供已有录制的读取接口，不采集也不新增录制。
+pub async fn serve_recordings(config: AppConfig) -> anyhow::Result<()> {
+    let db_path = PathBuf::from(&config.db_path);
+    anyhow::ensure!(db_path.is_file(), "找不到数据库 {}", db_path.display());
+    let listener = bind_api(config.api_port).await?;
+    drop(open_database(&db_path)?);
+
+    let (shutdown_tx, mut shutdown_rx) = mpsc::channel(1);
+    let router = build_router_with_shutdown(db_path, new_runtime_status(&config), Some(shutdown_tx));
+    log_info("api", &format!("只看不录：http://127.0.0.1:{}", config.api_port));
+    tokio::select! {
+        result = serve(listener, router) => result?,
+        _ = tokio::signal::ctrl_c() => {}
+        _ = shutdown_rx.recv() => {}
+    }
+    Ok(())
+}
+
+async fn bind_api(port: u16) -> anyhow::Result<TcpListener> {
+    TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port)))
+        .await
+        .with_context(|| format!("端口 {port} 无法使用，可能已被其他程序占用"))
+}
+
 pub async fn run(config: AppConfig) -> anyhow::Result<()> {
     let db_path = PathBuf::from(&config.db_path);
     let runtime_status = new_runtime_status(&config);
-    let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], config.api_port))).await?;
+    let listener = bind_api(config.api_port).await?;
     // 先完成建库和升级再开放接口，避免读到转换中的数据。
     let conn = open_database(&db_path)?;
     let router_db_path = db_path.clone();
-    let router_runtime_status = runtime_status.clone();
+    let (stop_tx, mut stop_rx) = mpsc::channel(1);
+    let router = build_router_with_shutdown(router_db_path, runtime_status.clone(), Some(stop_tx));
     tokio::spawn(async move {
-        if let Err(error) = serve(listener, build_router(router_db_path, router_runtime_status)).await {
+        if let Err(error) = serve(listener, router).await {
             log_error("api", &format!("http server stopped: {error:#}"));
         }
     });
@@ -140,9 +175,14 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
         )?;
     }
 
+    if cfg!(windows) && !has_interactive_desktop() {
+        log_warn("window", "当前会话无法访问桌面（例如通过 SSH 启动），窗口信息不可用；请加 -Desktop 启动");
+    }
+
     let mut system = System::new_all();
     let mut previous = BTreeMap::new();
-    let mut last_foreground_window = None::<ForegroundWindowSnapshot>;
+    let mut app_identities = AppIdentityCache::default();
+    let mut foreground_tracker = ForegroundTracker::default();
 
     // 定时器和 Ctrl+C 监听都放在循环外，避免被探针事件反复重置。
     let poll_interval = Duration::from_millis(config.poll_interval_ms.max(1));
@@ -150,12 +190,17 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
     poll_timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut hardware_errors_rx =
         spawn_hardware_error_watcher(started_at, topology.clone());
-    let ctrl_c = tokio::signal::ctrl_c();
-    tokio::pin!(ctrl_c);
+    let stop_requested = async {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            Some(()) = stop_rx.recv() => {}
+        }
+    };
+    tokio::pin!(stop_requested);
 
     loop {
         tokio::select! {
-            _ = &mut ctrl_c => {
+            _ = &mut stop_requested => {
                 if let Some(shutdown_tx) = probe_shutdown_tx.take() {
                     let _ = shutdown_tx.send(true);
                 }
@@ -232,7 +277,8 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
                 record_hardware_errors(&conn, &session_id, &errors)?;
             }
             _ = poll_timer.tick() => {
-                let now = Utc::now().to_rfc3339();
+                let polled_at = Utc::now();
+                let now = polled_at.to_rfc3339();
                 let current = take_process_snapshot(&mut system);
                 let transaction = conn.unchecked_transaction()?;
 
@@ -244,8 +290,11 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
                 }
 
                 let foreground_window = current_foreground_window();
-                if last_foreground_window.as_ref() != Some(&foreground_window) {
-                    let event = build_foreground_window_event(&now, &foreground_window, &current);
+                let mut event = build_foreground_window_event(&now, &foreground_window, &current);
+                if let Some(changed_at) =
+                    foreground_tracker.observe(polled_at, &event.process_name, event.pid, &event.details)
+                {
+                    event.timestamp_utc = changed_at.to_rfc3339();
                     persist_event(&conn, &session_id, &event)?;
 
                     if config.print_events {
@@ -255,31 +304,17 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
                         );
                     }
 
-                    last_foreground_window = Some(foreground_window);
                 }
 
-                for sample in select_process_samples(
+                app_identities.retain_running(&current);
+                for sample in select_app_samples(
                     &current,
                     PROCESS_RESOURCE_TOP_N,
                     PROCESS_RESOURCE_TOP_N,
+                    |pid, process| app_identities.resolve(pid, process),
                 ) {
-                    insert_process_sample_with_app_group(
-                        &conn,
-                        &session_id,
-                        &now,
-                        &sample.process_name,
-                        sample.pid,
-                        sample.exe_path.as_deref(),
-                        sample.parent_pid,
-                        sample.has_window,
-                        sample.cpu_percent,
-                        sample.rss_bytes,
-                        &sample.sample_reason,
-                        sample.app_group_key.as_deref(),
-                        sample.app_group_label.as_deref(),
-                    )?;
+                    insert_app_sample(&conn, &session_id, &now, &sample)?;
                 }
-
                 transaction.commit()?;
                 previous = current;
             }
