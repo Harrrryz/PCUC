@@ -1,5 +1,7 @@
 use recorder_agent::db::open_database;
+use recorder_agent::events::process_watcher::AppSample;
 use recorder_agent::session::storage::{
+    insert_app_sample,
     insert_event,
     insert_process_sample,
     insert_process_sample_with_app_group,
@@ -742,4 +744,47 @@ fn explains_every_temperature_rise_in_the_review_window() {
         .map(|span| span.usage_increases.as_ref().unwrap()[0].app.clone())
         .collect::<Vec<_>>();
     assert_eq!(causes, (0..7).map(|minute| format!("app-{minute}.exe")).collect::<Vec<_>>());
+}
+
+#[test]
+fn adds_gpu_columns_to_version_3_databases_and_stores_them() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("v3.db");
+    let conn = open_database(&path).unwrap();
+    insert_session(&conn, "s", "2026-04-16T20:00:00Z").unwrap();
+    insert_process_sample(&conn, "s", "2026-04-16T20:00:01Z", "a.exe", 1, None, None, None, 1.0, 1, "top_cpu").unwrap();
+    conn.execute_batch(
+        "DROP VIEW process_samples;
+         ALTER TABLE process_values DROP COLUMN gpu_percent;
+         ALTER TABLE process_values DROP COLUMN gpu_engine_id;
+         ALTER TABLE process_values DROP COLUMN gpu_memory_bytes;
+         CREATE VIEW process_samples AS SELECT process_id AS id FROM process_values;
+         PRAGMA user_version = 3;",
+    )
+    .unwrap();
+    drop(conn);
+
+    let conn = open_database(&path).unwrap();
+    let sample = AppSample {
+        process_name: "game.exe".into(),
+        pid: 2,
+        exe_path: None,
+        parent_pid: None,
+        has_window: Some(true),
+        cpu_percent: 1.0,
+        rss_bytes: 1,
+        sample_reason: "top_gpu".into(),
+        app_group_key: None,
+        app_group_label: None,
+        process_count: Some(1),
+        gpu_percent: Some(75.5),
+        gpu_engine: Some("3D".into()),
+        gpu_memory_bytes: Some(1024),
+    };
+    insert_app_sample(&conn, "s", "2026-04-16T20:00:02Z", &sample).unwrap();
+
+    let samples = load_process_samples(&conn, "s", None, None).unwrap();
+    assert_eq!((samples[0].gpu_percent, samples[0].gpu_engine.as_deref()), (None, None));
+    assert_eq!((samples[1].gpu_percent, samples[1].gpu_engine.as_deref()), (Some(75.5), Some("3D")));
+    assert_eq!(samples[1].gpu_memory_bytes, Some(1024));
 }

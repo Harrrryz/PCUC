@@ -119,7 +119,8 @@ export function buildAiReport({
       describeCore(core).label,
     ].join(" | "),
   );
-  const biggestRises = [...rises]
+  const biggestRises = rises
+    .filter((rise) => rise.device === "cpu")
     .sort((a, b) => b.peak_value - b.start_value - (a.peak_value - a.start_value))
     .slice(0, MAX_REPORTED_RISES)
     .map((rise) => {

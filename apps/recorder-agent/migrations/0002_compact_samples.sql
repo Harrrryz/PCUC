@@ -48,6 +48,9 @@ CREATE TABLE IF NOT EXISTS process_values (
   rss_bytes INTEGER NOT NULL,
   reason_id INTEGER NOT NULL,
   process_count INTEGER,
+  gpu_percent REAL,
+  gpu_engine_id INTEGER,
+  gpu_memory_bytes INTEGER,
   PRIMARY KEY (batch_id, process_id, occurrence)
 ) WITHOUT ROWID;
 
@@ -61,8 +64,9 @@ JOIN labels AS q ON q.id = v.quality_id;
 CREATE VIEW IF NOT EXISTS process_samples AS
 SELECT v.process_id AS id, b.session_id, b.timestamp_utc, p.process_name, p.pid, p.exe_path, p.parent_pid,
        v.has_window, v.cpu_percent, v.rss_bytes, r.name AS sample_reason, p.app_group_key, p.app_group_label,
-       v.process_count
+       v.process_count, v.gpu_percent, g.name AS gpu_engine, v.gpu_memory_bytes
 FROM sample_batches AS b
 JOIN process_values AS v ON v.batch_id = b.id
 JOIN processes AS p ON p.id = v.process_id
-JOIN labels AS r ON r.id = v.reason_id;
+JOIN labels AS r ON r.id = v.reason_id
+LEFT JOIN labels AS g ON g.id = v.gpu_engine_id;

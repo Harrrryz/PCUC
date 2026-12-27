@@ -5,7 +5,7 @@ import { at, reviewWindow } from "../test/fixtures";
 import { assignAppColors, breakAtGaps, buildCoreGrid, buildPeakCorePoints, summarizeApps, valueAt } from "./data";
 import { buildHeatmap } from "./heatmap";
 import { PALETTES, rampColor } from "./palette";
-import { buildPanels, buildTimeline } from "./timeline";
+import { buildPanels, buildTimeline, describeRise } from "./timeline";
 
 const bounds = { startMs: Date.parse(at(0)), endMs: Date.parse(at(4)) };
 
@@ -89,6 +89,9 @@ describe("chart options", () => {
     const area = formatter([{ axisValue: Date.parse(at(2)) }]);
     expect(area).toContain("1 秒升了 11°C");
     expect(area).toContain("chrome<b>多用了 1.2 个核心</b>");
+    const gpuRise = { ...reviewWindow.anomaly_spans[0], device: "gpu" as const, usage_increases: [{ app: "game.exe", increase_percent: 93 }] };
+    expect(describeRise(gpuRise)).toContain("显卡 1 秒升了");
+    expect(describeRise(gpuRise)).toContain("占用高了 93%");
 
     const triangle = (option.series as Array<{ type: string; tooltip?: { formatter: (params: unknown) => string } }>).find(
       (series) => series.type === "scatter",

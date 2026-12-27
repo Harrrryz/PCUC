@@ -175,7 +175,7 @@ fn copy_live_range(
         ("telemetry_values", "metric_id, occurrence, value, quality_id"),
         (
             "process_values",
-            "process_id, occurrence, has_window, cpu_percent, rss_bytes, reason_id, process_count",
+            "process_id, occurrence, has_window, cpu_percent, rss_bytes, reason_id, process_count, gpu_percent, gpu_engine_id, gpu_memory_bytes",
         ),
     ] {
         conn.execute(

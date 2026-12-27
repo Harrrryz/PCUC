@@ -47,7 +47,7 @@ fn sample_snapshot() -> BTreeMap<u32, ProcessSnapshot> {
 }
 
 fn select(snapshot: &BTreeMap<u32, ProcessSnapshot>, top_cpu: usize, top_memory: usize) -> Vec<AppSample> {
-    select_app_samples(snapshot, top_cpu, top_memory, |_, _| None)
+    select_app_samples(snapshot, top_cpu, top_memory, None, |_, _| None)
 }
 
 fn process(name: &str, has_window: bool, cpu_percent: f64, rss_bytes: u64) -> ProcessSnapshot {
@@ -97,7 +97,7 @@ fn adds_helper_processes_to_their_app_total() {
         (2, process("music-agent.exe", false, 30.0, 100)),
         (3, process("other.exe", false, 20.0, 150)),
     ]);
-    let selected = select_app_samples(&snapshot, 1, 0, |pid, _| {
+    let selected = select_app_samples(&snapshot, 1, 0, None, |pid, _| {
         (pid != 3).then(|| ResolvedProcessAppIdentity {
             group_key: "product:music".into(),
             group_label: "Music".into(),

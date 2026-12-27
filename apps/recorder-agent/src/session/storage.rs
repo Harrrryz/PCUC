@@ -25,6 +25,7 @@ use crate::session::review::{
     find_usage_increases,
     usage_sample_range,
     CPU_TEMPERATURE_KEYS,
+    GPU_TEMPERATURE_KEY,
 };
 
 pub fn insert_session(conn: &Connection, session_id: &str, started_at_utc: &str) -> anyhow::Result<()> {
@@ -196,6 +197,9 @@ pub fn insert_process_sample_with_app_group(
             app_group_key: app_group_key.map(str::to_string),
             app_group_label: app_group_label.map(str::to_string),
             process_count: None,
+            gpu_percent: None,
+            gpu_engine: None,
+            gpu_memory_bytes: None,
         },
     )
 }
@@ -208,6 +212,8 @@ pub fn insert_app_sample(
 ) -> anyhow::Result<()> {
     let batch_id = resolve_batch_id(conn, session_id, timestamp_utc)?;
     let reason_id = resolve_label_id(conn, &sample.sample_reason)?;
+    let gpu_engine_id =
+        sample.gpu_engine.as_deref().map(|engine| resolve_label_id(conn, engine)).transpose()?;
     let identity = params![
         sample.process_name,
         sample.pid,
@@ -237,8 +243,9 @@ pub fn insert_app_sample(
     };
 
     conn.prepare_cached(
-        "INSERT INTO process_values(batch_id, process_id, occurrence, has_window, cpu_percent, rss_bytes, reason_id, process_count)
-         SELECT ?1, ?2, COALESCE(MAX(occurrence) + 1, 0), ?3, ?4, ?5, ?6, ?7
+        "INSERT INTO process_values(batch_id, process_id, occurrence, has_window, cpu_percent, rss_bytes, reason_id, process_count,
+                                    gpu_percent, gpu_engine_id, gpu_memory_bytes)
+         SELECT ?1, ?2, COALESCE(MAX(occurrence) + 1, 0), ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
          FROM process_values WHERE batch_id = ?1 AND process_id = ?2",
     )?
     .execute(params![
@@ -248,7 +255,10 @@ pub fn insert_app_sample(
         sample.cpu_percent,
         sample.rss_bytes,
         reason_id,
-        sample.process_count
+        sample.process_count,
+        sample.gpu_percent,
+        gpu_engine_id,
+        sample.gpu_memory_bytes
     ])?;
     Ok(())
 }
@@ -577,7 +587,12 @@ pub fn load_ranking_panel(
     let Some(mut timeline) = load_session_events(conn, session_id, range)? else {
         return Ok(None);
     };
-    timeline.telemetry = load_telemetry_samples_for_keys(conn, session_id, range, &CPU_TEMPERATURE_KEYS)?;
+    timeline.telemetry = load_telemetry_samples_for_keys(
+        conn,
+        session_id,
+        range,
+        &[CPU_TEMPERATURE_KEYS.as_slice(), &[GPU_TEMPERATURE_KEY]].concat(),
+    )?;
     let process_samples = load_process_samples(
         conn,
         session_id,
@@ -676,7 +691,7 @@ fn load_process_samples_from_table(
     let start_at_utc = start_at_utc.unwrap_or("");
     let end_at_utc = end_at_utc.unwrap_or("9999-12-31T23:59:59Z");
     let sql = format!(
-        "SELECT timestamp_utc, process_name, pid, exe_path, parent_pid, has_window, cpu_percent, rss_bytes, sample_reason, {app_group_key}, {app_group_label}, {process_count}
+        "SELECT timestamp_utc, process_name, pid, exe_path, parent_pid, has_window, cpu_percent, rss_bytes, sample_reason, {app_group_key}, {app_group_label}, {process_count}, {gpu_columns}
          FROM {table}
          WHERE session_id = ?1
            AND timestamp_utc >= ?2
@@ -697,6 +712,11 @@ fn load_process_samples_from_table(
             "process_count"
         } else {
             "NULL AS process_count"
+        },
+        gpu_columns = if column_exists(conn, table, "gpu_percent")? {
+            "gpu_percent, gpu_engine, gpu_memory_bytes"
+        } else {
+            "NULL AS gpu_percent, NULL AS gpu_engine, NULL AS gpu_memory_bytes"
         }
     );
     let mut statement = conn.prepare(&sql)?;
@@ -715,6 +735,9 @@ fn load_process_samples_from_table(
                 app_group_key: row.get(9)?,
                 app_group_label: row.get(10)?,
                 process_count: row.get(11)?,
+                gpu_percent: row.get(12)?,
+                gpu_engine: row.get(13)?,
+                gpu_memory_bytes: row.get(14)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;

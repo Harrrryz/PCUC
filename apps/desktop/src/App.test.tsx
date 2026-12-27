@@ -41,7 +41,10 @@ function stubRecorder(overrides: Record<string, unknown> = {}) {
     "/sessions/s1/review-overview": reviewWindow,
     "/sessions/s1/review-window": reviewWindow,
     "/sessions/s1/rankings": {
-      groups: [{ id: "cpu", title: "", entries: [{ id: "a", label: "Google Chrome ×29", value_label: "3.0 %" }] }],
+      groups: [
+        { id: "cpu", title: "", entries: [{ id: "a", label: "Google Chrome ×29", value_label: "3.0 %", reason: "" }] },
+        { id: "gpu", title: "", entries: [{ id: "b", label: "game.exe", value_label: "70.0 %", reason: "3D 渲染" }] },
+      ],
     },
     "/sessions/s1/core-tuning": {
       loaded_threshold_percent: 80,
@@ -149,6 +152,7 @@ describe("App", () => {
       id: "rise-0",
       start_at_utc: at(0),
       end_at_utc: at(1),
+      device: "cpu",
       start_value: 45,
       peak_value: 55,
       usage_increases: [{ app: "MsMpEng.exe", increase_percent: 89 }],
@@ -167,12 +171,23 @@ describe("App", () => {
 
     fireEvent.click(rise);
     const dialog = within(screen.getByRole("dialog", { name: "升温详情" }));
-    expect(dialog.getByText("1 秒升了 11°C")).toBeInTheDocument();
+    expect(dialog.getByText("CPU 1 秒升了 11°C")).toBeInTheDocument();
     expect(dialog.getByText("多用了 1.2 个核心")).toBeInTheDocument();
     fireEvent.click(await dialog.findByRole("button", { name: /45 → 55°C/ }));
     expect(dialog.getByText("多用了 0.9 个核心")).toBeInTheDocument();
     fireEvent.click(dialog.getByRole("button", { name: "关闭" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("ranks apps by GPU usage", async () => {
+    stubRecorder();
+    renderApp("/sessions/s1");
+    await screen.findByText("Google Chrome ×29");
+
+    fireEvent.click(screen.getByRole("radio", { name: "显卡" }));
+    expect(screen.getByText("70.0 %")).toBeInTheDocument();
+    expect(screen.getByTitle(/3D 渲染/)).toHaveTextContent("game");
+    expect(screen.queryByText("Google Chrome ×29")).not.toBeInTheDocument();
   });
 
   it("shows current values and switches charts", async () => {

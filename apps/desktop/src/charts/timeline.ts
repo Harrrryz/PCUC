@@ -4,7 +4,16 @@ import type { EChartsCoreOption } from "echarts/core";
 import type { ReviewWindow, TemperatureRise } from "../api";
 import { formatApp, formatClock, formatNumber } from "../format";
 import type { VisibleRange } from "./Chart";
-import { breakAtGaps, buildPeakCorePoints, CPU_TEMPERATURE_KEYS, findSeries, toPoints, valueAt, type Point } from "./data";
+import {
+  breakAtGaps,
+  buildPeakCorePoints,
+  CPU_TEMPERATURE_KEYS,
+  findSeries,
+  GPU_TEMPERATURE_KEY,
+  toPoints,
+  valueAt,
+  type Point,
+} from "./data";
 import type { AppColor, Palette } from "./palette";
 
 export const PLOT_LEFT = 44;
@@ -44,7 +53,7 @@ export function buildPanels(window: ReviewWindow, palette: Palette): Record<Char
       unit: "°C",
       digits: 1,
       fromZero: false,
-      lines: [line("CPU", palette.cpu, ...CPU_TEMPERATURE_KEYS), line("GPU", palette.gpu, "gpu.core.temp")],
+      lines: [line("CPU", palette.cpu, ...CPU_TEMPERATURE_KEYS), line("GPU", palette.gpu, GPU_TEMPERATURE_KEY)],
     },
     power: {
       title: "功耗",
@@ -79,6 +88,13 @@ export function buildPanels(window: ReviewWindow, palette: Palette): Record<Char
 const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 
+export const DEVICE_NAMES = { cpu: "CPU", gpu: "显卡" };
+
+/** CPU 按核心数说明，显卡按整张卡的百分比说明。 */
+export function describeIncrease(device: TemperatureRise["device"], percent: number): string {
+  return device === "cpu" ? `多用了 ${formatNumber(percent / 100, 1)} 个核心` : `占用高了 ${formatNumber(percent)}%`;
+}
+
 /** 鼠标指到升温标记时，只显示这次升温的情况和最可能的原因。 */
 export function describeRise(rise: TemperatureRise): string {
   const seconds = Math.max(1, Math.round((Date.parse(rise.end_at_utc) - Date.parse(rise.start_at_utc)) / 1000));
@@ -86,10 +102,10 @@ export function describeRise(rise: TemperatureRise): string {
   const list = causes
     .map(
       (cause) =>
-        `<div class="tip-row">${escapeHtml(formatApp(cause.app))}<b>多用了 ${formatNumber(cause.increase_percent / 100, 1)} 个核心</b></div>`,
+        `<div class="tip-row">${escapeHtml(formatApp(cause.app))}<b>${describeIncrease(rise.device, cause.increase_percent)}</b></div>`,
     )
     .join("");
-  return `<div class="tip"><strong>${seconds} 秒升了 ${formatNumber(rise.peak_value - rise.start_value)}°C</strong>
+  return `<div class="tip"><strong>${DEVICE_NAMES[rise.device]} ${seconds} 秒升了 ${formatNumber(rise.peak_value - rise.start_value)}°C</strong>
     <div class="tip-group">${formatClock(Date.parse(rise.start_at_utc))} · 从 ${formatNumber(rise.start_value)}°C 到 ${formatNumber(rise.peak_value)}°C</div>
     <div class="tip-group">可能的原因</div>${list || "没有找到占用明显变高的软件"}</div>`;
 }

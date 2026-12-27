@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { loadWindow, toRange, type TemperatureRise } from "../api";
-import { CPU_TEMPERATURE_KEYS } from "../charts/data";
+import { CPU_TEMPERATURE_KEYS, GPU_TEMPERATURE_KEY } from "../charts/data";
+import { describeIncrease, DEVICE_NAMES } from "../charts/timeline";
 import { formatApp, formatClock, formatNumber, formatShortDate } from "../format";
 
 const HISTORY_MS = 24 * 3_600_000;
@@ -19,7 +20,7 @@ function describeCause(rise: TemperatureRise): string {
 function Degrees({ rise }: { rise: TemperatureRise }) {
   return (
     <b>
-      {formatNumber(rise.start_value)} → {formatNumber(rise.peak_value)}°C
+      {DEVICE_NAMES[rise.device]} {formatNumber(rise.start_value)} → {formatNumber(rise.peak_value)}°C
     </b>
   );
 }
@@ -113,7 +114,7 @@ function RiseDialog({
       loadWindow(
         sessionId,
         toRange({ startMs: startOf(rise) - HISTORY_MS, endMs: startOf(rise) }),
-        CPU_TEMPERATURE_KEYS.join(","),
+        [...CPU_TEMPERATURE_KEYS, GPU_TEMPERATURE_KEY].join(","),
       ),
   });
   const earlier = (history.data?.anomaly_spans ?? [])
@@ -138,7 +139,7 @@ function RiseDialog({
           <div>
             <p className="muted">{formatShortDate(startOf(rise))}</p>
             <h1>
-              {seconds} 秒升了 {formatNumber(rise.peak_value - rise.start_value)}°C
+              {DEVICE_NAMES[rise.device]} {seconds} 秒升了 {formatNumber(rise.peak_value - rise.start_value)}°C
             </h1>
             <p className="muted">
               从 {formatNumber(rise.start_value)}°C 到 {formatNumber(rise.peak_value)}°C
@@ -189,13 +190,15 @@ function Causes({ rise }: { rise: TemperatureRise }) {
               <span className="ellipsis" title={item.app}>
                 {formatApp(item.app)}
               </span>
-              <b>多用了 {formatNumber(item.increase_percent / 100, 1)} 个核心</b>
+              <b>{describeIncrease(rise.device, item.increase_percent)}</b>
             </span>
             <i style={{ width: `${(item.increase_percent / largest) * 100}%` }} />
           </li>
         ))}
       </ol>
-      <p className="muted hint">升温时 CPU 占用突然变高的软件，排在前面的可能性更大，但不一定就是原因。</p>
+      <p className="muted hint">
+        升温时{DEVICE_NAMES[rise.device]}占用突然变高的软件，排在前面的可能性更大，但不一定就是原因。
+      </p>
     </>
   );
 }

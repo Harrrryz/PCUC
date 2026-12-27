@@ -1,11 +1,12 @@
 use recorder_agent::session::{
-    models::{make_session_summary, PersistedProcessSample, PersistedTelemetrySample, SessionTimeline},
+    models::{make_session_summary, Device, PersistedProcessSample, PersistedTelemetrySample, SessionTimeline},
     review::{
         build_analysis_bundle,
         build_app_lane_collection,
         build_ranking_panel,
         build_review_overview,
         build_review_window,
+        find_usage_increases,
         ReviewTimeRange,
     },
 };
@@ -97,6 +98,9 @@ fn sample_process_samples() -> Vec<PersistedProcessSample> {
         app_group_key: None,
         app_group_label: None,
         process_count: None,
+        gpu_percent: None,
+        gpu_engine: None,
+        gpu_memory_bytes: None,
         },
         PersistedProcessSample {
             timestamp_utc: "2026-04-16T20:00:08Z".to_string(),
@@ -111,6 +115,9 @@ fn sample_process_samples() -> Vec<PersistedProcessSample> {
         app_group_key: None,
         app_group_label: None,
         process_count: None,
+        gpu_percent: None,
+        gpu_engine: None,
+        gpu_memory_bytes: None,
         },
     ]
 }
@@ -866,6 +873,9 @@ fn builds_app_lanes_does_not_mark_explorer_process_app_like_from_shell_samples_o
         app_group_key: None,
         app_group_label: None,
         process_count: None,
+        gpu_percent: None,
+        gpu_engine: None,
+        gpu_memory_bytes: None,
     }];
 
     let lanes = build_app_lane_collection(&session, &timeline, &process_samples, &ReviewTimeRange::default());
@@ -1016,6 +1026,9 @@ fn builds_app_lanes_limit_app_like_process_lanes_to_windowed_or_focused_instance
         app_group_key: None,
         app_group_label: None,
         process_count: None,
+        gpu_percent: None,
+        gpu_engine: None,
+        gpu_memory_bytes: None,
         },
         PersistedProcessSample {
             timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1030,6 +1043,9 @@ fn builds_app_lanes_limit_app_like_process_lanes_to_windowed_or_focused_instance
         app_group_key: None,
         app_group_label: None,
         process_count: None,
+        gpu_percent: None,
+        gpu_engine: None,
+        gpu_memory_bytes: None,
         },
     ];
 
@@ -1184,6 +1200,9 @@ fn builds_app_lanes_with_app_like_hints_from_windowed_samples_and_foreground_ide
         app_group_key: None,
         app_group_label: None,
         process_count: None,
+        gpu_percent: None,
+        gpu_engine: None,
+        gpu_memory_bytes: None,
         },
         PersistedProcessSample {
             timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1198,6 +1217,9 @@ fn builds_app_lanes_with_app_like_hints_from_windowed_samples_and_foreground_ide
         app_group_key: None,
         app_group_label: None,
         process_count: None,
+        gpu_percent: None,
+        gpu_engine: None,
+        gpu_memory_bytes: None,
         },
     ];
 
@@ -1363,7 +1385,7 @@ fn builds_rankings_with_honest_insufficient_data_states() {
         &ReviewTimeRange::default(),
     );
 
-    assert_eq!(rankings.groups.len(), 4);
+    assert_eq!(rankings.groups.len(), 5);
     assert_eq!(rankings.groups[0].id, "cpu");
     assert_eq!(rankings.groups[0].title, "CPU 当前占用 Top（整机口径）");
     assert_eq!(rankings.groups[0].status, "insufficient_data");
@@ -1375,6 +1397,8 @@ fn builds_rankings_with_honest_insufficient_data_states() {
     assert_eq!(rankings.groups[2].entries[0].label, "R23.exe");
     assert_eq!(rankings.groups[3].id, "frequency");
     assert_eq!(rankings.groups[3].status, "insufficient_data");
+    assert_eq!(rankings.groups[4].id, "gpu");
+    assert_eq!(rankings.groups[4].status, "insufficient_data");
 }
 
 #[test]
@@ -1435,6 +1459,9 @@ fn builds_rankings_from_latest_window_tail_samples_and_machine_cpu_percent() {
             app_group_key: None,
             app_group_label: None,
             process_count: None,
+            gpu_percent: None,
+            gpu_engine: None,
+            gpu_memory_bytes: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:50Z".to_string(),
@@ -1449,6 +1476,9 @@ fn builds_rankings_from_latest_window_tail_samples_and_machine_cpu_percent() {
             app_group_key: None,
             app_group_label: None,
             process_count: None,
+            gpu_percent: None,
+            gpu_engine: None,
+            gpu_memory_bytes: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:54Z".to_string(),
@@ -1463,6 +1493,9 @@ fn builds_rankings_from_latest_window_tail_samples_and_machine_cpu_percent() {
             app_group_key: None,
             app_group_label: None,
             process_count: None,
+            gpu_percent: None,
+            gpu_engine: None,
+            gpu_memory_bytes: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:01:30Z".to_string(),
@@ -1477,6 +1510,9 @@ fn builds_rankings_from_latest_window_tail_samples_and_machine_cpu_percent() {
             app_group_key: None,
             app_group_label: None,
             process_count: None,
+            gpu_percent: None,
+            gpu_engine: None,
+            gpu_memory_bytes: None,
             },
         ],
         &range,
@@ -1516,6 +1552,9 @@ fn builds_rankings_by_aggregating_process_groups_and_including_non_windowed_reso
             app_group_key: None,
             app_group_label: None,
             process_count: None,
+            gpu_percent: None,
+            gpu_engine: None,
+            gpu_memory_bytes: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1530,6 +1569,9 @@ fn builds_rankings_by_aggregating_process_groups_and_including_non_windowed_reso
             app_group_key: None,
             app_group_label: None,
             process_count: None,
+            gpu_percent: None,
+            gpu_engine: None,
+            gpu_memory_bytes: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1544,6 +1586,9 @@ fn builds_rankings_by_aggregating_process_groups_and_including_non_windowed_reso
             app_group_key: None,
             app_group_label: None,
             process_count: None,
+            gpu_percent: None,
+            gpu_engine: None,
+            gpu_memory_bytes: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1558,6 +1603,9 @@ fn builds_rankings_by_aggregating_process_groups_and_including_non_windowed_reso
             app_group_key: None,
             app_group_label: None,
             process_count: None,
+            gpu_percent: None,
+            gpu_engine: None,
+            gpu_memory_bytes: None,
             },
         ],
         &ReviewTimeRange::default(),
@@ -1611,6 +1659,9 @@ fn builds_rankings_excluding_process_instances_that_exit_before_window_end() {
             app_group_key: None,
             app_group_label: None,
             process_count: None,
+            gpu_percent: None,
+            gpu_engine: None,
+            gpu_memory_bytes: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1625,6 +1676,9 @@ fn builds_rankings_excluding_process_instances_that_exit_before_window_end() {
             app_group_key: None,
             app_group_label: None,
             process_count: None,
+            gpu_percent: None,
+            gpu_engine: None,
+            gpu_memory_bytes: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:01:51Z".to_string(),
@@ -1639,6 +1693,9 @@ fn builds_rankings_excluding_process_instances_that_exit_before_window_end() {
             app_group_key: None,
             app_group_label: None,
             process_count: None,
+            gpu_percent: None,
+            gpu_engine: None,
+            gpu_memory_bytes: None,
             },
         ],
         &ReviewTimeRange::default(),
@@ -1681,6 +1738,9 @@ fn builds_cpu_rankings_ignoring_stale_tail_samples() {
             app_group_key: None,
             app_group_label: None,
             process_count: None,
+            gpu_percent: None,
+            gpu_engine: None,
+            gpu_memory_bytes: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:01:52Z".to_string(),
@@ -1695,6 +1755,9 @@ fn builds_cpu_rankings_ignoring_stale_tail_samples() {
             app_group_key: None,
             app_group_label: None,
             process_count: None,
+            gpu_percent: None,
+            gpu_engine: None,
+            gpu_memory_bytes: None,
             },
         ],
         &ReviewTimeRange::default(),
@@ -1730,6 +1793,9 @@ fn builds_rankings_grouping_different_process_names_by_app_identity() {
                 app_group_key: Some("pfn:AppleInc.AppleMusicWin_nzyj5cx40ttqa".to_string()),
                 app_group_label: Some("Apple Music".to_string()),
                 process_count: None,
+                gpu_percent: None,
+                gpu_engine: None,
+                gpu_memory_bytes: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:01:51Z".to_string(),
@@ -1744,6 +1810,9 @@ fn builds_rankings_grouping_different_process_names_by_app_identity() {
                 app_group_key: Some("pfn:AppleInc.AppleMusicWin_nzyj5cx40ttqa".to_string()),
                 app_group_label: Some("AMPLibraryAgent".to_string()),
                 process_count: None,
+                gpu_percent: None,
+                gpu_engine: None,
+                gpu_memory_bytes: None,
             },
         ],
         &ReviewTimeRange::default(),
@@ -1778,6 +1847,9 @@ fn builds_cpu_rankings_preserving_app_group_label_when_primary_app_sample_is_sta
                 app_group_key: Some("pfn:AppleInc.AppleMusicWin_nzyj5cx40ttqa".to_string()),
                 app_group_label: Some("Apple Music".to_string()),
                 process_count: None,
+                gpu_percent: None,
+                gpu_engine: None,
+                gpu_memory_bytes: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:01:51Z".to_string(),
@@ -1792,6 +1864,9 @@ fn builds_cpu_rankings_preserving_app_group_label_when_primary_app_sample_is_sta
                 app_group_key: Some("pfn:AppleInc.AppleMusicWin_nzyj5cx40ttqa".to_string()),
                 app_group_label: Some("AMPLibraryAgent".to_string()),
                 process_count: None,
+                gpu_percent: None,
+                gpu_engine: None,
+                gpu_memory_bytes: None,
             },
         ],
         &ReviewTimeRange::default(),
@@ -1835,6 +1910,9 @@ fn builds_rankings_excluding_shell_host_when_real_app_like_candidates_exist() {
             app_group_key: None,
             app_group_label: None,
             process_count: None,
+            gpu_percent: None,
+            gpu_engine: None,
+            gpu_memory_bytes: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1849,6 +1927,9 @@ fn builds_rankings_excluding_shell_host_when_real_app_like_candidates_exist() {
             app_group_key: None,
             app_group_label: None,
             process_count: None,
+            gpu_percent: None,
+            gpu_engine: None,
+            gpu_memory_bytes: None,
             },
         ],
         &ReviewTimeRange::default(),
@@ -1910,6 +1991,9 @@ fn builds_rankings_excluding_shell_host_when_explorer_focus_title_is_empty() {
             app_group_key: None,
             app_group_label: None,
             process_count: None,
+            gpu_percent: None,
+            gpu_engine: None,
+            gpu_memory_bytes: None,
             },
             PersistedProcessSample {
                 timestamp_utc: "2026-04-16T20:00:06Z".to_string(),
@@ -1924,6 +2008,9 @@ fn builds_rankings_excluding_shell_host_when_explorer_focus_title_is_empty() {
             app_group_key: None,
             app_group_label: None,
             process_count: None,
+            gpu_percent: None,
+            gpu_engine: None,
+            gpu_memory_bytes: None,
             },
         ],
         &ReviewTimeRange::default(),
@@ -2251,4 +2338,63 @@ fn reports_compressed_memory_separately_from_apps() {
     let memory = &panel.groups[1];
     assert_eq!(memory.entries.iter().map(|entry| entry.label.as_str()).collect::<Vec<_>>(), ["chrome.exe"]);
     assert!(memory.note.as_deref().unwrap().contains("5.5 GiB"));
+}
+
+fn gpu_sample(second: u32, app: &str, percent: f64, engine: &str) -> PersistedProcessSample {
+    PersistedProcessSample {
+        timestamp_utc: format!("2026-04-16T20:00:{second:02}.000Z"),
+        process_name: app.to_string(),
+        cpu_percent: 0.0,
+        process_count: Some(1),
+        gpu_percent: Some(percent),
+        gpu_engine: Some(engine.to_string()),
+        gpu_memory_bytes: Some(512 * 1024 * 1024),
+        ..sample_process_samples()[1].clone()
+    }
+}
+
+#[test]
+fn ranks_gpu_usage_by_recent_average() {
+    let samples = [
+        gpu_sample(1, "old.exe", 99.0, "3D"),
+        gpu_sample(30, "game.exe", 80.0, "3D"),
+        gpu_sample(30, "chrome.exe", 10.0, "VideoDecode"),
+        gpu_sample(31, "game.exe", 60.0, "3D"),
+        gpu_sample(31, "chrome.exe", 0.0, "3D"),
+    ];
+    let panel = build_ranking_panel(&sample_session(), &sample_timeline(), &samples, &ReviewTimeRange::default());
+    let group = panel.groups.iter().find(|group| group.id == "gpu").unwrap();
+    let entries = group
+        .entries
+        .iter()
+        .map(|entry| (entry.label.as_str(), entry.value_label.as_str(), entry.reason.as_str()))
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        entries,
+        [("game.exe", "70.0 %", "3D 渲染 · 显存 512 MB"), ("chrome.exe", "5.0 %", "视频解码 · 显存 512 MB")]
+    );
+}
+
+#[test]
+fn explains_gpu_temperature_rises_with_gpu_usage() {
+    let mut timeline = telemetry_timeline(&[
+        ("2026-04-16T20:00:20.000Z", "gpu.core.temp", 42.0),
+        ("2026-04-16T20:00:26.000Z", "gpu.core.temp", 55.0),
+    ]);
+    timeline.events = vec![];
+    let mut busy_cpu = gpu_sample(24, "compiler.exe", 0.0, "3D");
+    busy_cpu.cpu_percent = 900.0;
+    let samples = [gpu_sample(12, "game.exe", 2.0, "3D"), gpu_sample(24, "game.exe", 95.0, "3D"), busy_cpu];
+
+    let window = build_review_window(&sample_session(), &timeline, &ReviewTimeRange::default());
+    let span = &window.anomaly_spans[0];
+    assert_eq!(span.device, Device::Gpu);
+    let increases = find_usage_increases(span, &samples).unwrap();
+    assert_eq!(increases.len(), 1);
+    assert_eq!((increases[0].app.as_str(), increases[0].increase_percent), ("game.exe", 93.0));
+
+    // 旧录制没有显卡数据，不能当成占用没有变化。
+    let without_gpu = samples.map(|sample| PersistedProcessSample { gpu_percent: None, ..sample });
+    assert_eq!(find_usage_increases(span, &without_gpu), None);
 }

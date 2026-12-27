@@ -44,11 +44,12 @@ describe("tuning results", () => {
       range: reviewWindow.bounds,
       report: report([coreEntry]),
       change: null,
-      rises: reviewWindow.anomaly_spans,
+      rises: [...reviewWindow.anomaly_spans, { ...reviewWindow.anomaly_spans[0], device: "gpu", start_value: 30 }],
     });
     expect(text).toContain("CPU：Ryzen");
     expect(text).toContain("| 0 | 0 | -25 | 600 |");
     expect(text).toContain("51 → 62 °C：chrome 多用 1.2 个核心");
+    expect(text).not.toContain("30 → 62 °C");
     expect(text).not.toContain("哔哩哔哩");
   });
 });

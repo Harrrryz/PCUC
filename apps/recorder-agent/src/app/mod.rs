@@ -19,6 +19,7 @@ use crate::{
     db::open_database,
     events::{
         foreground_tracker::ForegroundTracker,
+        gpu_usage::GpuUsageMonitor,
         process_diff::diff_processes,
         process_watcher::{
             select_app_samples,
@@ -206,6 +207,7 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
     let mut system = System::new_all();
     let mut previous = BTreeMap::new();
     let mut app_identities = AppIdentityCache::default();
+    let gpu_monitor = GpuUsageMonitor::start();
     let mut foreground_tracker = ForegroundTracker::default();
 
     // 定时器和 Ctrl+C 监听都放在循环外，避免被探针事件反复重置。
@@ -354,6 +356,7 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
                     &current,
                     PROCESS_RESOURCE_TOP_N,
                     PROCESS_RESOURCE_TOP_N,
+                    gpu_monitor.latest().as_ref(),
                     |pid, process| app_identities.resolve(pid, process),
                 ) {
                     insert_app_sample(&conn, &session_id, &now, &sample)?;

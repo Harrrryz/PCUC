@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use sysinfo::System;
 
+use crate::events::gpu_usage::{busiest_engine, GpuUsage};
 use crate::events::process_identity::{resolve_process_app_identity, ResolvedProcessAppIdentity};
 use crate::events::window_watcher::visible_window_pids;
 
@@ -30,7 +31,14 @@ pub struct AppSample {
     pub app_group_key: Option<String>,
     pub app_group_label: Option<String>,
     pub process_count: Option<u32>,
+    /// 最忙的显卡引擎的占用；为空表示读不到。
+    pub gpu_percent: Option<f64>,
+    pub gpu_engine: Option<String>,
+    pub gpu_memory_bytes: Option<u64>,
 }
+
+const MAX_GPU_APPS: usize = 5;
+const MIN_GPU_PERCENT: f64 = 1.0;
 
 /// 读取软件信息较慢，同一进程只解析一次。
 #[derive(Default)]
@@ -86,16 +94,19 @@ pub fn take_process_snapshot(system: &mut System) -> BTreeMap<u32, ProcessSnapsh
     snapshot
 }
 
-/// 先按软件合计全部进程，再选出 CPU、内存占用最高的软件，以及所有打开了窗口的软件。
+/// 先按软件合计全部进程，再选出 CPU、内存、显卡占用最高的软件，以及所有打开了窗口的软件。
 pub fn select_app_samples(
     snapshot: &BTreeMap<u32, ProcessSnapshot>,
     top_cpu_count: usize,
     top_memory_count: usize,
+    gpu_usage: Option<&GpuUsage>,
     mut resolve_identity: impl FnMut(u32, &ProcessSnapshot) -> Option<ResolvedProcessAppIdentity>,
 ) -> Vec<AppSample> {
     let mut samples = BTreeMap::<(String, String), AppSample>::new();
     let mut app_totals = BTreeMap::<String, (f64, u64)>::new();
     let mut representative_memory = HashMap::<u32, u64>::new();
+    let mut sample_engines = BTreeMap::<(String, String), BTreeMap<String, f64>>::new();
+    let mut app_gpu_percent = BTreeMap::<String, f64>::new();
 
     for (pid, process) in snapshot {
         let identity = resolve_identity(*pid, process);
@@ -106,8 +117,17 @@ pub fn select_app_samples(
         total.0 += process.cpu_percent;
         total.1 = total.1.saturating_add(process.rss_bytes);
 
+        let sample_key = (app_key, process.process_name.clone());
+        let process_gpu = gpu_usage.and_then(|usage| usage.get(pid));
+        if let Some(process_gpu) = process_gpu {
+            let engines = sample_engines.entry(sample_key.clone()).or_default();
+            for (engine, percent) in &process_gpu.engines {
+                *engines.entry(engine.clone()).or_default() += percent;
+            }
+        }
+
         let sample = samples
-            .entry((app_key, process.process_name.clone()))
+            .entry(sample_key)
             .or_insert_with(|| {
                 representative_memory.insert(*pid, process.rss_bytes);
                 AppSample {
@@ -122,11 +142,16 @@ pub fn select_app_samples(
                     app_group_key: identity.as_ref().map(|identity| identity.group_key.clone()),
                     app_group_label: identity.map(|identity| identity.group_label),
                     process_count: Some(0),
+                    gpu_percent: gpu_usage.map(|_| 0.0),
+                    gpu_engine: None,
+                    gpu_memory_bytes: gpu_usage.map(|_| 0),
                 }
             });
         sample.cpu_percent += process.cpu_percent;
         sample.rss_bytes = sample.rss_bytes.saturating_add(process.rss_bytes);
         sample.process_count = sample.process_count.map(|count| count + 1);
+        let gpu_memory = process_gpu.map_or(0, |usage| usage.dedicated_memory_bytes);
+        sample.gpu_memory_bytes = sample.gpu_memory_bytes.map(|total| total.saturating_add(gpu_memory));
 
         let rank = |has_window: Option<bool>, memory: u64| (has_window == Some(true), memory);
         let current_memory = representative_memory.get(&sample.pid).copied().unwrap_or(0);
@@ -139,6 +164,20 @@ pub fn select_app_samples(
         }
     }
 
+    for (sample_key, engines) in &sample_engines {
+        if let (Some(sample), Some((engine, percent))) = (samples.get_mut(sample_key), busiest_engine(engines)) {
+            sample.gpu_percent = Some(percent);
+            sample.gpu_engine = Some(engine.to_string());
+            *app_gpu_percent.entry(sample_key.0.clone()).or_default() += percent;
+        }
+    }
+    let mut gpu_apps = app_gpu_percent
+        .into_iter()
+        .filter(|(_, percent)| *percent >= MIN_GPU_PERCENT)
+        .collect::<Vec<_>>();
+    gpu_apps.sort_by(|left, right| right.1.total_cmp(&left.1));
+    let top_gpu = gpu_apps.into_iter().take(MAX_GPU_APPS).map(|(key, _)| key).collect::<BTreeSet<_>>();
+
     let top_cpu = top_apps(&app_totals, top_cpu_count, |left, right| right.0.total_cmp(&left.0));
     let top_memory = top_apps(&app_totals, top_memory_count, |left, right| right.1.cmp(&left.1));
     samples
@@ -147,6 +186,7 @@ pub fn select_app_samples(
             let reasons = [
                 (top_cpu.contains(&app_key), "top_cpu"),
                 (top_memory.contains(&app_key), "top_memory"),
+                (top_gpu.contains(&app_key), "top_gpu"),
                 (sample.has_window == Some(true), "window"),
             ];
             sample.sample_reason = reasons

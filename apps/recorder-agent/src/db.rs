@@ -9,7 +9,14 @@ use crate::support::logging::{log_info, log_warn};
 const INIT_MIGRATION: &str = include_str!("../migrations/0001_init.sql");
 const COMPACT_SAMPLES_MIGRATION: &str = include_str!("../migrations/0002_compact_samples.sql");
 const COPY_LEGACY_SAMPLES: &str = include_str!("../migrations/0002_copy_legacy_samples.sql");
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
+/// 版本 2 之后陆续增加的列；旧数据中保持为空。
+const ADDED_PROCESS_COLUMNS: [(&str, &str); 4] = [
+    ("process_count", "INTEGER"),
+    ("gpu_percent", "REAL"),
+    ("gpu_engine_id", "INTEGER"),
+    ("gpu_memory_bytes", "INTEGER"),
+];
 const LEGACY_SAMPLE_TABLES: [&str; 4] =
     ["telemetry", "process_samples", "metric_samples", "process_resource_samples"];
 
@@ -48,11 +55,16 @@ fn create_current_schema(conn: &Connection) -> anyhow::Result<()> {
     conn.execute_batch(INIT_MIGRATION)?;
     ensure_session_columns(conn)?;
     conn.execute_batch(COMPACT_SAMPLES_MIGRATION)?;
-    if !column_exists(conn, "process_values", "process_count")? {
-        // 版本 2 的记录是单个进程，新增列保持为空；视图需要重建才能包含新列。
-        conn.execute_batch(
-            "ALTER TABLE process_values ADD COLUMN process_count INTEGER; DROP VIEW process_samples;",
-        )?;
+    let mut has_new_columns = false;
+    for (column, column_type) in ADDED_PROCESS_COLUMNS {
+        if !column_exists(conn, "process_values", column)? {
+            conn.execute(&format!("ALTER TABLE process_values ADD COLUMN {column} {column_type}"), [])?;
+            has_new_columns = true;
+        }
+    }
+    if has_new_columns {
+        // 视图需要重建才能包含新列。
+        conn.execute_batch("DROP VIEW process_samples;")?;
         conn.execute_batch(COMPACT_SAMPLES_MIGRATION)?;
     }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;

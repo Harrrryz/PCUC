@@ -3,6 +3,7 @@ import { formatApp } from "../format";
 
 export type Point = [number, number];
 
+export const GPU_TEMPERATURE_KEY = "gpu.core.temp";
 export const CPU_TEMPERATURE_KEYS = ["cpu.package.temp", "raw.temperature.core_(tctl_tdie)"];
 
 export function toPoints(series: MetricSeries | undefined): Point[] {

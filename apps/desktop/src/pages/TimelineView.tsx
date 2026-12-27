@@ -293,6 +293,7 @@ function Usage({ groups, endMs }: { groups: RankingGroup[]; endMs: number }) {
           options={[
             { value: "cpu", label: "CPU" },
             { value: "memory", label: "内存" },
+            { value: "gpu", label: "显卡" },
           ]}
           value={groupId}
           onChange={setGroupId}
@@ -304,7 +305,7 @@ function Usage({ groups, endMs }: { groups: RankingGroup[]; endMs: number }) {
         {entries.map((entry) => (
           <li key={entry.id}>
             <span className="spread">
-              <span className="ellipsis" title={entry.label}>
+              <span className="ellipsis" title={groupId === "gpu" ? `${entry.label}\n${entry.reason}` : entry.label}>
                 {formatApp(entry.label)}
               </span>
               <b>{entry.value_label}</b>

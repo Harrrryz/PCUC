@@ -60,6 +60,7 @@ export interface MetricSummary {
 
 export interface TemperatureRise {
   id: string;
+  device: "cpu" | "gpu";
   start_at_utc: string;
   end_at_utc: string;
   start_value: number;
@@ -94,7 +95,7 @@ export interface ReviewWindow {
 export interface RankingGroup {
   id: string;
   title: string;
-  entries: Array<{ id: string; label: string; value_label: string }>;
+  entries: Array<{ id: string; label: string; value_label: string; reason: string }>;
   note?: string;
 }
 

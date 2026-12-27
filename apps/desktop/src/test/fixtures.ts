@@ -67,6 +67,7 @@ export const reviewWindow: ReviewWindow = {
       id: "rise-1",
       start_at_utc: at(1),
       end_at_utc: at(2),
+      device: "cpu",
       start_value: 51,
       peak_value: 62,
       peak_core_index: 0,

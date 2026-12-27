@@ -70,6 +70,7 @@ pub struct ReviewAnomalySpan {
     pub start_at_utc: String,
     pub end_at_utc: String,
     pub severity: String,
+    pub device: Device,
     pub start_value: f64,
     pub peak_value: f64,
     /// 升温期间有效频率最高的核心。
@@ -78,14 +79,21 @@ pub struct ReviewAnomalySpan {
     /// 异常发生时正在使用的软件和窗口标题。
     pub foreground_app: Option<String>,
     pub foreground_title: Option<String>,
-    /// 与升温前相比 CPU 占用上涨最多的软件；为空表示没有可对比的进程数据。
+    /// 与升温前相比占用上涨最多的软件，CPU 升温看 CPU，显卡升温看显卡；为空表示没有可对比的进程数据。
     pub usage_increases: Option<Vec<AppUsageIncrease>>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Device {
+    Cpu,
+    Gpu,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AppUsageIncrease {
     pub app: String,
-    /// 单个核心的百分比，多线程程序可以超过 100。
+    /// CPU 按单个核心计算，多线程程序可以超过 100；显卡按整张卡计算。
     pub increase_percent: f64,
 }
 
@@ -225,6 +233,12 @@ pub struct PersistedProcessSample {
     /// 按软件合计的进程数；为空表示旧录制中的单个进程样本。
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub process_count: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub gpu_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub gpu_engine: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub gpu_memory_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

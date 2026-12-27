@@ -4,7 +4,7 @@ use pcuc_contracts::{EventRecord, EventType, SessionSummary};
 
 use crate::session::models::{
     AnalysisAnomalyCandidate, AnalysisBundle, AnalysisEvidenceRef, AnalysisMetricSummary,
-    AppLane, AppLaneCollection, AppUsageIncrease, AppLaneSegment, ForegroundActivity, PersistedProcessSample,
+    Device, AppLane, AppLaneCollection, AppUsageIncrease, AppLaneSegment, ForegroundActivity, PersistedProcessSample,
     PersistedTelemetrySample,
     RankingEntry, RankingGroup, RankingPanel, ReviewAnomalySpan, ReviewMarker, ReviewMetricPoint,
     ReviewMetricSeries, ReviewMetricSummary, ReviewOverview, ReviewTimeBounds, ReviewWindow,
@@ -31,6 +31,10 @@ const RANKING_TOP_N: usize = 5;
 const COMPRESSED_MEMORY_PROCESS_NAME: &str = "Memory Compression";
 const MIN_FOCUS_DURATION_MS: i64 = 1_000;
 const CURRENT_CPU_SAMPLE_MAX_AGE_MS: i64 = 15_000;
+pub const GPU_TEMPERATURE_KEY: &str = "gpu.core.temp";
+/// 显卡占用跳动较大，排行取最近一段时间的平均值。
+const GPU_RANKING_WINDOW_MS: i64 = 10_000;
+const MIN_RANKED_GPU_PERCENT: f64 = 0.5;
 pub const CPU_TEMPERATURE_KEYS: [&str; 2] = ["cpu.package.temp", "raw.temperature.core_(tctl_tdie)"];
 // Ryzen 待机时也会有数度的瞬时波动，短时间内升幅达到阈值才视为异常。
 const TEMPERATURE_RISE_THRESHOLD_C: f64 = 8.0;
@@ -114,7 +118,10 @@ pub fn assemble_review_window(
     let temperature_series = CPU_TEMPERATURE_KEYS
         .iter()
         .find_map(|key| metrics.find(key))
-        .map(|series| metrics.to_review_series(series, usize::MAX));
+        .into_iter()
+        .chain(metrics.find(GPU_TEMPERATURE_KEY))
+        .map(|series| metrics.to_review_series(series, usize::MAX))
+        .collect::<Vec<_>>();
     let foreground_activity = build_foreground_activity(&timeline.events, &bounds);
     let core_clocks = metrics
         .series()
@@ -132,7 +139,7 @@ pub fn assemble_review_window(
             .collect(),
         markers: build_review_markers(timeline, &bounds),
         anomaly_spans: build_anomaly_spans(
-            temperature_series.as_slice(),
+            &temperature_series,
             &metric_summaries,
             &foreground_activity,
             &core_clocks,
@@ -354,6 +361,7 @@ pub fn build_ranking_panel(
     });
     let cpu_entries = build_cpu_ranking_entries(&cpu_process_groups, logical_processor_count());
     let memory_entries = build_memory_ranking_entries(&memory_process_groups);
+    let gpu_entries = build_gpu_ranking_entries(process_samples, &bounds);
 
     RankingPanel {
         session_id: timeline.session_id.clone(),
@@ -401,6 +409,18 @@ pub fn build_ranking_panel(
                 status: "insufficient_data".to_string(),
                 empty_state: "当前窗口内没有频率下滑关联样本。".to_string(),
                 entries: vec![],
+                note: None,
+            },
+            RankingGroup {
+                id: "gpu".to_string(),
+                title: "显卡占用 Top".to_string(),
+                status: if gpu_entries.is_empty() {
+                    "insufficient_data".to_string()
+                } else {
+                    "available".to_string()
+                },
+                empty_state: "没有软件在明显使用显卡，或者这次录制没有显卡数据。".to_string(),
+                entries: gpu_entries,
                 note: None,
             },
         ],
@@ -908,37 +928,44 @@ fn build_anomaly_spans(
     foreground_activity: &[ForegroundActivity],
     core_clocks: &[ReviewMetricSeries],
 ) -> Vec<ReviewAnomalySpan> {
-    let Some((series, temperature_summary)) = CPU_TEMPERATURE_KEYS.iter().find_map(|key| {
-        let series = metric_series.iter().find(|series| series.key == *key)?;
-        let summary = metric_summaries.iter().find(|summary| summary.key == *key)?;
-        Some((series, summary))
-    }) else {
-        return vec![];
-    };
-
-    find_temperature_rises(&series.points)
+    let devices: [(Device, &[&str]); 2] =
+        [(Device::Cpu, &CPU_TEMPERATURE_KEYS), (Device::Gpu, &[GPU_TEMPERATURE_KEY])];
+    let mut spans = devices
         .into_iter()
-        .map(|(start, peak)| {
-            let foreground = foreground_activity.iter().rev().find(|activity| {
-                activity.start_at_utc <= peak.timestamp_utc && activity.end_at_utc >= start.timestamp_utc
-            });
-            let peak_core = find_peak_core(core_clocks, start, peak);
-            ReviewAnomalySpan {
-                id: format!("{}-{}", temperature_summary.key, start.timestamp_utc),
-                label: format!("{} 抬升", temperature_summary.display_label),
-                start_at_utc: start.timestamp_utc.clone(),
-                end_at_utc: peak.timestamp_utc.clone(),
-                severity: "warning".to_string(),
-                start_value: start.value,
-                peak_value: peak.value,
-                peak_core_index: peak_core.map(|(core_index, _)| core_index),
-                peak_core_clock_mhz: peak_core.map(|(_, clock)| clock),
-                foreground_app: foreground.map(|activity| activity.app.clone()),
-                foreground_title: foreground.map(|activity| activity.title.clone()),
-                usage_increases: None,
-            }
+        .filter_map(|(device, keys)| {
+            keys.iter().find_map(|key| {
+                let series = metric_series.iter().find(|series| series.key == *key)?;
+                let summary = metric_summaries.iter().find(|summary| summary.key == *key)?;
+                Some((device, series, summary))
+            })
         })
-        .collect()
+        .flat_map(|(device, series, summary)| {
+            find_temperature_rises(&series.points).into_iter().map(move |(start, peak)| {
+                let foreground = foreground_activity.iter().rev().find(|activity| {
+                    activity.start_at_utc <= peak.timestamp_utc && activity.end_at_utc >= start.timestamp_utc
+                });
+                let peak_core =
+                    (device == Device::Cpu).then(|| find_peak_core(core_clocks, start, peak)).flatten();
+                ReviewAnomalySpan {
+                    id: format!("{}-{}", summary.key, start.timestamp_utc),
+                    label: format!("{} 抬升", summary.display_label),
+                    start_at_utc: start.timestamp_utc.clone(),
+                    end_at_utc: peak.timestamp_utc.clone(),
+                    severity: "warning".to_string(),
+                    device,
+                    start_value: start.value,
+                    peak_value: peak.value,
+                    peak_core_index: peak_core.map(|(core_index, _)| core_index),
+                    peak_core_clock_mhz: peak_core.map(|(_, clock)| clock),
+                    foreground_app: foreground.map(|activity| activity.app.clone()),
+                    foreground_title: foreground.map(|activity| activity.title.clone()),
+                    usage_increases: None,
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    spans.sort_by(|left, right| left.start_at_utc.cmp(&right.start_at_utc));
+    spans
 }
 
 fn is_core_clock_key(key: &str) -> bool {
@@ -1057,7 +1084,7 @@ pub fn usage_sample_range(span: &ReviewAnomalySpan) -> ReviewTimeRange {
     }
 }
 
-/// 对比升温前后各软件的平均 CPU 占用，返回涨幅最大的几个。
+/// 对比升温前后各软件的平均占用，返回涨幅最大的几个。
 pub fn find_usage_increases(
     span: &ReviewAnomalySpan,
     process_samples: &[PersistedProcessSample],
@@ -1067,7 +1094,11 @@ pub fn find_usage_increases(
     let mut before_polls = BTreeSet::new();
     let mut during_polls = BTreeSet::new();
     let mut usage = BTreeMap::<String, (String, f64, f64)>::new();
-    for sample in process_samples.iter().filter(|sample| sample.process_count.is_some()) {
+    let usage_of = |sample: &PersistedProcessSample| match span.device {
+        Device::Cpu => sample.process_count.map(|_| sample.cpu_percent),
+        Device::Gpu => sample.gpu_percent,
+    };
+    for (sample, percent) in process_samples.iter().filter_map(|sample| Some((sample, usage_of(sample)?))) {
         let sampled_ms = timestamp_ms(&sample.timestamp_utc);
         let is_during = (start_ms..=end_ms).contains(&sampled_ms);
         if !is_during && !(start_ms - USAGE_BASELINE_MS..start_ms).contains(&sampled_ms) {
@@ -1078,10 +1109,10 @@ pub fn find_usage_increases(
             .or_insert_with(|| (ranking_group_label(sample), 0.0, 0.0));
         if is_during {
             during_polls.insert(sampled_ms);
-            entry.2 += sample.cpu_percent;
+            entry.2 += percent;
         } else {
             before_polls.insert(sampled_ms);
-            entry.1 += sample.cpu_percent;
+            entry.1 += percent;
         }
     }
     if during_polls.is_empty() {
@@ -1117,12 +1148,16 @@ fn build_usage_increase_entry(
         .map(|increase| format!("{} +{:.0}%", increase.app, increase.increase_percent))
         .collect::<Vec<_>>()
         .join("、");
+    let basis = match anomaly.device {
+        Device::Cpu => "CPU（按单个核心计算）",
+        Device::Gpu => "显卡",
+    };
     let (label, cause) = match increases.first() {
-        Some(top) => (top.app.clone(), format!("占用上涨最多（单个核心的百分比）：{suspects}")),
+        Some(top) => (top.app.clone(), format!("{basis}占用上涨最多：{suspects}")),
         None => ("没有明显的高占用软件".to_string(), "各软件占用都没有明显上涨".to_string()),
     };
     Some(RankingEntry {
-        id: format!("thermal-{}", anomaly.start_at_utc),
+        id: format!("thermal-{}", anomaly.id),
         label,
         value_label: format!("{:.0} → {:.0} °C", anomaly.start_value, anomaly.peak_value),
         reason: format!("{cause}。{foreground}。"),
@@ -1374,6 +1409,98 @@ fn build_memory_ranking_entries(process_groups: &[RankingProcessGroup]) -> Vec<R
             reason: ranking_process_reason(group),
         })
         .collect()
+}
+
+#[derive(Default)]
+struct GpuRankingTotal {
+    label: String,
+    percent: f64,
+    /// 各引擎累计的占用，用来说明主要在做什么。
+    engines: BTreeMap<String, f64>,
+    latest_at_utc: String,
+    memory_bytes: u64,
+}
+
+fn build_gpu_ranking_entries(
+    process_samples: &[PersistedProcessSample],
+    bounds: &ReviewTimeBounds,
+) -> Vec<RankingEntry> {
+    let samples = process_samples
+        .iter()
+        .filter(|sample| {
+            sample.timestamp_utc >= bounds.start_at_utc && sample.timestamp_utc <= bounds.end_at_utc
+        })
+        .filter_map(|sample| Some((sample, sample.gpu_percent?)))
+        .collect::<Vec<_>>();
+    let Some(latest) = samples.iter().map(|(sample, _)| sample.timestamp_utc.as_str()).max() else {
+        return vec![];
+    };
+
+    let mut polls = BTreeSet::new();
+    let mut totals = BTreeMap::<String, GpuRankingTotal>::new();
+    for (sample, percent) in samples
+        .iter()
+        .filter(|(sample, _)| distance_ms(&sample.timestamp_utc, latest) <= GPU_RANKING_WINDOW_MS)
+    {
+        polls.insert(sample.timestamp_utc.as_str());
+        let total = totals.entry(ranking_group_key(sample)).or_default();
+        total.label = ranking_group_label(sample);
+        total.percent += percent;
+        if let Some(engine) = &sample.gpu_engine {
+            *total.engines.entry(engine.clone()).or_default() += percent;
+        }
+        let memory_bytes = sample.gpu_memory_bytes.unwrap_or(0);
+        if sample.timestamp_utc == total.latest_at_utc {
+            total.memory_bytes += memory_bytes;
+        } else {
+            total.latest_at_utc = sample.timestamp_utc.clone();
+            total.memory_bytes = memory_bytes;
+        }
+    }
+
+    let mut entries = totals
+        .into_iter()
+        .map(|(key, total)| ((total.percent / polls.len() as f64).min(100.0), key, total))
+        .filter(|(percent, _, _)| *percent >= MIN_RANKED_GPU_PERCENT)
+        .collect::<Vec<_>>();
+    entries.sort_by(|left, right| right.0.total_cmp(&left.0));
+    entries
+        .into_iter()
+        .take(RANKING_TOP_N)
+        .map(|(percent, key, total)| {
+            let engine = total
+                .engines
+                .iter()
+                .max_by(|left, right| left.1.total_cmp(right.1))
+                .map(|(engine, _)| describe_gpu_engine(engine));
+            let memory = (total.memory_bytes > 0)
+                .then(|| format!("显存 {} MB", total.memory_bytes / 1024 / 1024));
+            RankingEntry {
+                id: format!("gpu-{key}"),
+                label: total.label,
+                value_label: format!("{percent:.1} %"),
+                reason: engine.into_iter().chain(memory).collect::<Vec<_>>().join(" · "),
+            }
+        })
+        .collect()
+}
+
+fn describe_gpu_engine(engine: &str) -> String {
+    let normalized = engine.to_ascii_lowercase();
+    let label = if normalized.starts_with("3d") {
+        "3D 渲染"
+    } else if normalized.contains("decode") {
+        "视频解码"
+    } else if normalized.contains("encode") {
+        "视频编码"
+    } else if normalized.starts_with("copy") {
+        "数据复制"
+    } else if normalized.starts_with("compute") || normalized.starts_with("cuda") {
+        "计算"
+    } else {
+        engine
+    };
+    label.to_string()
 }
 
 fn ranking_process_label(group: &RankingProcessGroup) -> String {
