@@ -28,6 +28,8 @@ use windows::Win32::{
 pub struct ForegroundWindowSnapshot {
     pub title: String,
     pub pid: Option<u32>,
+    /// 隐藏窗口偶尔会抢到前台，用户并没有切换过去。
+    pub is_app_window: bool,
 }
 
 #[cfg(not(windows))]
@@ -35,6 +37,8 @@ pub struct ForegroundWindowSnapshot {
 pub struct ForegroundWindowSnapshot {
     pub title: String,
     pub pid: Option<u32>,
+    /// 隐藏窗口偶尔会抢到前台，用户并没有切换过去。
+    pub is_app_window: bool,
 }
 
 #[cfg(windows)]
@@ -44,9 +48,11 @@ pub fn current_foreground_window() -> ForegroundWindowSnapshot {
         return ForegroundWindowSnapshot {
             title: "unknown".into(),
             pid: None,
+            is_app_window: false,
         };
     }
 
+    let is_app_window = unsafe { is_app_window(hwnd) };
     let mut buffer = [0u16; 512];
     let len = unsafe { GetWindowTextW(hwnd, &mut buffer) };
     let mut pid = 0_u32;
@@ -57,6 +63,7 @@ pub fn current_foreground_window() -> ForegroundWindowSnapshot {
     ForegroundWindowSnapshot {
         title: String::from_utf16_lossy(&buffer[..len as usize]),
         pid: if pid == 0 { None } else { Some(pid) },
+        is_app_window,
     }
 }
 
@@ -150,6 +157,7 @@ pub fn current_foreground_window() -> ForegroundWindowSnapshot {
     ForegroundWindowSnapshot {
         title: "unsupported-non-windows".into(),
         pid: None,
+        is_app_window: false,
     }
 }
 

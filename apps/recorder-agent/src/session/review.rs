@@ -33,6 +33,13 @@ pub const CPU_TEMPERATURE_KEYS: [&str; 2] = ["cpu.package.temp", "raw.temperatur
 // Ryzen 待机时也会有数度的瞬时波动，短时间内升幅达到阈值才视为异常。
 const TEMPERATURE_RISE_THRESHOLD_C: f64 = 8.0;
 const TEMPERATURE_RISE_WINDOW_MS: i64 = 10_000;
+const RISE_START_TOLERANCE: f64 = 0.2;
+/// 升温前用于对比的时长，以及升温区间两端各放宽的时长。
+const USAGE_BASELINE_MS: i64 = 10_000;
+const USAGE_MARGIN_MS: i64 = 1_000;
+/// 占用增幅（单个核心的百分比）低于该值时，不足以说明升温原因。
+const MIN_USAGE_INCREASE_PERCENT: f64 = 10.0;
+const MAX_SUSPECT_APPS: usize = 3;
 pub const DEFAULT_MAX_POINTS: usize = 600;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +114,12 @@ pub fn assemble_review_window(
         .find_map(|key| metrics.find(key))
         .map(|series| metrics.to_review_series(series, usize::MAX));
     let foreground_activity = build_foreground_activity(&timeline.events, &bounds);
+    let core_clocks = metrics
+        .series()
+        .iter()
+        .filter(|series| is_core_clock_key(&series.key))
+        .map(|series| metrics.to_review_series(series, usize::MAX))
+        .collect::<Vec<_>>();
 
     ReviewWindow {
         session_id: timeline.session_id.clone(),
@@ -120,6 +133,7 @@ pub fn assemble_review_window(
             temperature_series.as_slice(),
             &metric_summaries,
             &foreground_activity,
+            &core_clocks,
         ),
         foreground_activity,
         metric_summaries,
@@ -148,7 +162,7 @@ pub fn build_review_window(
     let markers = build_review_markers(timeline, &bounds);
     let foreground_activity = build_foreground_activity(&timeline.events, &bounds);
     let anomaly_spans =
-        build_anomaly_spans(&metric_series, &metric_summaries, &foreground_activity);
+        build_anomaly_spans(&metric_series, &metric_summaries, &foreground_activity, &metric_series);
 
     ReviewWindow {
         session_id: timeline.session_id.clone(),
@@ -881,6 +895,7 @@ fn build_anomaly_spans(
     metric_series: &[ReviewMetricSeries],
     metric_summaries: &[ReviewMetricSummary],
     foreground_activity: &[ForegroundActivity],
+    core_clocks: &[ReviewMetricSeries],
 ) -> Vec<ReviewAnomalySpan> {
     let Some((series, temperature_summary)) = CPU_TEMPERATURE_KEYS.iter().find_map(|key| {
         let series = metric_series.iter().find(|series| series.key == *key)?;
@@ -896,6 +911,7 @@ fn build_anomaly_spans(
             let foreground = foreground_activity.iter().rev().find(|activity| {
                 activity.start_at_utc <= peak.timestamp_utc && activity.end_at_utc >= start.timestamp_utc
             });
+            let peak_core = find_peak_core(core_clocks, start, peak);
             ReviewAnomalySpan {
                 id: format!("{}-{}", temperature_summary.key, start.timestamp_utc),
                 label: format!("{} 抬升", temperature_summary.display_label),
@@ -904,11 +920,40 @@ fn build_anomaly_spans(
                 severity: "warning".to_string(),
                 start_value: start.value,
                 peak_value: peak.value,
+                peak_core_index: peak_core.map(|(core_index, _)| core_index),
+                peak_core_clock_mhz: peak_core.map(|(_, clock)| clock),
                 foreground_app: foreground.map(|activity| activity.app.clone()),
                 foreground_title: foreground.map(|activity| activity.title.clone()),
             }
         })
         .collect()
+}
+
+fn is_core_clock_key(key: &str) -> bool {
+    parse_core_key(key).is_some_and(|(_, metric)| metric == "effective_clock")
+}
+
+fn find_peak_core(
+    metric_series: &[ReviewMetricSeries],
+    start: &ReviewMetricPoint,
+    peak: &ReviewMetricPoint,
+) -> Option<(u32, f64)> {
+    metric_series
+        .iter()
+        .filter(|series| is_core_clock_key(&series.key))
+        .filter_map(|series| {
+            let (core_index, _) = parse_core_key(&series.key)?;
+            let clock = series
+                .points
+                .iter()
+                .filter(|point| {
+                    point.timestamp_utc >= start.timestamp_utc && point.timestamp_utc <= peak.timestamp_utc
+                })
+                .map(|point| point.value)
+                .reduce(f64::max)?;
+            Some((core_index, clock))
+        })
+        .max_by(|left, right| left.1.total_cmp(&right.1))
 }
 
 /// 按时间顺序找出每次快速升温的起点和峰值；间隔很短的升温属于同一次负载，合并为一段。
@@ -958,7 +1003,16 @@ fn find_temperature_rises(points: &[ReviewMetricPoint]) -> Vec<(&ReviewMetricPoi
         index = peak + 1;
     }
 
-    rises.into_iter().map(|(start, peak)| (&points[start], &points[peak])).collect()
+    rises
+        .into_iter()
+        .map(|(lowest, peak)| {
+            // 温度真正开始上升前可能平稳了几秒，把起点收紧到升温前的最后一刻。
+            let limit = points[lowest].value
+                + (points[peak].value - points[lowest].value) * RISE_START_TOLERANCE;
+            let start = (lowest..peak).rev().find(|index| points[*index].value <= limit).unwrap_or(lowest);
+            (&points[start], &points[peak])
+        })
+        .collect()
 }
 /// 每次升温各给出一个最可能的软件，升幅大的排在前面。
 fn build_thermal_entries(
@@ -972,48 +1026,74 @@ fn build_thermal_entries(
     anomalies
         .into_iter()
         .filter_map(|anomaly| {
-            build_busiest_app_during_anomaly(anomaly, process_samples)
+            build_usage_increase_entry(anomaly, process_samples)
                 .or_else(|| build_thermal_ranking_entry(window, anomaly))
         })
         .take(RANKING_TOP_N)
         .collect()
 }
 
-/// 升温期间 CPU 占用最高的软件，并附上当时的前台活动。
-fn build_busiest_app_during_anomaly(
+/// 对比升温前后各软件的 CPU 占用，列出涨幅最大的几个，并附上当时的前台活动。
+fn build_usage_increase_entry(
     anomaly: &ReviewAnomalySpan,
     process_samples: &[PersistedProcessSample],
 ) -> Option<RankingEntry> {
-    let mut polls = BTreeSet::new();
-    let mut totals = BTreeMap::<String, (String, f64)>::new();
-    for sample in process_samples.iter().filter(|sample| {
-        sample.process_count.is_some()
-            && sample.timestamp_utc >= anomaly.start_at_utc
-            && sample.timestamp_utc <= anomaly.end_at_utc
-    }) {
-        polls.insert(sample.timestamp_utc.as_str());
-        totals
+    let start_ms = timestamp_ms(&anomaly.start_at_utc) - USAGE_MARGIN_MS;
+    let end_ms = timestamp_ms(&anomaly.end_at_utc) + USAGE_MARGIN_MS;
+    let mut before_polls = BTreeSet::new();
+    let mut during_polls = BTreeSet::new();
+    let mut usage = BTreeMap::<String, (String, f64, f64)>::new();
+    for sample in process_samples.iter().filter(|sample| sample.process_count.is_some()) {
+        let sampled_ms = timestamp_ms(&sample.timestamp_utc);
+        let is_during = (start_ms..=end_ms).contains(&sampled_ms);
+        if !is_during && !(start_ms - USAGE_BASELINE_MS..start_ms).contains(&sampled_ms) {
+            continue;
+        }
+        let entry = usage
             .entry(ranking_group_key(sample))
-            .or_insert_with(|| (ranking_group_label(sample), 0.0))
-            .1 += sample.cpu_percent;
+            .or_insert_with(|| (ranking_group_label(sample), 0.0, 0.0));
+        if is_during {
+            during_polls.insert(sampled_ms);
+            entry.2 += sample.cpu_percent;
+        } else {
+            before_polls.insert(sampled_ms);
+            entry.1 += sample.cpu_percent;
+        }
+    }
+    if during_polls.is_empty() {
+        return None;
     }
 
-    let (group_key, (label, total)) =
-        totals.into_iter().max_by(|left, right| left.1 .1.total_cmp(&right.1 .1))?;
-    let cpu_percent = normalize_cpu_percent(total / polls.len() as f64, logical_processor_count());
+    let mut increases = usage
+        .into_values()
+        .map(|(label, before, during)| {
+            let before = before / before_polls.len().max(1) as f64;
+            (label, during / during_polls.len() as f64 - before)
+        })
+        .filter(|(_, increase)| *increase >= MIN_USAGE_INCREASE_PERCENT)
+        .collect::<Vec<_>>();
+    increases.sort_by(|left, right| right.1.total_cmp(&left.1));
+    increases.truncate(MAX_SUSPECT_APPS);
+
     let foreground = match (&anomaly.foreground_app, &anomaly.foreground_title) {
         (Some(app), Some(title)) if !title.is_empty() && title != app => format!("当时正在使用 {app}：{title}"),
         (Some(app), _) => format!("当时正在使用 {app}"),
         _ => "当时没有前台窗口信息".to_string(),
     };
+    let suspects = increases
+        .iter()
+        .map(|(label, increase)| format!("{label} +{increase:.0}%"))
+        .collect::<Vec<_>>()
+        .join("、");
+    let (label, cause) = match increases.first() {
+        Some((label, _)) => (label.clone(), format!("占用上涨最多（单个核心的百分比）：{suspects}")),
+        None => ("没有明显的高占用软件".to_string(), "各软件占用都没有明显上涨".to_string()),
+    };
     Some(RankingEntry {
-        id: format!("thermal-{group_key}-{}", anomaly.start_at_utc),
+        id: format!("thermal-{}", anomaly.start_at_utc),
         label,
-        value_label: format!("{cpu_percent:.1} %"),
-        reason: format!(
-            "温度从 {:.0}°C 升到 {:.0}°C，期间 CPU 平均占用最高。{foreground}。",
-            anomaly.start_value, anomaly.peak_value
-        ),
+        value_label: format!("{:.0} → {:.0} °C", anomaly.start_value, anomaly.peak_value),
+        reason: format!("{cause}。{foreground}。"),
     })
 }
 
@@ -1550,13 +1630,13 @@ fn process_key(process_name: &str, pid: u32) -> String {
 }
 
 fn distance_ms(left_utc: &str, right_utc: &str) -> i64 {
-    let left = chrono::DateTime::parse_from_rfc3339(left_utc)
+    (timestamp_ms(left_utc) - timestamp_ms(right_utc)).abs()
+}
+
+fn timestamp_ms(value: &str) -> i64 {
+    chrono::DateTime::parse_from_rfc3339(value)
         .map(|value| value.timestamp_millis())
-        .unwrap_or_default();
-    let right = chrono::DateTime::parse_from_rfc3339(right_utc)
-        .map(|value| value.timestamp_millis())
-        .unwrap_or_default();
-    (left - right).abs()
+        .unwrap_or_default()
 }
 
 fn describe_metric(metric_key: &str) -> (String, String) {

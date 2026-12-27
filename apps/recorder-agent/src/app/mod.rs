@@ -291,9 +291,13 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
 
                 let foreground_window = current_foreground_window();
                 let mut event = build_foreground_window_event(&now, &foreground_window, &current);
-                if let Some(changed_at) =
-                    foreground_tracker.observe(polled_at, &event.process_name, event.pid, &event.details)
-                {
+                let changed_at = foreground_window
+                    .is_app_window
+                    .then(|| {
+                        foreground_tracker.observe(polled_at, &event.process_name, event.pid, &event.details)
+                    })
+                    .flatten();
+                if let Some(changed_at) = changed_at {
                     event.timestamp_utc = changed_at.to_rfc3339();
                     persist_event(&conn, &session_id, &event)?;
 

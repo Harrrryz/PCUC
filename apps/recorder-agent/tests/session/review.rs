@@ -2209,3 +2209,28 @@ fn marks_every_temperature_rise_with_its_own_cause() {
     let apps = panel.groups[2].entries.iter().map(|entry| entry.label.as_str()).collect::<Vec<_>>();
     assert_eq!(apps, ["R23.exe", "Code.exe", "chrome.exe"]);
 }
+
+#[test]
+fn does_not_blame_apps_whose_usage_barely_changed() {
+    let mut timeline = telemetry_timeline(&[
+        ("2026-04-16T20:00:20.000Z", "cpu.package.temp", 51.0),
+        ("2026-04-16T20:00:25.000Z", "cpu.package.temp", 52.0),
+        ("2026-04-16T20:00:26.000Z", "cpu.package.temp", 62.0),
+        ("2026-04-16T20:00:26.000Z", "cpu.core.0.effective_clock", 900.0),
+        ("2026-04-16T20:00:26.000Z", "cpu.core.3.effective_clock", 5271.0),
+    ]);
+    timeline.events = vec![];
+    let samples = [(18, 40.0), (25, 42.0)].map(|(second, cpu_percent)| PersistedProcessSample {
+        timestamp_utc: format!("2026-04-16T20:00:{second}.500Z"),
+        cpu_percent,
+        process_count: Some(1),
+        ..sample_process_samples()[1].clone()
+    });
+    let range = ReviewTimeRange::default();
+
+    let span = &build_review_window(&sample_session(), &timeline, &range).anomaly_spans[0];
+    assert_eq!((span.start_value, span.peak_core_index), (52.0, Some(3)));
+
+    let panel = build_ranking_panel(&sample_session(), &timeline, &samples, &range);
+    assert_eq!(panel.groups[2].entries[0].label, "没有明显的高占用软件");
+}

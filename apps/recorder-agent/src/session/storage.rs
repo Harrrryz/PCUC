@@ -392,6 +392,11 @@ fn load_session_events(conn: &Connection, session_id: &str) -> anyhow::Result<Op
         "SELECT timestamp_utc, event_type, process_name, pid, details
          FROM events
          WHERE session_id = ?1
+           -- 隐藏窗口的软件抢到前台不算切换；只有按软件合计的新录制才有可靠的窗口信息。
+           AND NOT (event_type = 'ForegroundWindowChanged' AND process_name IN (
+             SELECT process_name FROM process_samples
+             WHERE session_id = ?1 AND process_count IS NOT NULL
+             GROUP BY process_name HAVING MAX(has_window) = 0))
          ORDER BY timestamp_utc ASC, id ASC",
     )?;
     let events = event_statement

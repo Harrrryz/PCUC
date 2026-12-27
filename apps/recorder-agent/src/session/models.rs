@@ -72,6 +72,9 @@ pub struct ReviewAnomalySpan {
     pub severity: String,
     pub start_value: f64,
     pub peak_value: f64,
+    /// 升温期间有效频率最高的核心。
+    pub peak_core_index: Option<u32>,
+    pub peak_core_clock_mhz: Option<f64>,
     /// 异常发生时正在使用的软件和窗口标题。
     pub foreground_app: Option<String>,
     pub foreground_title: Option<String>,

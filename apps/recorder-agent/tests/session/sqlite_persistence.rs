@@ -695,3 +695,19 @@ fn upgrades_version_2_databases_in_place() {
     assert_eq!(samples.len(), 1);
     assert_eq!(samples[0].process_count, None);
 }
+
+#[test]
+fn drops_focus_events_from_apps_without_visible_windows() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "s", "2026-04-16T20:00:00Z").unwrap();
+    for (app, has_window) in [("SwUSB.exe", 0), ("chrome.exe", 1)] {
+        insert_event(&conn, "s", "2026-04-16T20:00:01Z", "ForegroundWindowChanged", app, 1, app).unwrap();
+        insert_process_sample(&conn, "s", "2026-04-16T20:00:01Z", app, 1, None, None, Some(has_window == 1), 1.0, 1, "x").unwrap();
+    }
+    conn.execute("UPDATE process_values SET process_count = 1", []).unwrap();
+
+    let events = load_session_timeline(&conn, "s").unwrap().unwrap().events;
+
+    assert_eq!(events.iter().map(|event| event.process_name.as_str()).collect::<Vec<_>>(), ["chrome.exe"]);
+}
