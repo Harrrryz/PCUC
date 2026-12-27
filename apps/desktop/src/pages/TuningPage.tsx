@@ -1,0 +1,339 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
+
+import {
+  listSessions,
+  loadCoreTuning,
+  loadLiveStatus,
+  loadRecorderStatus,
+  loadTuningProfile,
+  loadWindow,
+  saveTuningProfile,
+  useLiveStatus,
+  type CoreTuningReport,
+  type TimeRange,
+} from "../api";
+import { LoadError, Message } from "../components";
+import { formatDateTime, formatNumber } from "../format";
+import { Toolbar } from "../Shell";
+import { assessCore, buildAiReport, describeChange, describeOffsetSource, summarize } from "../tuning";
+
+const LIVE = "live";
+const LIVE_HOURS = 2;
+
+interface Analysis {
+  report: CoreTuningReport;
+  /** 录制分析全程，不限制时间段。 */
+  range?: TimeRange;
+}
+
+/** 实时数据只分析最近一段，并且不跨越 BIOS 偏移的变化。 */
+async function loadAnalysis(sessionId: string): Promise<Analysis | null> {
+  if (sessionId !== LIVE) {
+    return { report: await loadCoreTuning(sessionId) };
+  }
+  const { end_at_utc: end } = await loadLiveStatus();
+  if (!end) {
+    return null;
+  }
+  const { offsets_since_utc: since } = await loadTuningProfile(LIVE);
+  const endMs = Date.parse(end);
+  const startMs = Math.max(endMs - LIVE_HOURS * 3_600_000, since ? Date.parse(since) : 0);
+  const range = {
+    start_at_utc: new Date(Math.min(startMs, endMs)).toISOString(),
+    end_at_utc: new Date(endMs).toISOString(),
+  };
+  return { report: await loadCoreTuning(LIVE, range), range };
+}
+
+const useAnalysis = (sessionId: string) =>
+  useQuery({
+    queryKey: ["cores", sessionId],
+    queryFn: () => loadAnalysis(sessionId),
+    enabled: sessionId !== "",
+    refetchOnWindowFocus: false,
+  });
+
+export function TuningPage() {
+  const [params, setParams] = useSearchParams();
+  const sessionId = params.get("session") ?? LIVE;
+  const [baseId, setBaseId] = useState("");
+  const sessions = useQuery({ queryKey: ["sessions"], queryFn: listSessions });
+  const live = useLiveStatus();
+  const analysis = useAnalysis(sessionId);
+  const base = useAnalysis(baseId);
+
+  const recordings = (sessions.data ?? []).filter(
+    (session) =>
+      session.session_id !== LIVE && (session.probe_status !== "disabled" || session.session_id === sessionId),
+  );
+  const options = (excludedId: string) =>
+    recordings
+      .filter((session) => session.session_id !== excludedId)
+      .map((session) => (
+        <option key={session.session_id} value={session.session_id}>
+          {formatDateTime(Date.parse(session.started_at_utc))}
+        </option>
+      ));
+  const report = analysis.data?.report;
+  const hasCores = report !== undefined && report.cores.length > 0;
+  const change = baseId && base.data && analysis.data ? describeChange(base.data.report, analysis.data.report) : null;
+
+  return (
+    <section className="page">
+      <Toolbar title="调校">
+        <select
+          aria-label="分析的数据"
+          value={sessionId}
+          onChange={(event) => {
+            setBaseId("");
+            setParams(event.target.value === LIVE ? {} : { session: event.target.value });
+          }}
+        >
+          <option value={LIVE}>最近 {LIVE_HOURS} 小时</option>
+          {options("")}
+        </select>
+        <select aria-label="对比" value={baseId} onChange={(event) => setBaseId(event.target.value)}>
+          <option value="">不对比</option>
+          {options(sessionId)}
+        </select>
+        <button type="button" disabled={analysis.isFetching} onClick={() => analysis.refetch()}>
+          {analysis.isFetching ? "正在分析…" : "重新分析"}
+        </button>
+        {analysis.data && hasCores && (
+          // 数据变化后重新显示“复制给 AI”。
+          <CopyForAi
+            key={`${analysis.dataUpdatedAt}-${change}`}
+            sessionId={sessionId}
+            analysis={analysis.data}
+            change={change}
+          />
+        )}
+      </Toolbar>
+      {analysis.isPending ? (
+        <Message title="正在分析…" />
+      ) : analysis.isError ? (
+        <LoadError error={analysis.error} retry={() => analysis.refetch()} />
+      ) : !hasCores ? (
+        <Message title="没有核心数据">
+          <p className="muted">
+            {sessionId === LIVE ? "需要先记录一段时间，才能分析。" : "这次录制没有记录每个核心的数据，请选别的录制。"}
+          </p>
+        </Message>
+      ) : (
+        <div className="page-body">
+          <Conclusion report={report} />
+          {sessionId === LIVE && live.data?.is_paused && (
+            <p className="change">现在暂停了记录，测试前先点左下角的“继续记录”。</p>
+          )}
+          {baseId && (
+            <p className="change">{base.isError ? "对比失败" : (change ?? "正在对比…")}</p>
+          )}
+          <Cores key={sessionId} sessionId={sessionId} report={report} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function CopyForAi({ sessionId, analysis, change }: { sessionId: string; analysis: Analysis; change: string | null }) {
+  const copy = useMutation({
+    mutationFn: async () => {
+      const [status, window] = await Promise.all([
+        loadRecorderStatus(),
+        loadWindow(sessionId, analysis.range, "cpu.package.temp"),
+      ]);
+      await navigator.clipboard.writeText(
+        buildAiReport({
+          cpuName: status.runtime.cpu_name,
+          range: analysis.range ?? window.bounds,
+          report: analysis.report,
+          change,
+          rises: window.anomaly_spans,
+        }),
+      );
+    },
+  });
+  return (
+    <button type="button" className="primary" disabled={copy.isPending} onClick={() => copy.mutate()}>
+      {copy.isSuccess ? "已复制" : copy.isError ? "复制失败，重试" : "复制给 AI"}
+    </button>
+  );
+}
+
+function Conclusion({ report }: { report: CoreTuningReport }) {
+  const summary = summarize(report);
+  return (
+    <div className="conclusion" data-verdict={summary.verdict}>
+      <h1>{summary.title}</h1>
+      <p className="muted">{summary.next}</p>
+    </div>
+  );
+}
+
+function Cores({ sessionId, report }: { sessionId: string; report: CoreTuningReport }) {
+  const [isEditing, setIsEditing] = useState(false);
+  return (
+    <>
+      <div className="panel-head">
+        <span className="muted">
+          {describeOffsetSource(report)}
+          {report.profile.note && ` · ${report.profile.note}`}
+        </span>
+        {!isEditing && (
+          <button type="button" className="text" onClick={() => setIsEditing(true)}>
+            修改
+          </button>
+        )}
+      </div>
+      {isEditing ? (
+        <OffsetEditor sessionId={sessionId} report={report} close={() => setIsEditing(false)} />
+      ) : (
+        <>
+          <table>
+            <thead>
+              <tr>
+                <th>核心</th>
+                <th className="number">BIOS 偏移</th>
+                <th className="number">全核满载频率</th>
+                <th>结果</th>
+                <th>建议</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.cores.map((core) => {
+                const { verdict, label, advice } = assessCore(core);
+                return (
+                  <tr key={core.core_index}>
+                    <td>
+                      核心 {core.core_index}
+                      {core.ccd_index !== null && <small className="muted"> CCD{core.ccd_index}</small>}
+                    </td>
+                    <td className="number">{core.bios_offset ?? "–"}</td>
+                    <td className="number">
+                      {core.shared_load_clock_mhz === null ? "–" : `${formatNumber(core.shared_load_clock_mhz)} MHz`}
+                    </td>
+                    <td className="verdict" data-verdict={verdict}>
+                      {label}
+                    </td>
+                    <td>{advice}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <Details report={report} />
+        </>
+      )}
+    </>
+  );
+}
+
+function Details({ report }: { report: CoreTuningReport }) {
+  return (
+    <details>
+      <summary>详细数据</summary>
+      <table>
+        <thead>
+          <tr>
+            <th>核心</th>
+            <th className="number">最高频率 MHz</th>
+            <th className="number">最高温度 °C</th>
+            <th className="number">满载功耗 W</th>
+            <th className="number" title="所有核心共用，单独测试一个核心时才能对比">
+              满载 Vcore V
+            </th>
+            <th className="number" title={`核心活跃占比在 ${report.loaded_threshold_percent}% 以上的秒数`}>
+              满载时间
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {report.cores.map((core) => (
+            <tr key={core.core_index}>
+              <td>核心 {core.core_index}</td>
+              <td className="number">{formatNumber(core.max_effective_clock_mhz)}</td>
+              <td className="number">{formatNumber(core.max_temperature_c, 1)}</td>
+              <td className="number">{formatNumber(core.loaded_power_watts, 1)}</td>
+              <td className="number">{formatNumber(core.loaded_board_vcore_volts, 3)}</td>
+              <td className="number">{core.loaded_sample_count} 秒</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted hint">核心从 0 开始连续编号，BIOS 里的编号可能会跳号，改之前请先核对。</p>
+    </details>
+  );
+}
+
+function OffsetEditor({ sessionId, report, close }: { sessionId: string; report: CoreTuningReport; close: () => void }) {
+  const [note, setNote] = useState(report.profile.note);
+  const [offsets, setOffsets] = useState<Record<string, string>>(() =>
+    Object.fromEntries(Object.entries(report.profile.core_offsets).map(([core, offset]) => [core, String(offset)])),
+  );
+  const queryClient = useQueryClient();
+  const filled = Object.entries(offsets).filter(([, value]) => value.trim() !== "");
+  const isValid = filled.every(([, value]) => /^[+-]?\d{1,3}$/.test(value.trim()));
+  const save = useMutation({
+    mutationFn: () => {
+      const core_offsets = Object.fromEntries(filled.map(([core, value]) => [core, Number(value)]));
+      const saved = report.profile.core_offsets;
+      const isUnchanged =
+        filled.length === Object.keys(saved).length && filled.every(([core]) => core_offsets[core] === saved[core]);
+      // 只改备注时，偏移仍然算自动读取。
+      return saveTuningProfile(sessionId, {
+        note,
+        core_offsets,
+        ...(isUnchanged && report.profile.offsets_since_utc
+          ? { offsets_since_utc: report.profile.offsets_since_utc }
+          : {}),
+      });
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["cores", sessionId] });
+      close();
+    },
+  });
+
+  return (
+    <form
+      className="offset-editor"
+      onSubmit={(event) => {
+        event.preventDefault();
+        save.mutate();
+      }}
+    >
+      <div className="offset-grid">
+        {report.cores.map((core) => (
+          <label key={core.core_index}>
+            核心 {core.core_index}
+            <input
+              inputMode="numeric"
+              aria-label={`核心 ${core.core_index} BIOS 偏移`}
+              value={offsets[core.core_index] ?? ""}
+              onChange={(event) => setOffsets({ ...offsets, [core.core_index]: event.target.value })}
+            />
+          </label>
+        ))}
+      </div>
+      <input
+        aria-label="BIOS 设置备注"
+        placeholder="BIOS 设置备注，例如 PBO +200"
+        value={note}
+        onChange={(event) => setNote(event.target.value)}
+      />
+      <div className="panel-head">
+        <button type="submit" className="primary" disabled={!isValid || save.isPending}>
+          保存
+        </button>
+        <button type="button" onClick={close}>
+          取消
+        </button>
+        {!isValid && <span className="danger">偏移只能填整数</span>}
+        {save.isError && <span className="danger">保存失败</span>}
+        <span className="muted hint">这里只改记录，不会改 BIOS。</span>
+      </div>
+    </form>
+  );
+}

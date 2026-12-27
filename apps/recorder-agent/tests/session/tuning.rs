@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use axum::{
     body::{to_bytes, Body},
@@ -13,6 +13,7 @@ use recorder_agent::{
     hardware::{topology::CpuCore, whea::HardwareError},
     session::{
         storage::{insert_session, insert_telemetry_sample},
+        tuning::TuningProfile,
         tuning_storage::{
             insert_cpu_cores, insert_hardware_errors, load_hardware_errors, load_last_incomplete_session,
         },
@@ -118,6 +119,50 @@ async fn summarizes_each_core_under_load() {
     assert_eq!(core["clock_below_peers"], true);
     assert_eq!(report["cores"][0]["clock_below_peers"], false);
     assert_eq!(report["unassigned_hardware_error_count"], 1);
+}
+
+#[tokio::test]
+async fn ignores_single_core_boost_when_comparing_clocks() {
+    let file = NamedTempFile::new().unwrap();
+    seed_session(&file, SESSION, 0.0);
+    let conn = open_database(file.path()).unwrap();
+    // 核心 0 单独满载时频率更高，不能算作其他核心偏低。
+    for second in 10..40 {
+        let timestamp = format!("2026-04-16T20:00:{second}Z");
+        for (metric, value) in [("c0_residency", 100.0), ("effective_clock", 5900.0)] {
+            let key = format!("cpu.core.0.{metric}");
+            insert_telemetry_sample(&conn, SESSION, &timestamp, &key, value, "", "valid").unwrap();
+        }
+    }
+
+    let (_, report) = send(app(&file), Method::GET, &format!("/sessions/{SESSION}/core-tuning"), None).await;
+
+    assert!(report["cores"][0]["loaded_effective_clock_mhz"].as_f64().unwrap() > 5800.0);
+    assert_eq!(report["cores"][0]["shared_load_clock_mhz"], 5400.0);
+    assert_eq!(report["cores"][1]["clock_below_peers"], false);
+    assert_eq!(report["cores"][2]["clock_below_peers"], true);
+}
+
+#[test]
+fn prefers_detected_offsets_and_remembers_when_they_changed() {
+    let offsets = |value: i32| BTreeMap::from([(0, value)]);
+    let profile = |note: &str, value: i32, since: Option<&str>| TuningProfile {
+        note: note.into(),
+        core_offsets: offsets(value),
+        offsets_since_utc: since.map(Into::into),
+    };
+
+    let first = TuningProfile::resolve(profile("旧", -10, None), Some(profile("PBO", -15, None)), Some(offsets(-25)), "t1");
+    assert_eq!(first, profile("PBO", -25, Some("t1")));
+    let unchanged = TuningProfile::resolve(first.clone(), None, Some(offsets(-25)), "t2");
+    assert_eq!(unchanged, first);
+    let changed = TuningProfile::resolve(first.clone(), None, Some(offsets(-20)), "t3");
+    assert_eq!(changed, profile("PBO", -20, Some("t3")));
+
+    // 读不到时不沿用上次自动读取的值，但保留手动填写的值。
+    assert!(TuningProfile::resolve(first, None, None, "t4").core_offsets.is_empty());
+    let manual = profile("手动", -10, None);
+    assert_eq!(TuningProfile::resolve(manual.clone(), None, None, "t4"), manual);
 }
 
 #[tokio::test]

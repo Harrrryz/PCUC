@@ -152,13 +152,17 @@ The recorder always writes a rolling 24-hour buffer (at most 2 GB). Recordings a
 
 ### Per-core tuning
 
-Describe the current BIOS settings in `.artifacts/tuning-profile.json`; `start-phase2-recorder.ps1` attaches it to every new session. Core numbers start at 0 and match the `cpu.core.N.*` metrics.
+On Ryzen 9000 desktop CPUs the recorder reads the active Curve Optimizer offset of every core once at startup and stores it with each recording. It needs administrator rights and PawnIO. The probe can only send the read command; it never changes BIOS or CPU settings.
+
+The tuning page turns the data into a conclusion and a next step per core. "复制给 AI" copies the same data as text, without window titles.
+
+On other CPUs, describe the offsets in `.artifacts/tuning-profile.json`; it is loaded at startup. The note is used in both cases. Core numbers start at 0 and match the `cpu.core.N.*` metrics.
 
 ```json
 { "note": "PBO +200", "core_offsets": { "0": -20, "6": -30 } }
 ```
 
-- `GET /sessions/:id/core-tuning`: per-core clocks, temperature, power and WHEA errors under load
+- `GET /sessions/:id/core-tuning`: per-core clocks, temperature, power and WHEA errors under load. `clock_below_peers` only compares moments when all cores of a CCD are loaded.
 - `GET /core-tuning/compare?base=:id&target=:id`: differences between two sessions
 - `GET /sessions/:id/hardware-errors`: WHEA errors recorded by Windows during the session
 - `GET` / `PUT /sessions/:id/tuning-profile`: read or correct the BIOS notes of a session

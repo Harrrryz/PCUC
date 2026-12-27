@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import App from "./App";
-import { at, liveStatus, reviewWindow } from "./test/fixtures";
+import { at, coreEntry, liveStatus, reviewWindow } from "./test/fixtures";
 import { ThemeProvider } from "./theme";
 
 const session = {
@@ -15,19 +15,11 @@ const session = {
   end_reason: "completed",
 };
 const core = {
+  ...coreEntry,
   core_index: 6,
   ccd_index: 1,
-  apic_core_id: 8,
   bios_offset: -20,
-  sample_count: 10,
-  loaded_sample_count: 5,
-  loaded_effective_clock_mhz: 5180,
-  loaded_board_vcore_volts: 1.185,
-  loaded_power_watts: 8.6,
-  max_effective_clock_mhz: 5200,
-  max_temperature_c: 54,
   hardware_error_count: 2,
-  clock_below_peers: true,
 };
 
 function stubRecorder(overrides: Record<string, unknown> = {}) {
@@ -37,7 +29,14 @@ function stubRecorder(overrides: Record<string, unknown> = {}) {
     "/live/save-recent": { session_id: null },
     "/sessions/live/review-window": reviewWindow,
     "/sessions/live/rankings": { groups: [] },
-    "/sessions/live/core-tuning": { cores: [] },
+    "/status": { runtime: { cpu_name: "Ryzen 9" } },
+    "/sessions/live/tuning-profile": { note: "", core_offsets: { 0: -25 }, offsets_since_utc: at(1) },
+    "/sessions/live/core-tuning": {
+      loaded_threshold_percent: 80,
+      profile: { note: "", core_offsets: { 0: -25 }, offsets_since_utc: at(1) },
+      cores: [coreEntry],
+      unassigned_hardware_error_count: 0,
+    },
     "/sessions": [session],
     "/sessions/s1/review-overview": reviewWindow,
     "/sessions/s1/review-window": reviewWindow,
@@ -200,22 +199,57 @@ describe("App", () => {
     expect(await screen.findByText("没有 CPU 温度数据，无法判断。")).toBeInTheDocument();
   });
 
-  it("edits BIOS offsets in the core tuning view", async () => {
+  it("gives a conclusion for live data and copies a report for AI", async () => {
+    const fetchMock = stubRecorder();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    renderApp("/tuning");
+
+    expect(await screen.findByText("1 个核心都没发现问题")).toBeInTheDocument();
+    expect(screen.getByText("偏移由程序自动读取")).toBeInTheDocument();
+    // 不分析 BIOS 偏移变化之前的数据。
+    const [url] = fetchMock.mock.calls.find(([url]) => url.includes("/sessions/live/core-tuning"))!;
+    expect(new URL(url).searchParams.get("start_at_utc")).toBe(at(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "复制给 AI" }));
+    expect(await screen.findByRole("button", { name: "已复制" })).toBeInTheDocument();
+    expect(writeText.mock.calls[0][0]).toContain("CPU：Ryzen 9");
+  });
+
+  it("opens a recording in the tuning page and corrects its offsets", async () => {
     const fetchMock = stubRecorder();
     renderApp("/sessions/s1");
-    fireEvent.click(await screen.findByRole("radio", { name: "核心调校" }));
+    fireEvent.click(await screen.findByRole("link", { name: "分析核心" }));
 
-    const offset = await screen.findByLabelText("核心 6 BIOS 偏移");
-    expect(offset).toHaveValue("-20");
-    expect(screen.getByText("⚠ 2")).toBeInTheDocument();
+    expect(await screen.findByText("核心 6 报过硬件错误")).toBeInTheDocument();
+    expect(screen.getByLabelText("分析的数据")).toHaveValue("s1");
+    expect(screen.getByText("往回调：-20 → -15")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "修改" }));
+    const offset = screen.getByLabelText("核心 6 BIOS 偏移");
     fireEvent.change(offset, { target: { value: "abc" } });
-    expect(screen.getByRole("button", { name: "保存 BIOS 设置" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
     fireEvent.change(offset, { target: { value: "-30" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存 BIOS 设置" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
-    await screen.findByText("已保存");
+    await waitFor(() => expect(screen.queryByLabelText("核心 6 BIOS 偏移")).not.toBeInTheDocument());
     const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
     expect(JSON.parse(put![1]!.body as string)).toEqual({ note: "PBO", core_offsets: { 6: -30 } });
+  });
+
+  it("explains recordings without core data and reminds to resume a paused recorder", async () => {
+    stubRecorder({
+      "/live": { ...liveStatus, is_paused: true },
+      "/sessions": [{ ...session, probe_status: "disabled" }],
+      "/sessions/s1/core-tuning": { cores: [] },
+    });
+    renderApp("/tuning?session=s1");
+    expect(await screen.findByText(/请选别的录制/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "复制给 AI" })).not.toBeInTheDocument();
+
+    const source = screen.getByLabelText("分析的数据");
+    await waitFor(() => expect(source).toHaveValue("s1"));
+    fireEvent.change(source, { target: { value: "live" } });
+    expect(await screen.findByText(/先点左下角的“继续记录”/)).toBeInTheDocument();
   });
 
   it("switches and remembers the theme", () => {

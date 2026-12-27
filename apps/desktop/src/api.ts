@@ -101,6 +101,8 @@ export interface RankingGroup {
 export interface TuningProfile {
   note: string;
   core_offsets: Record<string, number>;
+  /** 从 CPU 自动读到这组偏移的最早时间；手动填写时没有。 */
+  offsets_since_utc?: string;
 }
 
 export interface CoreTuningEntry {
@@ -111,6 +113,8 @@ export interface CoreTuningEntry {
   sample_count: number;
   loaded_sample_count: number;
   loaded_effective_clock_mhz: number | null;
+  /** 同一 CCD 的核心同时满载时的频率，适合互相比较。 */
+  shared_load_clock_mhz: number | null;
   loaded_board_vcore_volts: number | null;
   loaded_power_watts: number | null;
   max_effective_clock_mhz: number | null;
@@ -126,15 +130,8 @@ export interface CoreTuningReport {
   unassigned_hardware_error_count: number;
 }
 
-export interface CoreTuningComparison {
-  cores: Array<{
-    core_index: number;
-    loaded_effective_clock_mhz: number | null;
-    loaded_board_vcore_volts: number | null;
-    loaded_power_watts: number | null;
-    max_effective_clock_mhz: number | null;
-    max_temperature_c: number | null;
-  }>;
+export interface RecorderStatus {
+  runtime: { cpu_name: string };
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -157,6 +154,7 @@ const post = <T,>(path: string) => request<T>(path, { method: "POST" });
 export const loadLiveStatus = () => request<LiveStatus>("/live");
 export const useLiveStatus = () =>
   useQuery({ queryKey: ["live"], queryFn: loadLiveStatus, refetchInterval: 2_000 });
+export const loadRecorderStatus = () => request<RecorderStatus>("/status");
 export const startRecording = () => post<void>("/live/recording/start");
 export const stopRecording = () => post<SavedRecording>("/live/recording/stop");
 export const saveRecent = (minutes: number) => post<SavedRecording>(`/live/save-recent${query({ minutes: String(minutes) })}`);
@@ -180,8 +178,8 @@ export const loadRankings = (sessionId: string, range?: TimeRange) =>
 export const loadCoreTuning = (sessionId: string, range?: TimeRange) =>
   request<CoreTuningReport>(`${sessionPath(sessionId)}/core-tuning${query({ ...range })}`);
 
-export const compareCoreTuning = (base: string, target: string) =>
-  request<CoreTuningComparison>(`/core-tuning/compare${query({ base, target })}`);
+export const loadTuningProfile = (sessionId: string) =>
+  request<TuningProfile>(`${sessionPath(sessionId)}/tuning-profile`);
 
 export const saveTuningProfile = (sessionId: string, profile: TuningProfile) =>
   request<TuningProfile>(`${sessionPath(sessionId)}/tuning-profile`, {

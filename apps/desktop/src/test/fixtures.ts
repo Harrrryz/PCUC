@@ -1,4 +1,4 @@
-import type { ReviewWindow } from "../api";
+import type { CoreTuningEntry, ReviewWindow } from "../api";
 
 export const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
 
@@ -18,6 +18,23 @@ export const liveStatus = {
   used_bytes: 300 * 1024 * 1024,
   max_bytes: 2 * 1024 * 1024 * 1024,
   retention_hours: 24,
+};
+
+export const coreEntry: CoreTuningEntry = {
+  core_index: 0,
+  ccd_index: 0,
+  apic_core_id: 0,
+  bios_offset: -25,
+  sample_count: 700,
+  loaded_sample_count: 600,
+  loaded_effective_clock_mhz: 5300,
+  shared_load_clock_mhz: 5200,
+  loaded_board_vcore_volts: 1.185,
+  loaded_power_watts: 10,
+  max_effective_clock_mhz: 5600,
+  max_temperature_c: 80,
+  hardware_error_count: 0,
+  clock_below_peers: false,
 };
 
 export const reviewWindow: ReviewWindow = {

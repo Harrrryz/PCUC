@@ -62,6 +62,10 @@ name = "probe_bootstrap"
 path = "tests/probe/bootstrap.rs"
 
 [[test]]
+name = "probe_core_offsets"
+path = "tests/probe/core_offsets.rs"
+
+[[test]]
 name = "probe_ingest"
 path = "tests/probe/ingest.rs"
 

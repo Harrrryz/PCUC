@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 
 import { loadWindow, type MetricSummary } from "../api";
 import type { VisibleRange } from "../charts/Chart";
@@ -8,7 +8,6 @@ import type { CoreMetric } from "../charts/data";
 import { LoadError, Message, Segmented } from "../components";
 import { formatDateTime, formatDuration, formatNumber, formatUnit } from "../format";
 import { Toolbar } from "../Shell";
-import { CoreTuningPanel } from "./CoreTuningPanel";
 import { TimelineView } from "./TimelineView";
 
 /** 切换录制时重新创建页面，避免沿用上一个录制的缩放。 */
@@ -18,7 +17,7 @@ export function ReviewPage() {
 }
 
 function Review({ sessionId }: { sessionId: string }) {
-  const [tab, setTab] = useState<"timeline" | "cores" | "metrics">("timeline");
+  const [tab, setTab] = useState<"timeline" | "metrics">("timeline");
   const [zoom, setZoom] = useState<VisibleRange | null>(null);
   const [coreMetric, setCoreMetric] = useState<CoreMetric>("effective_clock");
   const full = useQuery({ queryKey: ["window", sessionId], queryFn: () => loadWindow(sessionId) });
@@ -42,12 +41,14 @@ function Review({ sessionId }: { sessionId: string }) {
           label="页面"
           options={[
             { value: "timeline", label: "时间轴" },
-            { value: "cores", label: "核心调校" },
             { value: "metrics", label: "全部指标" },
           ]}
           value={tab}
           onChange={setTab}
         />
+        <Link className="button" to={`/tuning?session=${sessionId}`}>
+          分析核心
+        </Link>
       </Toolbar>
       {tab === "timeline" && (
         <TimelineView
@@ -58,11 +59,6 @@ function Review({ sessionId }: { sessionId: string }) {
           coreMetric={coreMetric}
           onCoreMetric={setCoreMetric}
         />
-      )}
-      {tab === "cores" && (
-        <div className="page-body">
-          <CoreTuningPanel sessionId={sessionId} />
-        </div>
       )}
       {tab === "metrics" && (
         <div className="page-body">

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use sysinfo::{CpuRefreshKind, RefreshKind, System};
 use tokio::sync::RwLock;
 
 use crate::{
@@ -27,6 +28,7 @@ pub struct RuntimeTruthStatus {
     pub host_os: String,
     pub host_is_windows: bool,
     pub capture_mode: String,
+    pub cpu_name: String,
     pub foreground_window_support: String,
 }
 
@@ -107,6 +109,7 @@ impl RuntimeTruthStatus {
             } else {
                 "non-windows-preview".into()
             },
+            cpu_name: detect_cpu_name(),
             foreground_window_support: if has_interactive_desktop() {
                 "native".into()
             } else {
@@ -114,4 +117,12 @@ impl RuntimeTruthStatus {
             },
         }
     }
+}
+
+fn detect_cpu_name() -> String {
+    System::new_with_specifics(RefreshKind::new().with_cpu(CpuRefreshKind::new()))
+        .cpus()
+        .first()
+        .map(|cpu| cpu.brand().trim().to_string())
+        .unwrap_or_default()
 }

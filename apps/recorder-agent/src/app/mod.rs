@@ -38,6 +38,7 @@ use crate::{
     },
     probe::{
         bootstrap::{self as probe_bootstrap, SystemAmdSdkBootstrapRunner},
+        core_offsets::read_core_offsets,
         status::{has_valid_cpu_temperature, resolve_probe_status, ProbeBatchOutcome},
         task::{spawn_probe_task, ProbeTaskEvent},
     },
@@ -65,6 +66,7 @@ use crate::{
         tuning_storage::{
             insert_hardware_errors,
             load_last_incomplete_session,
+            load_tuning_profile,
             save_tuning_profile,
         },
     },
@@ -135,13 +137,6 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
         log_info("recorder", &format!("已保存上次中断的录制: {recovered}"));
     }
     prune_live(&conn)?;
-    if let Some(path) = &config.tuning_profile_path {
-        match load_tuning_profile_file(path) {
-            Ok(profile) => save_tuning_profile(&conn, &session_id, &profile)?,
-            Err(error) => log_warn("tuning", &format!("BIOS 设置备注未载入: {error:#}")),
-        }
-    }
-
     if config.print_events {
         log_info("recorder", "实时记录已开始");
     }
@@ -153,11 +148,18 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
     let cpu_brand = probe_bootstrap::current_cpu_brand_hint();
     let expects_cpu_temperature = probe_bootstrap::is_amd_cpu(&cpu_brand);
     let mut cpu_temperature_missing = false;
+    let mut detected_offsets = None;
 
     if config.enable_probe {
         let mut bootstrap_runner = SystemAmdSdkBootstrapRunner;
         if let Err(error) = probe_bootstrap::ensure_amd_sdk_ready(&cpu_brand, &config.probe_command, &mut bootstrap_runner) {
             log_warn("bootstrap", &format!("AMD SDK bootstrap unavailable: {error:#}"));
+        }
+        if expects_cpu_temperature {
+            detected_offsets = read_core_offsets(&config.probe_command, &topology.cores)
+                .await
+                .inspect_err(|error| log_warn("tuning", &format!("没有读到核心偏移: {error:#}")))
+                .ok();
         }
 
         let probe_interval_ms = config.probe_interval_ms.to_string();
@@ -183,6 +185,19 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
             resolve_probe_status(ProbeBatchOutcome::Disabled),
         )?;
     }
+
+    let file_profile = config.tuning_profile_path.as_deref().and_then(|path| {
+        load_tuning_profile_file(path)
+            .inspect_err(|error| log_warn("tuning", &format!("BIOS 设置备注未载入: {error:#}")))
+            .ok()
+    });
+    let profile = TuningProfile::resolve(
+        load_tuning_profile(&conn, &session_id)?,
+        file_profile,
+        detected_offsets,
+        &started_at.to_rfc3339(),
+    );
+    save_tuning_profile(&conn, &session_id, &profile)?;
 
     if cfg!(windows) && !has_interactive_desktop() {
         log_warn("window", "当前会话无法访问桌面（例如通过 SSH 启动），窗口信息不可用；请加 -Desktop 启动");

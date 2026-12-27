@@ -16,15 +16,39 @@ const LOW_CLOCK_RATIO: f64 = 0.97;
 const MAX_CORE_INDEX: u32 = 1023;
 const MAX_ABSOLUTE_OFFSET: i32 = 1000;
 
-/// 用户手动填写的 BIOS 设置，核心编号与 `cpu.core.N.*` 一致（从 0 开始）。
+/// 录制时的 BIOS 设置，核心编号与 `cpu.core.N.*` 一致（从 0 开始）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct TuningProfile {
     pub note: String,
     pub core_offsets: BTreeMap<u32, i32>,
+    /// 从 CPU 自动读到这组偏移的最早时间；手动填写时为空。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offsets_since_utc: Option<String>,
 }
 
 impl TuningProfile {
+    /// 决定这次启动使用的设置：读到的偏移最可信，其次是配置文件，最后是之前手动填写的内容。
+    pub fn resolve(
+        previous: Self,
+        file: Option<Self>,
+        detected: Option<BTreeMap<u32, i32>>,
+        now_utc: &str,
+    ) -> Self {
+        let Some(core_offsets) = detected else {
+            return file.unwrap_or_else(|| match previous.offsets_since_utc {
+                // 上次读到的偏移可能已经改过，这次读不到就不再沿用。
+                Some(_) => Self { note: previous.note, ..Self::default() },
+                None => previous,
+            });
+        };
+        let offsets_since_utc = previous
+            .offsets_since_utc
+            .filter(|_| previous.core_offsets == core_offsets)
+            .or_else(|| Some(now_utc.to_string()));
+        Self { note: file.map_or(previous.note, |file| file.note), core_offsets, offsets_since_utc }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         for (core_index, offset) in &self.core_offsets {
             if *core_index > MAX_CORE_INDEX || offset.abs() > MAX_ABSOLUTE_OFFSET {
@@ -53,7 +77,9 @@ pub struct CoreTuningEntry {
     pub max_effective_clock_mhz: Option<f64>,
     pub max_temperature_c: Option<f64>,
     pub hardware_error_count: usize,
-    /// 满载有效频率明显低于同一 CCD 的中位数；样本不足时为空。
+    /// 同一 CCD 的核心同时满载时的有效频率。单核负载时频率更高，混在一起无法互相比较。
+    pub shared_load_clock_mhz: Option<f64>,
+    /// 同时满载时频率明显低于同一 CCD 的中位数；样本不足时为空。
     pub clock_below_peers: Option<bool>,
 }
 
@@ -170,7 +196,7 @@ pub fn build_core_tuning_report(
     }
 
     let mut cores = entries.into_values().collect::<Vec<_>>();
-    mark_low_clocks(&mut cores);
+    compare_shared_load_clocks(&mut cores, &samples);
 
     CoreTuningReport {
         session_id: session_id.to_string(),
@@ -259,29 +285,41 @@ pub fn parse_core_key(key: &str) -> Option<(u32, &str)> {
     Some((core_index.parse().ok()?, metric))
 }
 
-fn mark_low_clocks(cores: &mut [CoreTuningEntry]) {
-    let mut clocks_by_ccd = BTreeMap::<Option<u32>, Vec<f64>>::new();
-    for core in cores.iter() {
-        if let Some(clock) = comparable_clock(core) {
-            clocks_by_ccd.entry(core.ccd_index).or_default().push(clock);
-        }
+fn compare_shared_load_clocks(
+    cores: &mut [CoreTuningEntry],
+    samples: &BTreeMap<u32, BTreeMap<&str, CoreSample>>,
+) {
+    let mut groups = BTreeMap::<Option<u32>, Vec<&mut CoreTuningEntry>>::new();
+    for core in cores.iter_mut().filter(|core| samples.contains_key(&core.core_index)) {
+        groups.entry(core.ccd_index).or_default().push(core);
     }
 
-    for core in cores {
-        let Some(clock) = comparable_clock(core) else {
+    for group in groups.values_mut().filter(|group| group.len() >= MIN_PEER_CORES) {
+        let peers = group.iter().map(|core| &samples[&core.core_index]).collect::<Vec<_>>();
+        let shared_clocks = peers[0]
+            .keys()
+            .filter_map(|timestamp| {
+                peers
+                    .iter()
+                    .map(|peer| peer.get(timestamp).filter(|sample| sample.is_loaded())?.effective_clock)
+                    .collect::<Option<Vec<_>>>()
+            })
+            .collect::<Vec<_>>();
+        if shared_clocks.len() < MIN_LOADED_SAMPLES_FOR_COMPARISON {
             continue;
-        };
-        let peers = clocks_by_ccd.get_mut(&core.ccd_index).expect("ccd group exists");
-        if peers.len() >= MIN_PEER_CORES {
-            peers.sort_by(f64::total_cmp);
-            core.clock_below_peers = Some(clock < peers[peers.len() / 2] * LOW_CLOCK_RATIO);
+        }
+
+        let clocks = (0..group.len())
+            .filter_map(|index| average(shared_clocks.iter().map(|clocks| clocks[index])))
+            .collect::<Vec<_>>();
+        let mut sorted = clocks.clone();
+        sorted.sort_by(f64::total_cmp);
+        let median = sorted[sorted.len() / 2];
+        for (core, clock) in group.iter_mut().zip(clocks) {
+            core.shared_load_clock_mhz = Some(clock);
+            core.clock_below_peers = Some(clock < median * LOW_CLOCK_RATIO);
         }
     }
-}
-
-fn comparable_clock(core: &CoreTuningEntry) -> Option<f64> {
-    core.loaded_effective_clock_mhz
-        .filter(|_| core.loaded_sample_count >= MIN_LOADED_SAMPLES_FOR_COMPARISON)
 }
 
 fn average(values: impl Iterator<Item = f64>) -> Option<f64> {

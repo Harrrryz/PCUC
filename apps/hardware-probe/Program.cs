@@ -13,6 +13,21 @@ if (args.Contains("--bootstrap-amd-sdk"))
     return;
 }
 
+if (args.Contains("--read-core-offsets"))
+{
+    try
+    {
+        Console.WriteLine(JsonSerializer.Serialize(RyzenCoreOffsetReader.Read()));
+    }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine(error.Message);
+        Environment.ExitCode = 1;
+    }
+
+    return;
+}
+
 var once = args.Contains("--once");
 var intervalMs = GetIntervalMs(args);
 var serializerOptions = new JsonSerializerOptions

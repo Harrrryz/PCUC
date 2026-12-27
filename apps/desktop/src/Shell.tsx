@@ -19,6 +19,7 @@ const RECENT_MINUTES = 5;
 const ICONS = {
   live: "M2 9h3l2-5 3 10 2-5h4",
   recordings: "M3 4.5h12M3 9h12M3 13.5h12",
+  tuning: "M5 5h8v8H5zM7 2.5V5M11 2.5V5M7 13v2.5M11 13v2.5M2.5 7H5M2.5 11H5M13 7h2.5M13 11h2.5",
   settings: "M3 5.5h6m4 0h2M3 12.5h2m4 0h6M11 3.5v4M7 10.5v4",
 };
 
@@ -44,6 +45,10 @@ export function Shell({ children }: { children: ReactNode }) {
           <NavLink to="/recordings">
             <Icon path={ICONS.recordings} />
             录制
+          </NavLink>
+          <NavLink to="/tuning">
+            <Icon path={ICONS.tuning} />
+            调校
           </NavLink>
           <NavLink to="/settings">
             <Icon path={ICONS.settings} />
