@@ -9,12 +9,14 @@ use recorder_agent::session::storage::{
     insert_session,
     list_sessions,
     load_process_samples,
+    load_review_window,
     load_telemetry_samples,
     load_session_timeline,
     mark_session_ended,
     recover_incomplete_sessions,
     update_session_probe_status,
 };
+use recorder_agent::session::{metric_series::MetricFilter, models::ReviewTimeRange};
 use rusqlite::Connection;
 use serde_json::Value;
 use tempfile::{tempdir, NamedTempFile};
@@ -710,4 +712,34 @@ fn drops_focus_events_from_apps_without_visible_windows() {
     let events = load_session_timeline(&conn, "s").unwrap().unwrap().events;
 
     assert_eq!(events.iter().map(|event| event.process_name.as_str()).collect::<Vec<_>>(), ["chrome.exe"]);
+}
+
+#[test]
+fn explains_every_temperature_rise_in_the_review_window() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, "s", "2026-04-16T20:00:00Z").unwrap();
+    for minute in 0..7 {
+        for second in 0..40 {
+            let is_hot = (20..24).contains(&second);
+            let timestamp = format!("2026-04-16T20:{minute:02}:{second:02}+00:00");
+            let temperature = if is_hot { 65.0 } else { 50.0 };
+            insert_telemetry_sample(&conn, "s", &timestamp, "cpu.package.temp", temperature, "C", "valid").unwrap();
+            let usage = if is_hot { 90.0 } else { 5.0 };
+            let app = format!("app-{minute}.exe");
+            insert_process_sample(&conn, "s", &timestamp, &app, 1, None, None, Some(true), usage, 1, "x").unwrap();
+        }
+    }
+    conn.execute("UPDATE process_values SET process_count = 1", []).unwrap();
+
+    let window = load_review_window(&conn, "s", &ReviewTimeRange::default(), &MetricFilter::default(), 600)
+        .unwrap()
+        .unwrap();
+
+    let causes = window
+        .anomaly_spans
+        .iter()
+        .map(|span| span.usage_increases.as_ref().unwrap()[0].app.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(causes, (0..7).map(|minute| format!("app-{minute}.exe")).collect::<Vec<_>>());
 }

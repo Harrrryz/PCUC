@@ -1,0 +1,50 @@
+import type { ReviewWindow } from "../api";
+
+export const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+
+const series = (key: string, values: number[]) => ({
+  key,
+  unit: "",
+  points: values.map((value, second) => ({ timestamp_utc: at(second), value })),
+});
+
+export const reviewWindow: ReviewWindow = {
+  bounds: { start_at_utc: at(0), end_at_utc: at(4) },
+  metric_series: [
+    series("cpu.package.temp", [50, 51, 62, 60]),
+    series("gpu.core.temp", [40, 41, 41, 42]),
+    series("cpu.effective_clock", [100, 200, 900, 300]),
+    series("cpu.core.0.effective_clock", [0, 0, 5200, 100]),
+    series("cpu.core.10.effective_clock", [10, 900, 0, 0]),
+    series("cpu.core.2.effective_clock", [20, 30, 40, 50]),
+  ],
+  metric_summaries: [
+    {
+      key: "cpu.package.temp",
+      unit: "C",
+      display_label: "CPU 温度",
+      category_label: "温度",
+      latest_value: 60,
+      min_value: 50,
+      max_value: 62,
+    },
+  ],
+  foreground_activity: [
+    { app: "chrome.exe", title: "<b>哔哩哔哩</b>", start_at_utc: at(0), end_at_utc: at(3) },
+    { app: "Code.exe", title: "PCUC", start_at_utc: at(3), end_at_utc: at(4) },
+  ],
+  anomaly_spans: [
+    {
+      id: "rise-1",
+      start_at_utc: at(1),
+      end_at_utc: at(2),
+      start_value: 51,
+      peak_value: 62,
+      peak_core_index: 0,
+      peak_core_clock_mhz: 5200,
+      foreground_app: "chrome.exe",
+      foreground_title: "哔哩哔哩",
+      usage_increases: [{ app: "chrome.exe", increase_percent: 120 }],
+    },
+  ],
+};

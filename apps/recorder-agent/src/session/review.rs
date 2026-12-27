@@ -4,7 +4,7 @@ use pcuc_contracts::{EventRecord, EventType, SessionSummary};
 
 use crate::session::models::{
     AnalysisAnomalyCandidate, AnalysisBundle, AnalysisEvidenceRef, AnalysisMetricSummary,
-    AppLane, AppLaneCollection, AppLaneSegment, ForegroundActivity, PersistedProcessSample,
+    AppLane, AppLaneCollection, AppUsageIncrease, AppLaneSegment, ForegroundActivity, PersistedProcessSample,
     PersistedTelemetrySample,
     RankingEntry, RankingGroup, RankingPanel, ReviewAnomalySpan, ReviewMarker, ReviewMetricPoint,
     ReviewMetricSeries, ReviewMetricSummary, ReviewOverview, ReviewTimeBounds, ReviewWindow,
@@ -924,6 +924,7 @@ fn build_anomaly_spans(
                 peak_core_clock_mhz: peak_core.map(|(_, clock)| clock),
                 foreground_app: foreground.map(|activity| activity.app.clone()),
                 foreground_title: foreground.map(|activity| activity.title.clone()),
+                usage_increases: None,
             }
         })
         .collect()
@@ -1033,13 +1034,25 @@ fn build_thermal_entries(
         .collect()
 }
 
-/// 对比升温前后各软件的 CPU 占用，列出涨幅最大的几个，并附上当时的前台活动。
-fn build_usage_increase_entry(
-    anomaly: &ReviewAnomalySpan,
+/// 计算升温原因需要的进程数据时间范围，没有升温时为空。
+pub fn usage_sample_range(span: &ReviewAnomalySpan) -> ReviewTimeRange {
+    let shifted = |timestamp: &str, offset_ms: i64| {
+        chrono::DateTime::from_timestamp_millis(timestamp_ms(timestamp) + offset_ms)
+            .map(|time| time.to_rfc3339())
+    };
+    ReviewTimeRange {
+        start_at_utc: shifted(&span.start_at_utc, -USAGE_MARGIN_MS - USAGE_BASELINE_MS),
+        end_at_utc: shifted(&span.end_at_utc, USAGE_MARGIN_MS + 1),
+    }
+}
+
+/// 对比升温前后各软件的平均 CPU 占用，返回涨幅最大的几个。
+pub fn find_usage_increases(
+    span: &ReviewAnomalySpan,
     process_samples: &[PersistedProcessSample],
-) -> Option<RankingEntry> {
-    let start_ms = timestamp_ms(&anomaly.start_at_utc) - USAGE_MARGIN_MS;
-    let end_ms = timestamp_ms(&anomaly.end_at_utc) + USAGE_MARGIN_MS;
+) -> Option<Vec<AppUsageIncrease>> {
+    let start_ms = timestamp_ms(&span.start_at_utc) - USAGE_MARGIN_MS;
+    let end_ms = timestamp_ms(&span.end_at_utc) + USAGE_MARGIN_MS;
     let mut before_polls = BTreeSet::new();
     let mut during_polls = BTreeSet::new();
     let mut usage = BTreeMap::<String, (String, f64, f64)>::new();
@@ -1066,15 +1079,23 @@ fn build_usage_increase_entry(
 
     let mut increases = usage
         .into_values()
-        .map(|(label, before, during)| {
+        .map(|(app, before, during)| {
             let before = before / before_polls.len().max(1) as f64;
-            (label, during / during_polls.len() as f64 - before)
+            let increase_percent = during / during_polls.len() as f64 - before;
+            AppUsageIncrease { app, increase_percent }
         })
-        .filter(|(_, increase)| *increase >= MIN_USAGE_INCREASE_PERCENT)
+        .filter(|increase| increase.increase_percent >= MIN_USAGE_INCREASE_PERCENT)
         .collect::<Vec<_>>();
-    increases.sort_by(|left, right| right.1.total_cmp(&left.1));
+    increases.sort_by(|left, right| right.increase_percent.total_cmp(&left.increase_percent));
     increases.truncate(MAX_SUSPECT_APPS);
+    Some(increases)
+}
 
+fn build_usage_increase_entry(
+    anomaly: &ReviewAnomalySpan,
+    process_samples: &[PersistedProcessSample],
+) -> Option<RankingEntry> {
+    let increases = find_usage_increases(anomaly, process_samples)?;
     let foreground = match (&anomaly.foreground_app, &anomaly.foreground_title) {
         (Some(app), Some(title)) if !title.is_empty() && title != app => format!("当时正在使用 {app}：{title}"),
         (Some(app), _) => format!("当时正在使用 {app}"),
@@ -1082,11 +1103,11 @@ fn build_usage_increase_entry(
     };
     let suspects = increases
         .iter()
-        .map(|(label, increase)| format!("{label} +{increase:.0}%"))
+        .map(|increase| format!("{} +{:.0}%", increase.app, increase.increase_percent))
         .collect::<Vec<_>>()
         .join("、");
     let (label, cause) = match increases.first() {
-        Some((label, _)) => (label.clone(), format!("占用上涨最多（单个核心的百分比）：{suspects}")),
+        Some(top) => (top.app.clone(), format!("占用上涨最多（单个核心的百分比）：{suspects}")),
         None => ("没有明显的高占用软件".to_string(), "各软件占用都没有明显上涨".to_string()),
     };
     Some(RankingEntry {

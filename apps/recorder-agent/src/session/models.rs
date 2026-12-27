@@ -78,6 +78,15 @@ pub struct ReviewAnomalySpan {
     /// 异常发生时正在使用的软件和窗口标题。
     pub foreground_app: Option<String>,
     pub foreground_title: Option<String>,
+    /// 与升温前相比 CPU 占用上涨最多的软件；为空表示没有可对比的进程数据。
+    pub usage_increases: Option<Vec<AppUsageIncrease>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AppUsageIncrease {
+    pub app: String,
+    /// 单个核心的百分比，多线程程序可以超过 100。
+    pub increase_percent: f64,
 }
 
 /// 前台软件及其内部活动，例如浏览器的网页、编辑器的项目。

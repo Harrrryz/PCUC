@@ -21,6 +21,8 @@ use crate::session::review::{
     assemble_review_window,
     build_app_lane_collection,
     build_ranking_panel,
+    find_usage_increases,
+    usage_sample_range,
     CPU_TEMPERATURE_KEYS,
 };
 
@@ -484,7 +486,18 @@ pub fn load_review_window(
     };
     let metrics = load_metric_series(conn, session_id, range, filter)?;
 
-    Ok(Some(assemble_review_window(&session, &timeline, range, &metrics, max_points)))
+    let mut window = assemble_review_window(&session, &timeline, range, &metrics, max_points);
+    for span in &mut window.anomaly_spans {
+        let sample_range = usage_sample_range(span);
+        let samples = load_process_samples(
+            conn,
+            session_id,
+            sample_range.start_at_utc.as_deref(),
+            sample_range.end_at_utc.as_deref(),
+        )?;
+        span.usage_increases = find_usage_increases(span, &samples);
+    }
+    Ok(Some(window))
 }
 pub fn load_app_lane_collection(
     conn: &Connection,
