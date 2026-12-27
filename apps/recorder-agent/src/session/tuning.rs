@@ -9,6 +9,16 @@ use crate::{
 
 /// 主板测得的 Vcore，是所有核心共用的供电电压。
 pub const BOARD_VCORE_KEY: &str = "raw.voltage.vcore";
+pub const CLOCK_LIMIT_KEY: &str = "cpu.clock.limit";
+/// 各项上限：名称、当前值、上限。
+pub const LIMIT_KEYS: [(LimitKind, &str, &str); 4] = [
+    (LimitKind::Ppt, "cpu.ppt.power", "cpu.ppt.limit"),
+    (LimitKind::Tdc, "cpu.tdc.current", "cpu.tdc.limit"),
+    (LimitKind::Edc, "cpu.edc.current", "cpu.edc.limit"),
+    (LimitKind::Temperature, "cpu.package.temp", "cpu.temp.limit"),
+];
+/// CPU 会在上限附近小幅波动，接近到这个比例就算碰到。
+const LIMIT_REACHED_RATIO: f64 = 0.98;
 const LOADED_THRESHOLD_PERCENT: f64 = 80.0;
 const MIN_LOADED_SAMPLES_FOR_COMPARISON: usize = 5;
 const MIN_PEER_CORES: usize = 3;
@@ -83,12 +93,44 @@ pub struct CoreTuningEntry {
     pub clock_below_peers: Option<bool>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum LimitKind {
+    Ppt,
+    Tdc,
+    Edc,
+    Temperature,
+}
+
+/// 全核满载期间某项上限的使用情况。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LimitUsage {
+    pub kind: LimitKind,
+    /// 最近一次读到的上限。
+    pub limit: f64,
+    pub loaded_average: f64,
+    pub loaded_max: f64,
+    /// 碰到上限的时间占全核满载时间的百分比。
+    pub reached_percent: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct CpuLimitReport {
+    /// 全部核心同时满载，并且读到了上限的样本数。
+    pub loaded_sample_count: usize,
+    /// 没有全核满载或没有读到上限时为空。
+    pub limits: Vec<LimitUsage>,
+    pub max_clock_mhz: Option<f64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CoreTuningReport {
     pub session_id: String,
     pub loaded_threshold_percent: f64,
     pub profile: TuningProfile,
     pub cores: Vec<CoreTuningEntry>,
+    #[serde(default)]
+    pub cpu_limits: CpuLimitReport,
     /// 无法对应到具体核心的硬件错误，例如内存或 PCIe 错误。
     pub unassigned_hardware_error_count: usize,
 }
@@ -203,6 +245,7 @@ pub fn build_core_tuning_report(
         loaded_threshold_percent: LOADED_THRESHOLD_PERCENT,
         profile,
         cores,
+        cpu_limits: summarize_limits(telemetry, &samples),
         unassigned_hardware_error_count: errors
             .iter()
             .filter(|error| error.core_index.is_none())
@@ -249,6 +292,53 @@ pub fn compare_core_tuning(base: &CoreTuningReport, target: &CoreTuningReport) -
             })
             .collect(),
     }
+}
+
+/// 只看全部核心同时满载的时刻；单核负载碰不到整颗 CPU 的上限。
+fn summarize_limits(
+    telemetry: &[PersistedTelemetrySample],
+    samples: &BTreeMap<u32, BTreeMap<&str, CoreSample>>,
+) -> CpuLimitReport {
+    let mut values = BTreeMap::<&str, BTreeMap<&str, f64>>::new();
+    for sample in telemetry.iter().filter(|sample| sample.quality_flag == "valid") {
+        if parse_core_key(&sample.key).is_none() {
+            values.entry(&sample.key).or_default().insert(&sample.timestamp_utc, sample.value);
+        }
+    }
+    let is_fully_loaded = |timestamp: &str| {
+        !samples.is_empty()
+            && samples.values().all(|core| core.get(timestamp).is_some_and(CoreSample::is_loaded))
+    };
+
+    let mut report = CpuLimitReport {
+        max_clock_mhz: values.get(CLOCK_LIMIT_KEY).and_then(|clocks| clocks.values().last().copied()),
+        ..CpuLimitReport::default()
+    };
+    for (kind, value_key, limit_key) in LIMIT_KEYS {
+        let (Some(readings), Some(limits)) = (values.get(value_key), values.get(limit_key)) else {
+            continue;
+        };
+        let loaded = limits
+            .iter()
+            .filter(|(timestamp, _)| is_fully_loaded(timestamp))
+            .filter_map(|(timestamp, limit)| Some((*readings.get(timestamp)?, *limit)))
+            .collect::<Vec<_>>();
+        let (Some(loaded_average), Some(loaded_max), Some((_, limit))) =
+            (average(loaded.iter().map(|(value, _)| *value)), maximum(loaded.iter().map(|(value, _)| *value)), loaded.last())
+        else {
+            continue;
+        };
+        let reached = loaded.iter().filter(|(value, limit)| *value >= limit * LIMIT_REACHED_RATIO).count();
+        report.loaded_sample_count = report.loaded_sample_count.max(loaded.len());
+        report.limits.push(LimitUsage {
+            kind,
+            limit: *limit,
+            loaded_average,
+            loaded_max,
+            reached_percent: reached as f64 / loaded.len() as f64 * 100.0,
+        });
+    }
+    report
 }
 
 fn group_core_samples(

@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { CoreTuningReport } from "./api";
-import { at, coreEntry, reviewWindow } from "./test/fixtures";
-import { buildAiReport, describeChange, describeCore, summarize } from "./tuning";
+import { at, coreEntry, cpuLimits, reviewWindow } from "./test/fixtures";
+import { buildAiReport, describeChange, describeCore, describeLimits, summarize } from "./tuning";
 
 const report = (cores: CoreTuningReport["cores"], unassigned = 0): CoreTuningReport => ({
   loaded_threshold_percent: 80,
+  cpu_limits: cpuLimits,
   profile: { note: "PBO", core_offsets: { 0: -25 }, offsets_since_utc: at(0) },
   cores,
   unassigned_hardware_error_count: unassigned,
@@ -38,6 +39,15 @@ describe("tuning results", () => {
     expect(describeChange(report([unmeasured]), report([faster]))).toContain("无法对比");
   });
 
+  it("explains which limit holds back all-core load", () => {
+    const withLimits = (cpu_limits: Partial<typeof cpuLimits>) =>
+      describeLimits({ ...report([coreEntry]), cpu_limits: { ...cpuLimits, ...cpu_limits } });
+    expect(withLimits({})).toBe("全核满载时碰到：功耗上限（PPT） 162 W（90% 的时间）");
+    expect(withLimits({ limits: cpuLimits.limits.slice(1) })).toContain("最接近的是温度上限：平均 80 / 95 °C");
+    expect(withLimits({ loaded_sample_count: 3 })).toContain("还没有足够的全核满载数据");
+    expect(withLimits({ loaded_sample_count: 0, limits: [], max_clock_mhz: null })).toBeNull();
+  });
+
   it("writes a report for AI without window titles", () => {
     const text = buildAiReport({
       cpuName: "Ryzen",
@@ -50,6 +60,7 @@ describe("tuning results", () => {
     expect(text).toContain("| 0 | 0 | -25 | 600 |");
     expect(text).toContain("51 → 62 °C：chrome 多用 1.2 个核心");
     expect(text).not.toContain("30 → 62 °C");
+    expect(text).toContain("功耗上限（PPT）：162 W；全核满载平均 161.0，最高 162.0，90% 的时间碰到");
     expect(text).not.toContain("哔哩哔哩");
   });
 });

@@ -5,7 +5,7 @@ use crate::{
     session::{
         models::PersistedTelemetrySample,
         storage::load_session_summary,
-        tuning::{build_core_tuning_report, CoreTuningReport, TuningProfile, BOARD_VCORE_KEY},
+        tuning::{build_core_tuning_report, CoreTuningReport, TuningProfile, BOARD_VCORE_KEY, CLOCK_LIMIT_KEY, LIMIT_KEYS},
     },
 };
 
@@ -143,13 +143,19 @@ pub fn load_core_tuning_report(
 
     let start_at_utc = start_at_utc.unwrap_or("");
     let end_at_utc = end_at_utc.unwrap_or("9999-12-31T23:59:59Z");
+    let cpu_keys = LIMIT_KEYS
+        .iter()
+        .flat_map(|(_, value_key, limit_key)| [*value_key, *limit_key])
+        .chain([BOARD_VCORE_KEY, CLOCK_LIMIT_KEY])
+        .collect::<Vec<_>>();
+    let cpu_keys = serde_json::to_string(&cpu_keys)?;
     let mut statement = conn.prepare(
         "SELECT timestamp_utc, key, value, unit, quality_flag FROM telemetry
          WHERE session_id = ?1 AND timestamp_utc >= ?2 AND timestamp_utc <= ?3
-           AND (key LIKE 'cpu.core.%' OR key = ?4)",
+           AND (key LIKE 'cpu.core.%' OR key IN (SELECT value FROM json_each(?4)))",
     )?;
     let telemetry = statement
-        .query_map([session_id, start_at_utc, end_at_utc, BOARD_VCORE_KEY], |row| {
+        .query_map([session_id, start_at_utc, end_at_utc, cpu_keys.as_str()], |row| {
             Ok(PersistedTelemetrySample {
                 timestamp_utc: row.get(0)?,
                 key: row.get(1)?,

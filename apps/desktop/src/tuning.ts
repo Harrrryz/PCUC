@@ -1,4 +1,4 @@
-import type { CoreTuningEntry, CoreTuningReport, TemperatureRise, TimeRange } from "./api";
+import type { CoreTuningEntry, CoreTuningReport, LimitUsage, TemperatureRise, TimeRange } from "./api";
 import { formatApp, formatDateTime, formatNumber } from "./format";
 
 /** 探针每秒采样一次；满载不到一分钟不算测过。 */
@@ -54,6 +54,52 @@ export function summarize(report: CoreTuningReport): Summary {
     return { verdict: "untested", title: "没有硬件错误，满载数据不足" };
   }
   return { verdict: "ok", title: "没有硬件错误" };
+}
+
+const LIMITS: Record<LimitUsage["kind"], { name: string; unit: string }> = {
+  ppt: { name: "功耗上限（PPT）", unit: "W" },
+  tdc: { name: "持续电流上限（TDC）", unit: "A" },
+  edc: { name: "瞬时电流上限（EDC）", unit: "A" },
+  temperature: { name: "温度上限", unit: "°C" },
+};
+const MIN_LIMIT_SAMPLES = 20;
+/** 碰到上限的时间超过这个比例，才算被它限制。 */
+const HELD_BACK_PERCENT = 50;
+
+/** 没有读到上限时为空，例如旧录制。 */
+export function describeLimits({ cpu_limits }: CoreTuningReport): string | null {
+  const { limits, loaded_sample_count, max_clock_mhz } = cpu_limits;
+  if (limits.length === 0 && max_clock_mhz === null) {
+    return null;
+  }
+  if (loaded_sample_count < MIN_LIMIT_SAMPLES) {
+    return "还没有足够的全核满载数据，看不出是功耗、电流还是温度在限制 CPU。";
+  }
+  const reached = limits.filter((item) => item.reached_percent >= HELD_BACK_PERCENT);
+  if (reached.length > 0) {
+    const names = reached.map(
+      (item) =>
+        `${LIMITS[item.kind].name} ${formatNumber(item.limit)} ${LIMITS[item.kind].unit}（${formatNumber(item.reached_percent)}% 的时间）`,
+    );
+    return `全核满载时碰到：${names.join("、")}`;
+  }
+  const closest = limits.reduce((left, right) =>
+    left.loaded_average / left.limit >= right.loaded_average / right.limit ? left : right,
+  );
+  const { name, unit } = LIMITS[closest.kind];
+  return `全核满载时没有持续碰到上限，最接近的是${name}：平均 ${formatNumber(closest.loaded_average)} / ${formatNumber(closest.limit)} ${unit}`;
+}
+
+function listLimits({ cpu_limits }: CoreTuningReport): string[] {
+  const { limits, loaded_sample_count, max_clock_mhz } = cpu_limits;
+  return [
+    ...(max_clock_mhz === null ? [] : [`- CPU 允许的最高频率：${formatNumber(max_clock_mhz)} MHz`]),
+    ...limits.map((item) => {
+      const { name, unit } = LIMITS[item.kind];
+      return `- ${name}：${formatNumber(item.limit)} ${unit}；全核满载平均 ${formatNumber(item.loaded_average, 1)}，最高 ${formatNumber(item.loaded_max, 1)}，${formatNumber(item.reached_percent)}% 的时间碰到`;
+    }),
+    limits.length > 0 ? `- 以上统计了 ${loaded_sample_count} 秒全核满载` : "- 没有全核满载时的上限数据",
+  ];
 }
 
 const average = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -131,7 +177,7 @@ export function buildAiReport({
     });
 
   return [
-    "请根据下面的数据，帮我调整 CPU 的逐核心降压（Curve Optimizer）。",
+    "请根据下面的数据，帮我调整 CPU 的逐核心降压（Curve Optimizer）和 PBO 功耗限制。",
     "",
     `- CPU：${cpuName || "未知"}`,
     `- 数据时间：${formatDateTime(Date.parse(range.start_at_utc))} 到 ${formatDateTime(Date.parse(range.end_at_utc))}`,
@@ -144,6 +190,9 @@ export function buildAiReport({
     "|---|---|---|---|---|---|---|---|---|---|---|",
     ...rows.map((row) => `| ${row} |`),
     "",
+    "功耗、电流和温度上限：",
+    ...listLimits(report),
+    "",
     "升温最多的几次：",
     ...(biggestRises.length > 0 ? biggestRises : ["- 没有快速升温"]),
     "",
@@ -153,6 +202,6 @@ export function buildAiReport({
     "- 核心编号从 0 开始连续排列，BIOS 里的编号可能会跳号，改之前要先核对。",
     "- 没有硬件错误不代表稳定，数据里可能没有覆盖单核和待机的情况。",
     "",
-    "请告诉我：哪些核心该往回调，哪些可以继续降，每个核心建议的下一个值，以及下一步该跑什么测试。数据不够就直接说。",
+    "请告诉我：哪些核心该往回调，哪些可以继续降，每个核心建议的下一个值，PPT、TDC、EDC 要不要改，以及下一步该跑什么测试。数据不够就直接说。",
   ].join("\n");
 }

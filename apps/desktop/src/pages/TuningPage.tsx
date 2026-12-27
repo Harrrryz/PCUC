@@ -17,7 +17,7 @@ import {
 import { LoadError, Message } from "../components";
 import { formatDateTime, formatNumber } from "../format";
 import { Toolbar } from "../Shell";
-import { buildAiReport, describeChange, describeCore, describeOffsetSource, summarize } from "../tuning";
+import { buildAiReport, describeChange, describeCore, describeLimits, describeOffsetSource, summarize } from "../tuning";
 
 const LIVE = "live";
 const LIVE_HOURS = 2;
@@ -164,9 +164,11 @@ function CopyForAi({ sessionId, analysis, change }: { sessionId: string; analysi
 
 function Conclusion({ report }: { report: CoreTuningReport }) {
   const summary = summarize(report);
+  const limits = describeLimits(report);
   return (
     <div className="conclusion" data-verdict={summary.verdict}>
       <h1>{summary.title}</h1>
+      {limits && <p>{limits}</p>}
     </div>
   );
 }

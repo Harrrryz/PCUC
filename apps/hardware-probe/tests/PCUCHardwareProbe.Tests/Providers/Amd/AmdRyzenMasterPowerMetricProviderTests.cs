@@ -30,6 +30,20 @@ public class AmdRyzenMasterPowerMetricProviderTests
     }
 
     [Fact]
+    public void Emits_only_the_limits_that_could_be_read()
+    {
+        var provider = new AmdRyzenMasterPowerMetricProvider(new StubAccessor(new AmdRyzenMasterSnapshot(
+            Limits: new AmdRyzenMasterLimits(PptLimitWatts: 162, TdcAmps: 90, TdcLimitAmps: 120, EdcLimitAmps: double.NaN))));
+
+        var samples = provider
+            .GetMetrics([new SensorReading("Cpu", "AMD Ryzen 9 9900X", "Power", "Package", 0)])
+            .Where(result => result.Sample is not null)
+            .Select(result => (result.Sample!.Key, result.Sample.Value, result.Sample.Unit));
+
+        Assert.Equal([("cpu.ppt.limit", 162, "W"), ("cpu.tdc.current", 90, "A"), ("cpu.tdc.limit", 120, "A")], samples);
+    }
+
+    [Fact]
     public void Returns_no_metrics_when_sdk_snapshot_is_unavailable()
     {
         var provider = new AmdRyzenMasterPowerMetricProvider(new StubAccessor(null));

@@ -122,6 +122,45 @@ async fn summarizes_each_core_under_load() {
 }
 
 #[tokio::test]
+async fn reports_which_limit_holds_back_all_core_load() {
+    let file = NamedTempFile::new().unwrap();
+    seed_session(&file, SESSION, 0.0);
+    let uri = format!("/sessions/{SESSION}/core-tuning");
+    let (_, without_limits) = send(app(&file), Method::GET, &uri, None).await;
+    assert_eq!(without_limits["cpu_limits"], json!({ "loaded_sample_count": 0, "limits": [], "max_clock_mhz": null }));
+
+    let conn = open_database(file.path()).unwrap();
+    for second in 0..10 {
+        let timestamp = format!("2026-04-16T20:00:0{second}Z");
+        // 前 4 秒碰到功耗上限；休眠期间的高温不算。
+        let power = if second < 4 { 160.0 } else { 100.0 };
+        let temperature = if second < 5 { 80.0 } else { 95.0 };
+        for (key, value) in [
+            ("cpu.ppt.power", power),
+            ("cpu.ppt.limit", 162.0),
+            ("cpu.package.temp", temperature),
+            ("cpu.temp.limit", 95.0),
+            ("cpu.clock.limit", 5650.0),
+        ] {
+            insert_telemetry_sample(&conn, SESSION, &timestamp, key, value, "", "valid").unwrap();
+        }
+    }
+
+    let (_, report) = send(app(&file), Method::GET, &uri, None).await;
+    assert_eq!(
+        report["cpu_limits"],
+        json!({
+            "loaded_sample_count": 5,
+            "limits": [
+                { "kind": "ppt", "limit": 162.0, "loaded_average": 148.0, "loaded_max": 160.0, "reached_percent": 80.0 },
+                { "kind": "temperature", "limit": 95.0, "loaded_average": 80.0, "loaded_max": 80.0, "reached_percent": 0.0 },
+            ],
+            "max_clock_mhz": 5650.0,
+        })
+    );
+}
+
+#[tokio::test]
 async fn ignores_single_core_boost_when_comparing_clocks() {
     let file = NamedTempFile::new().unwrap();
     seed_session(&file, SESSION, 0.0);

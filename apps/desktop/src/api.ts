@@ -124,8 +124,25 @@ export interface CoreTuningEntry {
   clock_below_peers: boolean | null;
 }
 
+/** 全核满载期间某项上限的使用情况。 */
+export interface LimitUsage {
+  kind: "ppt" | "tdc" | "edc" | "temperature";
+  limit: number;
+  loaded_average: number;
+  loaded_max: number;
+  /** 碰到上限的时间占全核满载时间的百分比。 */
+  reached_percent: number;
+}
+
+export interface CpuLimitReport {
+  loaded_sample_count: number;
+  limits: LimitUsage[];
+  max_clock_mhz: number | null;
+}
+
 export interface CoreTuningReport {
   loaded_threshold_percent: number;
+  cpu_limits: CpuLimitReport;
   profile: TuningProfile;
   cores: CoreTuningEntry[];
   unassigned_hardware_error_count: number;

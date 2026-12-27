@@ -68,6 +68,14 @@ public sealed class AmdRyzenMasterPowerMetricProvider(IAmdRyzenMasterAccessor? a
                 new MetricSample("cpu.vcore", snapshot.CpuVcoreVolts!.Value, "V", MetricQualityFlags.Valid));
         }
 
+        foreach (var (key, value, unit) in EnumerateLimits(snapshot.Limits))
+        {
+            if (IsPositiveFiniteMetric(value))
+            {
+                yield return new PowerMetricResult(null, new MetricSample(key, value, unit, MetricQualityFlags.Valid));
+            }
+        }
+
         if (emitsCoreSnapshots)
         {
             foreach (var sample in CreatePerCoreSamples(snapshot.CpuCoreSnapshots!))
@@ -75,6 +83,17 @@ public sealed class AmdRyzenMasterPowerMetricProvider(IAmdRyzenMasterAccessor? a
                 yield return new PowerMetricResult(null, sample);
             }
         }
+    }
+
+    private static IEnumerable<(string Key, double Value, string Unit)> EnumerateLimits(AmdRyzenMasterLimits limits)
+    {
+        yield return ("cpu.ppt.limit", limits.PptLimitWatts, "W");
+        yield return ("cpu.tdc.current", limits.TdcAmps, "A");
+        yield return ("cpu.tdc.limit", limits.TdcLimitAmps, "A");
+        yield return ("cpu.edc.current", limits.EdcAmps, "A");
+        yield return ("cpu.edc.limit", limits.EdcLimitAmps, "A");
+        yield return ("cpu.temp.limit", limits.TemperatureLimitCelsius, "C");
+        yield return ("cpu.clock.limit", limits.MaxClockMhz, "MHz");
     }
 
     private static bool ContainsAmdCpu(IEnumerable<SensorReading> readings)
@@ -149,7 +168,15 @@ public sealed class AmdRyzenMasterPowerMetricProvider(IAmdRyzenMasterAccessor? a
             CpuPackageTemperatureCelsius: IsPositiveFiniteMetric(parameters.Temperature) ? parameters.Temperature : null,
             CpuEffectiveClockMhz: TryGetAverageEffectiveClock(cpuCoreSnapshots),
             CpuVcoreVolts: IsPositiveFiniteMetric(parameters.AverageCoreVoltage) ? parameters.AverageCoreVoltage : null,
-            CpuCoreSnapshots: cpuCoreSnapshots);
+            CpuCoreSnapshots: cpuCoreSnapshots,
+            Limits: new AmdRyzenMasterLimits(
+                PptLimitWatts: parameters.fPPTLimit,
+                TdcAmps: parameters.TdcValueVdd,
+                TdcLimitAmps: parameters.TdcLimitVdd,
+                EdcAmps: parameters.EdcValueVdd,
+                EdcLimitAmps: parameters.EdcLimitVdd,
+                TemperatureLimitCelsius: parameters.ChtcLimit,
+                MaxClockMhz: parameters.CclkFmax));
     }
 
     private static bool HasAnyMetric(AmdRyzenMasterSnapshot snapshot)
@@ -817,7 +844,18 @@ public readonly record struct AmdRyzenMasterSnapshot(
     double? CpuPackageTemperatureCelsius = null,
     double? CpuEffectiveClockMhz = null,
     double? CpuVcoreVolts = null,
-    IReadOnlyList<AmdRyzenMasterCoreSnapshot>? CpuCoreSnapshots = null);
+    IReadOnlyList<AmdRyzenMasterCoreSnapshot>? CpuCoreSnapshots = null,
+    AmdRyzenMasterLimits Limits = default);
+
+/// <summary>当前生效的功耗、电流、温度和频率上限；0 表示读不到。</summary>
+public readonly record struct AmdRyzenMasterLimits(
+    double PptLimitWatts = 0,
+    double TdcAmps = 0,
+    double TdcLimitAmps = 0,
+    double EdcAmps = 0,
+    double EdcLimitAmps = 0,
+    double TemperatureLimitCelsius = 0,
+    double MaxClockMhz = 0);
 
 public readonly record struct AmdRyzenMasterCoreSnapshot(
     int CoreIndex,

@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import App from "./App";
-import { at, coreEntry, liveStatus, reviewWindow } from "./test/fixtures";
+import { at, coreEntry, cpuLimits, liveStatus, reviewWindow } from "./test/fixtures";
 import { ThemeProvider } from "./theme";
 
 const session = {
@@ -33,6 +33,7 @@ function stubRecorder(overrides: Record<string, unknown> = {}) {
     "/sessions/live/tuning-profile": { note: "", core_offsets: { 0: -25 }, offsets_since_utc: at(1) },
     "/sessions/live/core-tuning": {
       loaded_threshold_percent: 80,
+      cpu_limits: cpuLimits,
       profile: { note: "", core_offsets: { 0: -25 }, offsets_since_utc: at(1) },
       cores: [coreEntry],
       unassigned_hardware_error_count: 0,
@@ -48,6 +49,7 @@ function stubRecorder(overrides: Record<string, unknown> = {}) {
     },
     "/sessions/s1/core-tuning": {
       loaded_threshold_percent: 80,
+      cpu_limits: cpuLimits,
       profile: { note: "PBO", core_offsets: { 6: -20 } },
       cores: [core],
       unassigned_hardware_error_count: 0,
@@ -222,6 +224,7 @@ describe("App", () => {
 
     expect(await screen.findByRole("heading", { name: "没有硬件错误" })).toBeInTheDocument();
     expect(screen.getByText("偏移由程序自动读取")).toBeInTheDocument();
+    expect(screen.getByText(/全核满载时碰到：功耗上限/)).toBeInTheDocument();
     // 不分析 BIOS 偏移变化之前的数据。
     const [url] = fetchMock.mock.calls.find(([url]) => url.includes("/sessions/live/core-tuning"))!;
     expect(new URL(url).searchParams.get("start_at_utc")).toBe(at(1));

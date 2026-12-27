@@ -1,4 +1,4 @@
-import type { CoreTuningEntry, ReviewWindow } from "../api";
+import type { CoreTuningEntry, CpuLimitReport, ReviewWindow } from "../api";
 
 export const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
 
@@ -35,6 +35,15 @@ export const coreEntry: CoreTuningEntry = {
   max_temperature_c: 80,
   hardware_error_count: 0,
   clock_below_peers: false,
+};
+
+export const cpuLimits: CpuLimitReport = {
+  loaded_sample_count: 600,
+  limits: [
+    { kind: "ppt", limit: 162, loaded_average: 161, loaded_max: 162, reached_percent: 90 },
+    { kind: "temperature", limit: 95, loaded_average: 80, loaded_max: 84, reached_percent: 0 },
+  ],
+  max_clock_mhz: 5650,
 };
 
 export const reviewWindow: ReviewWindow = {
