@@ -56,6 +56,8 @@ export function TimelineView({
   full,
   metrics,
   isLive = false,
+  follow,
+  onHover,
   zoom,
   onZoom,
   coreMetric,
@@ -66,6 +68,9 @@ export function TimelineView({
   /** 只读取这些指标；不填表示全部。 */
   metrics?: string;
   isLive?: boolean;
+  /** 正在跟随最新数据时填写。 */
+  follow?: { refreshMs: number; isPaused: boolean };
+  onHover?: (isHovering: boolean) => void;
   zoom: VisibleRange | null;
   onZoom: (range: VisibleRange | null) => void;
   coreMetric: CoreMetric;
@@ -150,7 +155,10 @@ export function TimelineView({
         <section className="panel grow">
           <div className="panel-head">
             <Legend items={panels[chartMetric].lines.filter((line) => line.points.length > 0)} />
-            <span className="muted">{formatRange(visible.startMs, visible.endMs)}</span>
+            <span className="muted">
+              {follow?.isPaused && "已停住，移开鼠标继续 · "}
+              {formatRange(visible.startMs, visible.endMs)}
+            </span>
             {isZoomed && (
               <button type="button" className="text" onClick={() => onZoom(null)}>
                 显示全程
@@ -164,6 +172,8 @@ export function TimelineView({
               visible={visible}
               onZoom={(range) => onZoom(coversAll(range, bounds) ? null : range)}
               onPointer={setPointerMs}
+              onHover={onHover}
+              glide={follow && { range: bounds, ...follow }}
             />
           </div>
           {apps.length > 0 && (
@@ -198,7 +208,12 @@ export function TimelineView({
                 {formatNumber(grid.max, digits)} {unit}
               </div>
             </div>
-            <Chart label="每个核心随时间的变化" option={heatmap.option} height={heatmap.height} />
+            <Chart
+              label="每个核心随时间的变化"
+              option={heatmap.option}
+              height={heatmap.height}
+              onHover={onHover}
+            />
           </section>
         )}
       </div>

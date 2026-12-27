@@ -66,11 +66,11 @@ const MAX_BINS = 240;
 /** 采样时间略有抖动时会出现个别空格，用前一格补上；更长的空白表示没有数据。 */
 const MAX_FILLED_BINS = 2;
 
-/** 把每个核心的曲线按时间等分，每格取最高值。 */
+/** 把每个核心的曲线按时间等分，每格取最高值。格子对齐到固定时刻，实时刷新时已有的格子不会变。 */
 export function buildCoreGrid(
   window: ReviewWindow,
   metric: CoreMetric,
-  startMs: number,
+  rangeStartMs: number,
   endMs: number,
 ): CoreGrid {
   const series = window.metric_series
@@ -78,12 +78,13 @@ export function buildCoreGrid(
     .filter(({ match }) => match?.[2] === metric)
     .map(({ match, item }) => ({
       index: Number(match![1]),
-      points: toPoints(item).filter(([ms]) => ms >= startMs && ms <= endMs),
+      points: toPoints(item).filter(([ms]) => ms >= rangeStartMs && ms <= endMs),
     }))
     .sort((left, right) => left.index - right.index);
   const longest = Math.max(1, ...series.map(({ points }) => points.length));
-  const binCount = Math.min(MAX_BINS, longest);
-  const binMs = Math.max(1, (endMs - startMs) / binCount);
+  const binMs = Math.max(1, (endMs - rangeStartMs) / Math.min(MAX_BINS, longest));
+  const startMs = Math.floor(rangeStartMs / binMs) * binMs;
+  const binCount = Math.max(1, Math.ceil((endMs - startMs) / binMs));
 
   let min = Infinity;
   let max = -Infinity;
@@ -116,7 +117,7 @@ export function buildPeakCorePoints(window: ReviewWindow): Point[] {
   const binCount = grid.cores[0]?.values.length ?? 0;
   return Array.from({ length: binCount }, (_, bin): Point | null => {
     const values = grid.cores.map((core) => core.values[bin]).filter((value) => value !== null);
-    return values.length > 0 ? [startMs + (bin + 0.5) * grid.binMs, Math.max(...values)] : null;
+    return values.length > 0 ? [grid.startMs + (bin + 0.5) * grid.binMs, Math.max(...values)] : null;
   }).filter((point) => point !== null);
 }
 

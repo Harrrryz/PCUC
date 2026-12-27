@@ -99,6 +99,26 @@ describe("chart options", () => {
     expect(triangle.tooltip!.formatter({ dataIndex: 0 })).toBe(area);
   });
 
+  it("keeps heatmap cells in place while the live range moves", () => {
+    const start = Date.parse(at(0));
+    const spanMs = 300_000;
+    const points = Array.from({ length: 400 }, (_, second) => ({
+      timestamp_utc: new Date(start + second * 1_000).toISOString(),
+      value: (second * 37) % 101,
+    }));
+    const live = { ...reviewWindow, metric_series: [{ ...reviewWindow.metric_series[0], key: "cpu.core.0.effective_clock", points }] };
+    const cellsAt = (offsetMs: number) => {
+      const grid = buildCoreGrid(live, "effective_clock", start + offsetMs, start + offsetMs + spanMs);
+      return new Map(grid.cores[0].values.map((value, bin) => [grid.startMs + bin * grid.binMs, value]));
+    };
+
+    const before = [...cellsAt(10_000)].slice(1, -1);
+    const after = cellsAt(12_000);
+    const shared = before.filter(([ms]) => after.has(ms)).slice(2);
+    expect(shared.length).toBeGreaterThan(200);
+    expect(shared.every(([ms, value]) => after.get(ms) === value)).toBe(true);
+  });
+
   it("separates CCDs with an empty row", () => {
     const grid = buildCoreGrid(reviewWindow, "effective_clock", bounds.startMs, bounds.endMs);
     const { option } = buildHeatmap(grid, "effective_clock", new Map([[0, 0], [2, 0], [10, 1]]), PALETTES.dark);

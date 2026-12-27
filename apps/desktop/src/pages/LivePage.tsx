@@ -61,6 +61,8 @@ function LiveView({ status }: { status: LiveStatus }) {
   /** 为空表示跟随最新数据。 */
   const [anchorMs, setAnchorMs] = useState<number | null>(null);
   const [zoom, setZoom] = useState<VisibleRange | null>(null);
+  /** 鼠标停在图上时不再刷新，方便看清数值。 */
+  const [isHovering, setIsHovering] = useState(false);
   const [coreMetric, setCoreMetric] = useState<CoreMetric>("effective_clock");
   const span = SPANS.find((item) => item.value === spanValue)!;
   const isFollowing = status.is_running && !status.is_paused && anchorMs === null && zoom === null;
@@ -73,7 +75,7 @@ function LiveView({ status }: { status: LiveStatus }) {
       const endMs = anchorMs ?? (latestMs() || Date.now());
       return loadWindow(LIVE_SESSION, toRange({ startMs: endMs - span.ms, endMs }), metrics);
     },
-    refetchInterval: isFollowing ? span.refreshMs : false,
+    refetchInterval: isFollowing && !isHovering ? span.refreshMs : false,
     placeholderData: keepPreviousData,
   });
 
@@ -124,6 +126,13 @@ function LiveView({ status }: { status: LiveStatus }) {
           full={window.data}
           metrics={metrics}
           isLive
+          follow={isFollowing ? { refreshMs: span.refreshMs, isPaused: isHovering } : undefined}
+          onHover={(hovering) => {
+            setIsHovering(hovering);
+            if (!hovering && isFollowing) {
+              window.refetch();
+            }
+          }}
           zoom={zoom}
           onZoom={setZoom}
           coreMetric={coreMetric}
