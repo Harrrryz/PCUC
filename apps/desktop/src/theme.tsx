@@ -1,3 +1,5 @@
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 export type ThemeChoice = "system" | "light" | "dark";
@@ -32,6 +34,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.documentElement.dataset.theme = mode;
     localStorage.setItem(STORAGE_KEY, choice);
+    if (isTauri()) {
+      void getCurrentWindow().setTheme(choice === "system" ? null : mode);
+    }
   }, [choice, mode]);
 
   const value = useMemo(() => ({ choice, mode, setChoice }), [choice, mode]);

@@ -23,6 +23,9 @@ try {
     try {
         & bun --bun x vite build
         if ($LASTEXITCODE -ne 0) { throw "界面编译失败" }
+        # 界面已经编译好，这里只编译桌面窗口。
+        & cargo build --release --manifest-path "src-tauri/Cargo.toml" --features tauri/custom-protocol
+        if ($LASTEXITCODE -ne 0) { throw "桌面窗口编译失败" }
     }
     finally {
         Pop-Location
@@ -32,6 +35,7 @@ try {
     Copy-Item -LiteralPath "apps/desktop/dist" -Destination $webDir -Recurse
 
     Copy-Item -LiteralPath "target/release/recorder-agent.exe" -Destination $releaseDir -Force
+    Copy-Item -LiteralPath "apps/desktop/src-tauri/target/release/pcuc-desktop.exe" -Destination (Join-Path $releaseDir "PCUC.exe") -Force
 }
 finally {
     Pop-Location

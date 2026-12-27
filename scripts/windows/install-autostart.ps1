@@ -11,6 +11,7 @@ $ErrorActionPreference = "Stop"
 $taskName = "PCUC Live Recorder"
 # 程序以管理员权限自动运行，因此放在只有管理员能修改的目录，不直接运行仓库里的文件。
 $installDir = Join-Path $env:ProgramFiles "PCUC"
+$shortcuts = "Desktop", "Programs" | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) "PCUC.lnk" }
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\.."))
 
 $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
@@ -23,6 +24,10 @@ function Stop-InstalledRecorder {
     Get-Process recorder-agent -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -like "$installDir\*" } |
         ForEach-Object { $_.WaitForExit(10000) | Out-Null }
+    # 正在使用的窗口会占用程序文件。
+    Get-Process PCUC -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -like "$installDir\*" } |
+        Stop-Process -Force
 }
 
 if ($Uninstall) {
@@ -31,6 +36,7 @@ if ($Uninstall) {
     if (Test-Path -LiteralPath $installDir) {
         Remove-Item -LiteralPath $installDir -Recurse -Force
     }
+    $shortcuts | Where-Object { Test-Path -LiteralPath $_ } | Remove-Item -Force
     Write-Host "已取消自动运行并删除程序，录制数据保留不变。"
     exit 0
 }
@@ -43,6 +49,14 @@ if (Test-Path -LiteralPath $installDir) {
     Remove-Item -LiteralPath $installDir -Recurse -Force
 }
 Copy-Item -LiteralPath $releaseDir -Destination $installDir -Recurse
+
+$shell = New-Object -ComObject WScript.Shell
+foreach ($path in $shortcuts) {
+    $shortcut = $shell.CreateShortcut($path)
+    $shortcut.TargetPath = Join-Path $installDir "PCUC.exe"
+    $shortcut.WorkingDirectory = $installDir
+    $shortcut.Save()
+}
 
 $dbFullPath = [System.IO.Path]::GetFullPath((Join-Path $repoRoot $DbPath))
 $tuningFullPath = [System.IO.Path]::GetFullPath((Join-Path $repoRoot $TuningProfile))
@@ -77,5 +91,5 @@ while ($true) {
 }
 
 Write-Host "已安装，登录后会自动开始记录。"
-Write-Host "打开：http://127.0.0.1:$ApiPort"
+Write-Host "打开：桌面或开始菜单里的 PCUC，也可以用浏览器访问 http://127.0.0.1:$ApiPort"
 Write-Host "取消：.\scripts\windows\install-autostart.ps1 -Uninstall"

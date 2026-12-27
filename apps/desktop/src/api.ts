@@ -1,3 +1,5 @@
+import { useQuery } from "@tanstack/react-query";
+
 const DEFAULT_BASE_URL = "http://127.0.0.1:18787";
 /** 由录制器直接提供页面时，接口就在同一个地址。 */
 const isServedByRecorder =
@@ -93,6 +95,7 @@ export interface RankingGroup {
   id: string;
   title: string;
   entries: Array<{ id: string; label: string; value_label: string }>;
+  note?: string;
 }
 
 export interface TuningProfile {
@@ -152,6 +155,8 @@ const sessionPath = (sessionId: string) => `/sessions/${encodeURIComponent(sessi
 const post = <T,>(path: string) => request<T>(path, { method: "POST" });
 
 export const loadLiveStatus = () => request<LiveStatus>("/live");
+export const useLiveStatus = () =>
+  useQuery({ queryKey: ["live"], queryFn: loadLiveStatus, refetchInterval: 2_000 });
 export const startRecording = () => post<void>("/live/recording/start");
 export const stopRecording = () => post<SavedRecording>("/live/recording/stop");
 export const saveRecent = (minutes: number) => post<SavedRecording>(`/live/save-recent${query({ minutes: String(minutes) })}`);

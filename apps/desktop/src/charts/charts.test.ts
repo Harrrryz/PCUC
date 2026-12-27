@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { formatRange } from "../format";
+import { formatApp, formatRange } from "../format";
 import { at, reviewWindow } from "../test/fixtures";
-import { breakAtGaps, buildAppRows, buildCoreGrid, buildPeakCorePoints, OTHER_APPS, valueAt } from "./data";
+import { assignAppColors, breakAtGaps, buildCoreGrid, buildPeakCorePoints, summarizeApps, valueAt } from "./data";
 import { buildHeatmap } from "./heatmap";
 import { PALETTES, rampColor } from "./palette";
-import { buildTimeline } from "./timeline";
+import { buildPanels, buildTimeline } from "./timeline";
 
 const bounds = { startMs: Date.parse(at(0)), endMs: Date.parse(at(4)) };
 
@@ -35,24 +35,31 @@ describe("chart data", () => {
     expect(valueAt([[10, 1]], 5)).toBeUndefined();
   });
 
-  it("keeps the most used apps and merges the rest", () => {
-    const activities = Array.from({ length: 12 }, (_, index) => ({
-      app: `app-${index}`,
-      title: "",
-      start_at_utc: at(0),
-      end_at_utc: at(index + 1),
-    }));
+  it("totals app usage inside the visible range", () => {
+    const usage = summarizeApps(reviewWindow.foreground_activity, Date.parse(at(1)), Date.parse(at(4)));
 
-    const rows = buildAppRows(activities);
+    expect(usage).toEqual([
+      { app: "chrome", durationMs: 2_000 },
+      { app: "Code", durationMs: 1_000 },
+    ]);
+  });
 
-    expect(rows).toHaveLength(8);
-    expect(rows[0].app).toBe("app-5");
-    expect(rows[7]).toMatchObject({ app: OTHER_APPS });
-    expect(rows[7].activities).toHaveLength(5);
+  it("keeps app colors stable when the ranking changes", () => {
+    const slots = new Map<string, number>();
+    assignAppColors(slots, [{ app: "a", durationMs: 9 }], 2);
+    assignAppColors(slots, [{ app: "b", durationMs: 9 }, { app: "a", durationMs: 1 }, { app: "c", durationMs: 1 }], 2);
+
+    expect([...slots]).toEqual([["a", 0], ["b", 1]]);
   });
 });
 
-describe("time labels", () => {
+describe("labels", () => {
+  it("uses recognizable names for system processes", () => {
+    expect(formatApp("MsMpEng.exe")).toBe("Windows Defender 杀毒");
+    expect(formatApp("svchost.exe ×101")).toBe("Windows 系统服务 ×101");
+    expect(formatApp("chrome.exe")).toBe("chrome");
+  });
+
   it("adds dates only to long ranges", () => {
     const start = new Date(2026, 0, 1, 8, 30, 5).getTime();
 
@@ -62,23 +69,38 @@ describe("time labels", () => {
 });
 
 describe("chart options", () => {
-  it("gives every measure its own axis and escapes window titles", () => {
-    const { option } = buildTimeline(reviewWindow, reviewWindow.anomaly_spans, bounds, PALETTES.light);
-    const titles = (option.title as Array<{ text: string }>).map((title) => title.text);
-    expect(titles).toEqual(["温度（°C）", "CPU 有效频率（MHz）", "正在使用的软件"]);
-    expect(option.yAxis).toHaveLength(3);
+  it("draws one measure per axis and describes all of them in the tooltip", () => {
+    const panels = buildPanels(reviewWindow, PALETTES.light);
+    const option = buildTimeline(reviewWindow, panels, "clock", [], bounds, () => undefined, PALETTES.light);
+    const names = (option.series as Array<{ name?: string }>).map((series) => series.name).filter(Boolean);
+    expect(names).toEqual(["最快核心", "平均"]);
 
     const formatter = (option.tooltip as { formatter: (params: unknown) => string }).formatter;
-    const html = formatter([{ axisValue: Date.parse(at(2)) }]);
+    const html = formatter([{ axisValue: Date.parse(at(2)) + 600 }]);
     expect(html).toContain("62.0 °C");
+    expect(html).toContain("5,200 MHz");
     expect(html).not.toContain("<b>哔哩哔哩");
+  });
+
+  it("explains the rise when pointing at its marker or highlighted area", () => {
+    const panels = buildPanels(reviewWindow, PALETTES.light);
+    const option = buildTimeline(reviewWindow, panels, "load", reviewWindow.anomaly_spans, bounds, () => undefined, PALETTES.light);
+    const { formatter } = option.tooltip as { formatter: (params: unknown) => string };
+    const area = formatter([{ axisValue: Date.parse(at(2)) }]);
+    expect(area).toContain("1 秒升了 11°C");
+    expect(area).toContain("chrome<b>多用了 1.2 个核心</b>");
+
+    const triangle = (option.series as Array<{ type: string; tooltip?: { formatter: (params: unknown) => string } }>).find(
+      (series) => series.type === "scatter",
+    )!;
+    expect(triangle.tooltip!.formatter({ dataIndex: 0 })).toBe(area);
   });
 
   it("separates CCDs with an empty row", () => {
     const grid = buildCoreGrid(reviewWindow, "effective_clock", bounds.startMs, bounds.endMs);
     const { option } = buildHeatmap(grid, "effective_clock", new Map([[0, 0], [2, 0], [10, 1]]), PALETTES.dark);
 
-    expect((option.yAxis as { data: string[] }).data).toEqual(["CCD0 核心 0", "CCD0 核心 2", "", "CCD1 核心 10"]);
+    expect((option.yAxis as { data: string[] }).data).toEqual(["C0", "C2", "", "C10"]);
   });
 
   it("interpolates the ramp between its ends", () => {

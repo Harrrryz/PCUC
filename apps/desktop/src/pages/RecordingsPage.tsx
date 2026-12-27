@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { deleteSession, listSessions, loadOverview, type Session } from "../api";
 import { LoadError, Message } from "../components";
 import { formatDateTime, formatDuration, formatNumber } from "../format";
+import { Toolbar } from "../Shell";
 
 export function RecordingsPage() {
   const sessions = useQuery({ queryKey: ["sessions"], queryFn: listSessions });
@@ -17,20 +18,20 @@ export function RecordingsPage() {
   }
   return (
     <section className="page">
-      <h1>录制</h1>
+      <Toolbar title="录制" detail={`${sessions.data.length} 次`} />
       {sessions.data.length === 0 ? (
         <Message title="还没有录制">
-          <p className="muted">在“实时”页面点“开始录制”，或保存刚才几分钟。</p>
+          <p className="muted">点左下角的“开始录制”，或保存刚才几分钟。</p>
         </Message>
       ) : (
-        <div className="card table-card">
+        <div className="page-body">
           <table>
             <thead>
               <tr>
                 <th>开始时间</th>
                 <th>时长</th>
-                <th className="number">CPU 最高</th>
-                <th className="number">GPU 最高</th>
+                <th className="number">CPU 最高温度</th>
+                <th className="number">GPU 最高温度</th>
                 <th>状态</th>
                 <th aria-label="操作" />
               </tr>

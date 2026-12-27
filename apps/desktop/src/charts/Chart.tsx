@@ -1,4 +1,4 @@
-import { CustomChart, LineChart } from "echarts/charts";
+import { CustomChart, LineChart, ScatterChart } from "echarts/charts";
 import {
   AxisPointerComponent,
   DataZoomComponent,
@@ -19,6 +19,7 @@ use([
   GridComponent,
   LineChart,
   MarkAreaComponent,
+  ScatterChart,
   TitleComponent,
   TooltipComponent,
 ]);
@@ -31,10 +32,13 @@ export interface VisibleRange {
 interface ChartProps {
   label: string;
   option: EChartsCoreOption;
-  height: number;
+  /** 不填时铺满父元素。 */
+  height?: number;
   /** 当前显示的时间段；单独传入，拖动缩放条时就不必重建图表。 */
   visible?: VisibleRange;
   onZoom?: (range: VisibleRange) => void;
+  /** 鼠标所在的时刻，移出图表时为空。 */
+  onPointer?: (ms: number | null) => void;
 }
 
 function readZoom(chart: ECharts): VisibleRange | null {
@@ -53,11 +57,13 @@ function applyZoom(chart: ECharts, visible: VisibleRange) {
   }
 }
 
-export function Chart({ label, option, height, visible, onZoom }: ChartProps) {
+export function Chart({ label, option, height, visible, onZoom, onPointer }: ChartProps) {
   const element = useRef<HTMLDivElement>(null);
   const chart = useRef<ECharts | null>(null);
   const zoomHandler = useRef(onZoom);
   zoomHandler.current = onZoom;
+  const pointerHandler = useRef(onPointer);
+  pointerHandler.current = onPointer;
 
   useEffect(() => {
     const instance = init(element.current!);
@@ -68,6 +74,14 @@ export function Chart({ label, option, height, visible, onZoom }: ChartProps) {
         zoomHandler.current?.(zoom);
       }
     });
+    instance.getZr().on("mousemove", ({ offsetX, offsetY }) => {
+      if (!pointerHandler.current) {
+        return;
+      }
+      const isInside = instance.containPixel({ gridIndex: "all" }, [offsetX, offsetY]);
+      pointerHandler.current(isInside ? Number(instance.convertFromPixel({ xAxisIndex: 0 }, offsetX)) : null);
+    });
+    instance.getZr().on("globalout", () => pointerHandler.current?.(null));
     const observer = new ResizeObserver(() => instance.resize());
     observer.observe(element.current!);
     return () => {
@@ -91,9 +105,5 @@ export function Chart({ label, option, height, visible, onZoom }: ChartProps) {
     }
   }, [visible?.startMs, visible?.endMs]);
 
-  useEffect(() => {
-    chart.current?.resize();
-  }, [height]);
-
-  return <div ref={element} role="img" aria-label={label} style={{ height }} />;
+  return <div ref={element} role="img" aria-label={label} style={{ height: height ?? "100%" }} />;
 }

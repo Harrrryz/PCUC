@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
@@ -89,7 +89,7 @@ describe("App", () => {
     renderApp("/recordings");
 
     expect(await screen.findByText("62 °C")).toBeInTheDocument();
-    expect(screen.getByText("2 分 5 秒")).toBeInTheDocument();
+    expect(within(screen.getByRole("table")).getByText("2 分 5 秒")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
@@ -121,7 +121,7 @@ describe("App", () => {
     stubRecorder({ "/live": { ...liveStatus, probe_status: "degraded" } });
     renderApp();
 
-    expect(await screen.findByText(/没有以管理员身份运行/)).toBeInTheDocument();
+    expect(await screen.findByText(/可能没有以管理员身份运行/)).toBeInTheDocument();
   });
 
   it("only requests charted metrics for live data", async () => {
@@ -140,20 +140,55 @@ describe("App", () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
     renderApp();
 
-    expect(await screen.findByText("连不上录制器")).toBeInTheDocument();
+    expect(await screen.findByText(/start-phase2-recorder/)).toBeInTheDocument();
   });
 
-  it("shows why each temperature rise may have happened", async () => {
-    stubRecorder();
+  it("shows one rise at a time and explains it in a dialog", async () => {
+    const [latest] = reviewWindow.anomaly_spans;
+    const earlier = {
+      ...latest,
+      id: "rise-0",
+      start_at_utc: at(0),
+      end_at_utc: at(1),
+      start_value: 45,
+      peak_value: 55,
+      usage_increases: [{ app: "MsMpEng.exe", increase_percent: 89 }],
+    };
+    stubRecorder({
+      "/sessions/s1/review-window": { ...reviewWindow, anomaly_spans: [earlier, latest] },
+    });
     renderApp("/sessions/s1");
 
-    expect(await screen.findByText("▲ 51 → 62 °C")).toBeInTheDocument();
-    expect(screen.getByText("正在使用 chrome：哔哩哔哩")).toBeInTheDocument();
-    expect(screen.getByText("+120%")).toBeInTheDocument();
+    const rise = await screen.findByRole("button", { name: /51 → 62°C/ });
+    expect(rise).toHaveTextContent("可能是 chrome");
+    expect(rise).not.toHaveTextContent("哔哩哔哩");
+    expect(screen.queryByText("45 → 55°C")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "展开全部 2 次" }));
+    expect(screen.getByText("可能是 Windows Defender 杀毒")).toBeInTheDocument();
+
+    fireEvent.click(rise);
+    const dialog = within(screen.getByRole("dialog", { name: "升温详情" }));
+    expect(dialog.getByText("1 秒升了 11°C")).toBeInTheDocument();
+    expect(dialog.getByText("多用了 1.2 个核心")).toBeInTheDocument();
+    fireEvent.click(await dialog.findByRole("button", { name: /45 → 55°C/ }));
+    expect(dialog.getByText("多用了 0.9 个核心")).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("button", { name: "关闭" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("shows current values and switches charts", async () => {
+    stubRecorder();
+    renderApp("/sessions/s1");
     expect(await screen.findByText("Google Chrome ×29")).toBeInTheDocument();
 
-    const showAll = screen.getByRole("button", { name: "显示全程" });
-    expect(showAll).toBeDisabled();
+    // 顶部数字是时间段末尾的值，不是最高值；点击后切换图表。
+    const chartMetrics = within(screen.getByRole("radiogroup", { name: "图表指标" }));
+    const temperature = chartMetrics.getByRole("radio", { name: "温度" });
+    expect(temperature).toHaveTextContent("60°C");
+    expect(temperature).toBeChecked();
+    fireEvent.click(chartMetrics.getByRole("radio", { name: "CPU 频率" }));
+    expect(screen.getByRole("img", { name: "CPU 频率和正在使用的软件" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "显示全程" })).not.toBeInTheDocument();
   });
 
   it("does not claim there was no temperature rise without CPU temperature", async () => {

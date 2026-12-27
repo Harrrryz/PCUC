@@ -149,6 +149,9 @@ pub struct RankingGroup {
     pub status: String,
     pub empty_state: String,
     pub entries: Vec<RankingEntry>,
+    /// 不参与排名、但有助于理解数据的说明。
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

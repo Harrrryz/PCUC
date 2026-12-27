@@ -13,7 +13,7 @@ export const CORE_METRICS: Record<CoreMetric, { label: string; unit: string; dig
   c0_residency: { label: "活跃占比", unit: "%", digits: 0, fromZero: true },
 };
 
-const ROW_HEIGHT = 18;
+const ROW_HEIGHT = 12;
 
 const drawCell: CustomSeriesRenderItem = (_params, api) => {
   const [left, top] = api.coord([api.value(0), api.value(1)]);
@@ -45,7 +45,7 @@ export function buildHeatmap(
       rowLabels.push("");
     }
     const row = rowLabels.length;
-    rowLabels.push(ccd === null ? `核心 ${core.index}` : `CCD${ccd} 核心 ${core.index}`);
+    rowLabels.push(`C${core.index}`);
     core.values.forEach((value, bin) => {
       if (value !== null) {
         cells.push({
@@ -72,18 +72,21 @@ export function buildHeatmap(
         data: rowLabels,
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: palette.inkMuted, fontSize: 11, interval: 0 },
+        axisLabel: { color: palette.inkMuted, fontSize: 10, interval: 0 },
       },
       tooltip: {
         trigger: "item",
         confine: true,
-        backgroundColor: palette.surface,
-        borderColor: palette.axis,
+        borderWidth: 0,
+        padding: 14,
+        backgroundColor: palette.raised,
+        extraCssText: "border-radius:12px;box-shadow:0 6px 28px rgba(0,0,0,.18)",
         textStyle: { color: palette.ink, fontSize: 12 },
         formatter: ({ value }: { value: [number, number, number, number] }) => {
           const [bin, , reading, core] = value;
+          const ccd = ccdByCore.get(core) ?? null;
           const isAsleep = metric === "effective_clock" && reading < 50;
-          return `<div class="tip"><strong>${formatClock(grid.startMs + bin * grid.binMs)}</strong><div class="tip-row">核心 ${core} ${label}<b>${formatNumber(reading, digits)} ${unit}${isAsleep ? "（休眠）" : ""}</b></div></div>`;
+          return `<div class="tip"><strong>${formatClock(grid.startMs + bin * grid.binMs)}</strong><div class="tip-row">${ccd === null ? "" : `CCD${ccd} `}核心 ${core} ${label}<b>${formatNumber(reading, digits)} ${unit}${isAsleep ? "（休眠）" : ""}</b></div></div>`;
         },
       },
       series: [{ type: "custom", renderItem: drawCell, encode: { x: 0, y: 1 }, data: cells }],

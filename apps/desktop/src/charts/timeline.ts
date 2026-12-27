@@ -4,15 +4,19 @@ import type { EChartsCoreOption } from "echarts/core";
 import type { ReviewWindow, TemperatureRise } from "../api";
 import { formatApp, formatClock, formatNumber } from "../format";
 import type { VisibleRange } from "./Chart";
-import { breakAtGaps, buildAppRows, CPU_TEMPERATURE_KEYS, buildPeakCorePoints, findSeries, toPoints, valueAt, type Point } from "./data";
-import type { Palette } from "./palette";
+import { breakAtGaps, buildPeakCorePoints, CPU_TEMPERATURE_KEYS, findSeries, toPoints, valueAt, type Point } from "./data";
+import type { AppColor, Palette } from "./palette";
 
-export const PLOT_LEFT = 104;
-export const PLOT_RIGHT = 16;
-const CHART_HEIGHT = 92;
-const CHART_GAP = 42;
-const ROW_HEIGHT = 22;
-const TOP = 28;
+export const PLOT_LEFT = 44;
+export const PLOT_RIGHT = 8;
+const PLOT_TOP = 18;
+const STRIP_HEIGHT = 22;
+/** 从底部往上排：缩放条、时间刻度、软件条，剩余高度都留给曲线。 */
+const SLIDER_BOTTOM = 8;
+const STRIP_BOTTOM = 48;
+const PLOT_BOTTOM = STRIP_BOTTOM + STRIP_HEIGHT + 12;
+
+export type ChartMetric = "temperature" | "power" | "clock" | "load";
 
 interface Line {
   name: string;
@@ -20,281 +24,301 @@ interface Line {
   points: Point[];
 }
 
-interface Panel {
+export interface Panel {
   title: string;
   unit: string;
   digits: number;
-  lines: Line[];
   fromZero: boolean;
+  lines: Line[];
 }
 
-function buildPanels(window: ReviewWindow, palette: Palette): Panel[] {
-  const cpu = (...keys: string[]): Line => ({
-    name: "CPU",
-    color: palette.cpu,
+export function buildPanels(window: ReviewWindow, palette: Palette): Record<ChartMetric, Panel> {
+  const line = (name: string, color: string, ...keys: string[]): Line => ({
+    name,
+    color,
     points: toPoints(findSeries(window, ...keys)),
   });
-  const gpu = (key: string): Line => ({
-    name: "GPU",
-    color: palette.gpu,
-    points: toPoints(findSeries(window, key)),
-  });
-  const panels: Panel[] = [
-    {
+  return {
+    temperature: {
       title: "温度",
       unit: "°C",
       digits: 1,
       fromZero: false,
-      lines: [cpu(...CPU_TEMPERATURE_KEYS), gpu("gpu.core.temp")],
+      lines: [line("CPU", palette.cpu, ...CPU_TEMPERATURE_KEYS), line("GPU", palette.gpu, "gpu.core.temp")],
     },
-    {
+    power: {
       title: "功耗",
       unit: "W",
       digits: 1,
       fromZero: true,
-      lines: [cpu("cpu.ppt.power", "cpu.package.power", "raw.power.package"), gpu("gpu.package.power")],
+      lines: [
+        line("CPU", palette.cpu, "cpu.ppt.power", "cpu.package.power", "raw.power.package"),
+        line("GPU", palette.gpu, "gpu.package.power"),
+      ],
     },
-    {
-      title: "CPU 有效频率",
+    clock: {
+      title: "CPU 频率",
       unit: "MHz",
       digits: 0,
       fromZero: true,
       lines: [
-        { ...cpu("cpu.effective_clock"), name: "核心平均" },
-        {
-          name: "最快核心",
-          color: palette.peakCore,
-          points: buildPeakCorePoints(window),
-        },
+        { name: "最快核心", color: palette.peakCore, points: buildPeakCorePoints(window) },
+        line("平均", palette.cpu, "cpu.effective_clock"),
       ],
     },
-    { title: "负载", unit: "%", digits: 0, fromZero: true, lines: [cpu("raw.load.cpu_total"), gpu("gpu.load")] },
-  ];
-  return panels
-    .map((panel) => ({ ...panel, lines: panel.lines.filter((line) => line.points.length > 0) }))
-    .filter((panel) => panel.lines.length > 0);
+    load: {
+      title: "负载",
+      unit: "%",
+      digits: 0,
+      fromZero: true,
+      lines: [line("CPU", palette.cpu, "raw.load.cpu_total"), line("GPU", palette.gpu, "gpu.load")],
+    },
+  };
 }
 
 const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 
-const drawActivity: CustomSeriesRenderItem = (params, api) => {
-  const start = api.coord([api.value(1), api.value(0)]);
-  const end = api.coord([api.value(2), api.value(0)]);
-  const plot = params.coordSys as unknown as { x: number; width: number };
-  const left = Math.max(start[0], plot.x);
-  const right = Math.min(end[0], plot.x + plot.width);
-  if (right <= left) {
-    return null;
-  }
-  return {
-    type: "rect",
-    // 相邻活动之间留 2px 空隙，网页或文件变化也能看出分段。
-    shape: { x: left, y: start[1] - 6, width: Math.max(2, right - left - 2), height: 12, r: 3 },
-    style: { fill: api.visual("color") },
+/** 鼠标指到升温标记时，只显示这次升温的情况和最可能的原因。 */
+export function describeRise(rise: TemperatureRise): string {
+  const seconds = Math.max(1, Math.round((Date.parse(rise.end_at_utc) - Date.parse(rise.start_at_utc)) / 1000));
+  const causes = rise.usage_increases ?? [];
+  const list = causes
+    .map(
+      (cause) =>
+        `<div class="tip-row">${escapeHtml(formatApp(cause.app))}<b>多用了 ${formatNumber(cause.increase_percent / 100, 1)} 个核心</b></div>`,
+    )
+    .join("");
+  return `<div class="tip"><strong>${seconds} 秒升了 ${formatNumber(rise.peak_value - rise.start_value)}°C</strong>
+    <div class="tip-group">${formatClock(Date.parse(rise.start_at_utc))} · 从 ${formatNumber(rise.start_value)}°C 到 ${formatNumber(rise.peak_value)}°C</div>
+    <div class="tip-group">可能的原因</div>${list || "没有找到占用明显变高的软件"}</div>`;
+}
+
+const LABEL_CHARACTER_WIDTH = 7;
+
+function drawActivity(names: string[], textColors: string[]): CustomSeriesRenderItem {
+  return (params, api) => {
+    const start = api.coord([api.value(0), 0]);
+    const end = api.coord([api.value(1), 0]);
+    const plot = params.coordSys as unknown as { x: number; y: number; width: number; height: number };
+    const left = Math.max(start[0], plot.x);
+    const right = Math.min(end[0], plot.x + plot.width);
+    if (right <= left) {
+      return null;
+    }
+    const name = names[params.dataIndex];
+    const width = Math.max(2, right - left - 2);
+    const hasRoom = width > name.length * LABEL_CHARACTER_WIDTH + 16;
+    return {
+      type: "rect",
+      shape: { x: left, y: plot.y, width, height: plot.height, r: Math.min(6, width / 2) },
+      style: { fill: api.visual("color") },
+      textContent: {
+        type: "text",
+        style: { text: hasRoom ? name : "", fill: textColors[params.dataIndex], fontSize: 11 },
+      },
+      textConfig: { position: "insideLeft", distance: 8 },
+    };
   };
-};
+}
 
 export function buildTimeline(
   window: ReviewWindow,
+  panels: Record<ChartMetric, Panel>,
+  metric: ChartMetric,
   rises: TemperatureRise[],
   bounds: VisibleRange,
+  colorOf: (app: string) => AppColor | undefined,
   palette: Palette,
-): { option: EChartsCoreOption; height: number; legend: Array<{ name: string; color: string }> } {
-  const panels = buildPanels(window, palette);
-  const rows = buildAppRows(window.foreground_activity);
-  const rowsTop = TOP + panels.length * (CHART_HEIGHT + CHART_GAP);
-  const rowsHeight = rows.length * ROW_HEIGHT;
-  const hasRows = rows.length > 0;
-  const bottom = hasRows ? rowsTop + rowsHeight : rowsTop - CHART_GAP;
+): EChartsCoreOption {
+  const panel = panels[metric];
+  const lines = panel.lines.filter((line) => line.points.length > 0);
+  const activities = window.foreground_activity;
   const axisLabel = { color: palette.inkMuted, fontSize: 11 };
-  const lastIndex = panels.length - (hasRows ? 0 : 1);
-
-  const xAxis = (index: number) => ({
+  const timeAxis = (index: number) => ({
     type: "time",
     gridIndex: index,
     min: bounds.startMs,
     max: bounds.endMs,
-    axisLine: { show: index === lastIndex, lineStyle: { color: palette.axis } },
+    axisLine: { show: false },
     axisTick: { show: false },
     splitLine: { show: false },
-    axisLabel: { ...axisLabel, show: index === lastIndex, hideOverlap: true, formatter: formatClock },
-  });
-  const title = (text: string, top: number) => ({
-    text,
-    left: 0,
-    top,
-    padding: 0,
-    textStyle: { color: palette.ink, fontSize: 13, fontWeight: 600 },
+    axisLabel: { ...axisLabel, show: index === 1, hideOverlap: true, margin: 10, formatter: formatClock },
   });
 
-  const lineSeries = panels.flatMap((panel, index) =>
-    panel.lines.map((line, lineIndex) => ({
-      type: "line",
-      name: line.name,
-      xAxisIndex: index,
-      yAxisIndex: index,
-      data: breakAtGaps(line.points),
-      connectNulls: false,
-      showSymbol: false,
-      symbolSize: 8,
-      lineStyle: { width: 2, color: line.color, join: "round", cap: "round" },
-      itemStyle: { color: line.color, borderColor: palette.surface, borderWidth: 2 },
-      emphasis: { disabled: true },
-      markArea:
-        lineIndex === 0 && rises.length > 0
-          ? {
-              silent: true,
-              itemStyle: { color: palette.rise },
-              label: { show: index === 0, color: palette.ink, fontSize: 11, position: "top", distance: 3 },
-              data: rises.map((rise) => [
-                { name: "▲", xAxis: Date.parse(rise.start_at_utc) },
-                { xAxis: Date.parse(rise.end_at_utc) },
-              ]),
-            }
-          : undefined,
-    })),
-  );
-  const activitySeries = hasRows
-    ? [
-        {
-          type: "custom",
-          xAxisIndex: panels.length,
-          yAxisIndex: panels.length,
-          renderItem: drawActivity,
-          encode: { x: [1, 2], y: 0 },
-          itemStyle: { color: palette.cpu },
-          silent: true,
-          data: rows.flatMap((row, index) =>
-            row.activities.map((activity) => [index, activity.startMs, activity.endMs]),
-          ),
-        },
-        {
-          // 不可见的线，让鼠标停在软件区域时也能触发同一个提示框。
-          type: "line",
-          xAxisIndex: panels.length,
-          yAxisIndex: panels.length,
-          data: (panels[0]?.lines[0].points ?? []).map(([ms]) => [ms, 0]),
-          showSymbol: false,
-          silent: true,
-          lineStyle: { opacity: 0 },
-        },
-      ]
-    : [];
+  // 时间跨度很长时红色区域非常窄，放宽一点才容易指到。
+  const riseMarginMs = Math.max(1_000, (bounds.endMs - bounds.startMs) * 0.003);
+  const riseAt = (ms: number) =>
+    rises.find(
+      (rise) =>
+        ms >= Date.parse(rise.start_at_utc) - riseMarginMs && ms <= Date.parse(rise.end_at_utc) + riseMarginMs,
+    );
 
   const describe = (ms: number) => {
-    const values = panels.map((panel) => {
-      const items = panel.lines
+    const rise = riseAt(ms);
+    if (rise) {
+      return describeRise(rise);
+    }
+    const groups = Object.values(panels).map((item) => {
+      const values = item.lines
         .map((line) => {
           const value = valueAt(line.points, ms);
           return value === undefined
             ? ""
-            : `<div class="tip-row"><i style="background:${line.color}"></i>${line.name}<b>${formatNumber(value, panel.digits)} ${panel.unit}</b></div>`;
+            : `<div class="tip-row"><i style="background:${line.color}"></i>${line.name}<b>${formatNumber(value, item.digits)} ${item.unit}</b></div>`;
         })
         .join("");
-      return items && `<div class="tip-group">${panel.title}</div>${items}`;
+      return values && `<div class="tip-group">${item.title}</div>${values}`;
     });
-    const activity = window.foreground_activity.find(
+    const activity = activities.find(
       (item) => Date.parse(item.start_at_utc) <= ms && ms < Date.parse(item.end_at_utc),
     );
     const app = activity
-      ? `<div class="tip-group">正在使用</div><div class="tip-app">${escapeHtml(formatApp(activity.app))}<span>${escapeHtml(activity.title)}</span></div>`
+      ? `<div class="tip-app">${escapeHtml(formatApp(activity.app))}<span>${escapeHtml(activity.title)}</span></div>`
       : "";
-    return `<div class="tip"><strong>${formatClock(ms)}</strong>${values.join("")}${app}</div>`;
+    return `<div class="tip"><strong>${formatClock(ms)}</strong>${app}${groups.join("")}</div>`;
   };
 
-  const usedColors = new Set(panels.flatMap((panel) => panel.lines.map((line) => line.color)));
-  const legend = [
-    { name: "CPU", color: palette.cpu },
-    { name: "GPU", color: palette.gpu },
-    { name: "最快核心", color: palette.peakCore },
-  ].filter((item) => usedColors.has(item.color));
-
+  const zoom = { xAxisIndex: "all", filterMode: "none", minValueSpan: 5_000 };
   return {
-    legend,
-    height: bottom + 64,
-    option: {
-      animation: false,
-      textStyle: { fontFamily: 'system-ui, "Segoe UI", "Microsoft YaHei UI", sans-serif' },
-      title: [
-        ...panels.map((panel, index) => title(`${panel.title}（${panel.unit}）`, index * (CHART_HEIGHT + CHART_GAP))),
-        ...(hasRows ? [title("正在使用的软件", rowsTop - TOP)] : []),
-      ],
-      grid: [
-        ...panels.map((_, index) => ({
-          left: PLOT_LEFT,
-          right: PLOT_RIGHT,
-          top: TOP + index * (CHART_HEIGHT + CHART_GAP),
-          height: CHART_HEIGHT,
-        })),
-        ...(hasRows ? [{ left: PLOT_LEFT, right: PLOT_RIGHT, top: rowsTop, height: rowsHeight }] : []),
-      ],
-      xAxis: Array.from({ length: lastIndex + 1 }, (_, index) => xAxis(index)),
-      yAxis: [
-        ...panels.map((panel, index) => ({
-          type: "value",
-          gridIndex: index,
-          scale: !panel.fromZero,
-          splitNumber: 3,
-          axisLabel,
-          splitLine: { lineStyle: { color: palette.grid } },
-        })),
-        ...(hasRows
-          ? [
-              {
-                type: "category",
-                gridIndex: panels.length,
-                inverse: true,
-                data: rows.map((row) => formatApp(row.app)),
-                axisLine: { show: false },
-                axisTick: { show: false },
-                axisLabel: { ...axisLabel, width: PLOT_LEFT - 14, overflow: "truncate", interval: 0 },
-              },
-            ]
-          : []),
-      ],
-      axisPointer: { link: [{ xAxisIndex: "all" }] },
-      tooltip: {
-        trigger: "axis",
-        confine: true,
-        backgroundColor: palette.surface,
-        borderColor: palette.axis,
-        textStyle: { color: palette.ink, fontSize: 12 },
-        axisPointer: { type: "line", lineStyle: { color: palette.inkMuted, width: 1 }, label: { show: false } },
-        formatter: (params: { axisValue: number } | Array<{ axisValue: number }>) => {
-          const first = Array.isArray(params) ? params[0] : params;
-          return first ? describe(Number(first.axisValue)) : "";
-        },
+    animation: false,
+    textStyle: { fontFamily: '"Segoe UI Variable Text", "Segoe UI", system-ui, "Microsoft YaHei UI", sans-serif' },
+    grid: [
+      { left: PLOT_LEFT, right: PLOT_RIGHT, top: PLOT_TOP, bottom: PLOT_BOTTOM },
+      { left: PLOT_LEFT, right: PLOT_RIGHT, bottom: STRIP_BOTTOM, height: STRIP_HEIGHT },
+    ],
+    xAxis: [timeAxis(0), timeAxis(1)],
+    yAxis: [
+      {
+        type: "value",
+        gridIndex: 0,
+        scale: !panel.fromZero,
+        splitNumber: 4,
+        axisLabel,
+        splitLine: { lineStyle: { color: palette.grid } },
       },
-      dataZoom: [
-        {
-          type: "slider",
-          xAxisIndex: "all",
-          filterMode: "none",
-          minValueSpan: 5_000,
-          left: PLOT_LEFT,
-          right: PLOT_RIGHT,
-          top: bottom + 34,
-          height: 18,
-          showDataShadow: false,
-          showDetail: false,
-          brushSelect: false,
-          borderColor: palette.grid,
-          fillerColor: palette.grid,
-          handleStyle: { color: palette.surface, borderColor: palette.inkMuted },
-          moveHandleSize: 0,
-        },
-        {
-          type: "inside",
-          xAxisIndex: "all",
-          filterMode: "none",
-          minValueSpan: 5_000,
-          zoomOnMouseWheel: "ctrl",
-          moveOnMouseWheel: false,
-          moveOnMouseMove: true,
-        },
-      ],
-      series: [...lineSeries, ...activitySeries],
+      { type: "value", gridIndex: 1, min: 0, max: 1, show: false },
+      { type: "value", gridIndex: 0, min: 0, max: 1, show: false },
+    ],
+    axisPointer: { link: [{ xAxisIndex: "all" }] },
+    tooltip: {
+      trigger: "axis",
+      confine: true,
+      borderWidth: 0,
+      padding: 14,
+      backgroundColor: palette.raised,
+      textStyle: { color: palette.ink, fontSize: 12 },
+      extraCssText: "border-radius:12px;box-shadow:0 6px 28px rgba(0,0,0,.18)",
+      axisPointer: { type: "line", lineStyle: { color: palette.inkMuted, width: 1, type: "solid" }, label: { show: false } },
+      formatter: (params: { axisValue: number } | Array<{ axisValue: number }>) => {
+        const first = Array.isArray(params) ? params[0] : params;
+        return first ? describe(Number(first.axisValue)) : "";
+      },
     },
+    dataZoom: [
+      {
+        ...zoom,
+        type: "slider",
+        left: PLOT_LEFT,
+        right: PLOT_RIGHT,
+        bottom: SLIDER_BOTTOM,
+        height: 8,
+        showDataShadow: false,
+        showDetail: false,
+        brushSelect: false,
+        borderColor: "transparent",
+        backgroundColor: palette.track,
+        fillerColor: palette.trackActive,
+        borderRadius: 4,
+        handleIcon: "circle",
+        handleSize: 16,
+        handleStyle: { color: palette.raised, borderColor: palette.trackActive, borderWidth: 1 },
+        moveHandleSize: 0,
+      },
+      { ...zoom, type: "inside", zoomOnMouseWheel: "ctrl", moveOnMouseWheel: false, moveOnMouseMove: true },
+    ],
+    series: [
+      ...lines.map((line, index) => ({
+        type: "line",
+        name: line.name,
+        data: breakAtGaps(line.points),
+        connectNulls: false,
+        showSymbol: false,
+        symbolSize: 9,
+        lineStyle: { width: 2, color: line.color, join: "round", cap: "round" },
+        itemStyle: { color: line.color, borderColor: palette.surface, borderWidth: 2 },
+        emphasis: { disabled: true },
+        areaStyle:
+          index === 0
+            ? {
+                origin: "start",
+                color: {
+                  type: "linear",
+                  x: 0,
+                  y: 0,
+                  x2: 0,
+                  y2: 1,
+                  colorStops: [
+                    { offset: 0, color: `${line.color}2e` },
+                    { offset: 1, color: `${line.color}00` },
+                  ],
+                },
+              }
+            : undefined,
+        markArea:
+          index === 0 && rises.length > 0
+            ? {
+                silent: true,
+                itemStyle: { color: palette.rise },
+                data: rises.map((rise) => [
+                  { xAxis: Date.parse(rise.start_at_utc) },
+                  { xAxis: Date.parse(rise.end_at_utc) },
+                ]),
+              }
+            : undefined,
+      })),
+      {
+        // 曲线上方的三角形，可以单独指到。
+        type: "scatter",
+        xAxisIndex: 0,
+        yAxisIndex: 2,
+        clip: false,
+        symbol: "triangle",
+        symbolSize: 11,
+        symbolOffset: [0, -10],
+        // 透明描边不可见，但能让鼠标更容易指到。
+        itemStyle: { color: palette.ink, borderColor: "transparent", borderWidth: 14 },
+        tooltip: {
+          trigger: "item",
+          formatter: ({ dataIndex }: { dataIndex: number }) => describeRise(rises[dataIndex]),
+        },
+        data: rises.map((rise) => [(Date.parse(rise.start_at_utc) + Date.parse(rise.end_at_utc)) / 2, 1]),
+      },
+      {
+        type: "custom",
+        xAxisIndex: 1,
+        yAxisIndex: 1,
+        silent: true,
+        encode: { x: [0, 1] },
+        renderItem: drawActivity(
+          activities.map((activity) => formatApp(activity.app)),
+          activities.map((activity) => colorOf(activity.app)?.text ?? palette.ink),
+        ),
+        data: activities.map((activity) => ({
+          value: [Date.parse(activity.start_at_utc), Date.parse(activity.end_at_utc)],
+          itemStyle: { color: colorOf(activity.app)?.fill ?? palette.otherApp },
+        })),
+      },
+      {
+        // 不可见的线，让鼠标停在软件条上时也能触发同一个提示框。
+        type: "line",
+        xAxisIndex: 1,
+        yAxisIndex: 1,
+        silent: true,
+        symbol: "none",
+        lineStyle: { opacity: 0 },
+        data: (lines[0]?.points ?? []).map(([ms]) => [ms, 0]),
+      },
+    ],
   };
 }

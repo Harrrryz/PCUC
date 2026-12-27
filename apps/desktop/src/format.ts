@@ -46,6 +46,32 @@ export function formatUnit(unit: string): string {
   return unit === "C" ? "°C" : unit === "Unknown" ? "" : unit;
 }
 
+/** 常见的系统程序只看进程名很难认出来。 */
+const FRIENDLY_NAMES: Record<string, string> = {
+  msmpeng: "Windows Defender 杀毒",
+  svchost: "Windows 系统服务",
+  system: "Windows 内核",
+  dwm: "Windows 桌面显示",
+  explorer: "文件资源管理器",
+  taskmgr: "任务管理器",
+  searchhost: "Windows 搜索",
+  searchindexer: "Windows 搜索索引",
+  wmiprvse: "Windows 管理服务",
+  tiworker: "Windows 更新",
+  trustedinstaller: "Windows 更新",
+  vmmemwsl: "WSL（Linux 子系统）",
+  "memory compression": "Windows 内存压缩",
+  "power shell": "PowerShell",
+  windowsterminal: "Windows 终端",
+  steam: "Steam",
+  steamwebhelper: "Steam",
+  "steam client webhelper": "Steam",
+  "nvidia container": "NVIDIA 后台服务",
+  "recorder-agent": "PCUC 录制器",
+  pcuchardwareprobe: "PCUC 硬件探针",
+};
+
 export function formatApp(name: string): string {
-  return name.replace(/\.exe(?= ×|$)/i, "");
+  const [, base, count = ""] = /^(.*?)(?:\.exe)?( ×\d+)?$/i.exec(name) ?? [, name];
+  return (FRIENDLY_NAMES[base.toLowerCase()] ?? base) + count;
 }

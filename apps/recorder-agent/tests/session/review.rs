@@ -2234,3 +2234,21 @@ fn does_not_blame_apps_whose_usage_barely_changed() {
     let panel = build_ranking_panel(&sample_session(), &timeline, &samples, &range);
     assert_eq!(panel.groups[2].entries[0].label, "没有明显的高占用软件");
 }
+
+#[test]
+fn reports_compressed_memory_separately_from_apps() {
+    let sample = |name: &str, rss_bytes| PersistedProcessSample {
+        process_name: name.to_string(),
+        rss_bytes,
+        process_count: Some(1),
+        ..sample_process_samples()[1].clone()
+    };
+    let samples = [sample("Memory Compression", 5_905_580_032), sample("chrome.exe", 3_221_225_472)];
+
+    let panel =
+        build_ranking_panel(&sample_session(), &sample_timeline(), &samples, &ReviewTimeRange::default());
+
+    let memory = &panel.groups[1];
+    assert_eq!(memory.entries.iter().map(|entry| entry.label.as_str()).collect::<Vec<_>>(), ["chrome.exe"]);
+    assert!(memory.note.as_deref().unwrap().contains("5.5 GiB"));
+}

@@ -1,22 +1,32 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   loadCoreTuning,
   loadRankings,
   loadWindow,
   toRange,
+  type RankingGroup,
   type ReviewWindow,
   type TemperatureRise,
 } from "../api";
 import { Chart, type VisibleRange } from "../charts/Chart";
-import { buildCoreGrid, CPU_TEMPERATURE_KEYS, findSeries, type CoreMetric } from "../charts/data";
+import {
+  assignAppColors,
+  buildCoreGrid,
+  CPU_TEMPERATURE_KEYS,
+  findSeries,
+  summarizeApps,
+  valueAt,
+  type CoreMetric,
+} from "../charts/data";
 import { buildHeatmap, CORE_METRICS } from "../charts/heatmap";
-import { PALETTES } from "../charts/palette";
-import { buildTimeline } from "../charts/timeline";
+import { PALETTES, type Palette } from "../charts/palette";
+import { buildPanels, buildTimeline, type ChartMetric, type Panel } from "../charts/timeline";
 import { Segmented } from "../components";
-import { formatApp, formatClock, formatNumber, formatRange } from "../format";
+import { formatApp, formatClock, formatDuration, formatNumber, formatRange } from "../format";
 import { useTheme } from "../theme";
+import { RiseList } from "./Rises";
 
 /** 超过这个时长时，放大后重新读取所选时间段以显示更多细节。 */
 const REFETCH_DETAIL_AFTER_MS = 10 * 60_000;
@@ -25,6 +35,7 @@ const RISE_CONTEXT_MS = 20_000;
 const RANKING_SPAN_MS = 30_000;
 const TOPOLOGY_SPAN_MS = 5_000;
 const SETTLE_DELAY_MS = 250;
+const MAX_LISTED_APPS = 6;
 
 /** 拖回全程时视为没有缩放，实时页面可以继续跟随。 */
 const coversAll = (range: VisibleRange, bounds: VisibleRange) =>
@@ -44,6 +55,7 @@ export function TimelineView({
   sessionId,
   full,
   metrics,
+  isLive = false,
   zoom,
   onZoom,
   coreMetric,
@@ -53,17 +65,19 @@ export function TimelineView({
   full: ReviewWindow;
   /** 只读取这些指标；不填表示全部。 */
   metrics?: string;
+  isLive?: boolean;
   zoom: VisibleRange | null;
   onZoom: (range: VisibleRange | null) => void;
   coreMetric: CoreMetric;
   onCoreMetric: (metric: CoreMetric) => void;
 }) {
-  const palette = PALETTES[useTheme().mode];
+  const palette: Palette = PALETTES[useTheme().mode];
+  const [chartMetric, setChartMetric] = useState<ChartMetric>("temperature");
+  const [pointerMs, setPointerMs] = useState<number | null>(null);
   const bounds = useMemo(
     () => ({ startMs: Date.parse(full.bounds.start_at_utc), endMs: Date.parse(full.bounds.end_at_utc) }),
     [full],
   );
-  const cpuTemperature = findSeries(full, ...CPU_TEMPERATURE_KEYS);
   const visible = zoom ?? bounds;
   const settled = useSettled(visible);
   const isZoomed = visible.startMs > bounds.startMs || visible.endMs < bounds.endMs;
@@ -91,9 +105,19 @@ export function TimelineView({
   });
 
   const data = needsDetail && detail.data ? detail.data : full;
-  const timeline = useMemo(
-    () => buildTimeline(data, full.anomaly_spans, bounds, palette),
-    [data, full, bounds.startMs, bounds.endMs, palette],
+  const apps = useMemo(
+    () => summarizeApps(full.foreground_activity, settled.startMs, settled.endMs),
+    [full, settled],
+  );
+  // 颜色分配后保持不变，避免实时刷新时软件换颜色。
+  const appSlots = useRef(new Map<string, number>());
+  assignAppColors(appSlots.current, apps, palette.apps.length);
+  const colorOf = (app: string) => palette.apps[appSlots.current.get(formatApp(app)) ?? -1];
+
+  const panels = useMemo(() => buildPanels(data, palette), [data, palette]);
+  const option = useMemo(
+    () => buildTimeline(data, panels, chartMetric, full.anomaly_spans, bounds, colorOf, palette),
+    [data, panels, chartMetric, full, bounds, apps, palette],
   );
   const grid = useMemo(
     () => buildCoreGrid(data, coreMetric, settled.startMs, settled.endMs),
@@ -105,152 +129,191 @@ export function TimelineView({
   }, [grid, coreMetric, topology.data, palette]);
   const { unit, digits, fromZero } = CORE_METRICS[coreMetric];
 
-  const focusRise = (rise: TemperatureRise) =>
+  const focusRise = (rise: TemperatureRise) => {
+    setChartMetric("temperature");
     onZoom({
       startMs: Math.max(bounds.startMs, Date.parse(rise.start_at_utc) - RISE_CONTEXT_MS),
       endMs: Math.min(bounds.endMs, Date.parse(rise.end_at_utc) + RISE_CONTEXT_MS),
     });
+  };
 
   return (
-    <>
-      <div className="review">
-        <div className="card">
-          <div className="card-title">
-            <div className="legend">
-              {timeline.legend.map((item) => (
-                <span key={item.name}>
-                  <i style={{ background: item.color }} />
-                  {item.name}
-                </span>
-              ))}
-            </div>
-            <span className="muted">
-              {formatRange(visible.startMs, visible.endMs)}
-            </span>
-            <button type="button" disabled={!isZoomed} onClick={() => onZoom(null)}>
+    <div className="review">
+      <div className="review-main">
+        <MetricTabs
+          panels={panels}
+          atMs={pointerMs ?? visible.endMs}
+          showTime={pointerMs !== null || !isLive || isZoomed}
+          value={chartMetric}
+          onChange={setChartMetric}
+        />
+        <section className="panel grow">
+          <div className="panel-head">
+            <Legend items={panels[chartMetric].lines.filter((line) => line.points.length > 0)} />
+            <span className="muted">{formatRange(visible.startMs, visible.endMs)}</span>
+            {isZoomed && (
+              <button type="button" className="text" onClick={() => onZoom(null)}>
                 显示全程
-            </button>
+              </button>
+            )}
           </div>
-          <Chart
-            label="温度、功耗、频率、负载和软件时间轴"
-            option={timeline.option}
-            height={timeline.height}
-            visible={visible}
-            onZoom={(range) => onZoom(coversAll(range, bounds) ? null : range)}
-          />
-          {grid.cores.length > 0 && (
-            <>
-              <div className="card-title heatmap-title">
-                <h2>每个核心</h2>
-                <Segmented
-                  label="核心指标"
-                  options={(Object.keys(CORE_METRICS) as CoreMetric[]).map((value) => ({
-                    value,
-                    label: CORE_METRICS[value].label,
-                  }))}
-                  value={coreMetric}
-                  onChange={onCoreMetric}
-                />
-                <div className="ramp muted">
-                  {formatNumber(fromZero ? 0 : grid.min, digits)}
-                  <i style={{ background: `linear-gradient(to right, ${palette.ramp.join(", ")})` }} />
-                  {formatNumber(grid.max, digits)} {unit}
-                </div>
-              </div>
-              <Chart label="每个核心随时间的变化" option={heatmap.option} height={heatmap.height} />
-            </>
+          <div className="chart-fill">
+            <Chart
+              label={`${panels[chartMetric].title}和正在使用的软件`}
+              option={option}
+              visible={visible}
+              onZoom={(range) => onZoom(coversAll(range, bounds) ? null : range)}
+              onPointer={setPointerMs}
+            />
+          </div>
+          {apps.length > 0 && (
+            <ul className="apps" aria-label="软件使用时长">
+              {apps.slice(0, MAX_LISTED_APPS).map((item) => (
+                <li key={item.app}>
+                  <i style={{ background: colorOf(item.app)?.fill ?? palette.otherApp }} />
+                  {item.app}
+                  <span className="muted">{formatDuration(item.durationMs)}</span>
+                </li>
+              ))}
+              {apps.length > MAX_LISTED_APPS && <li className="muted">另外 {apps.length - MAX_LISTED_APPS} 个</li>}
+            </ul>
           )}
-        </div>
-        <aside>
-          <RiseList
-            rises={full.anomaly_spans}
-            hasCpuTemperature={cpuTemperature !== undefined}
-            onSelect={focusRise}
-          />
-          {rankings.data?.groups
-            .filter((group) => group.id === "cpu" || group.id === "memory")
-            .map((group) => (
-              <div className="card" key={group.id}>
-                <h2>{group.id === "cpu" ? "CPU 占用" : "内存占用"}</h2>
-                <p className="muted hint">{formatClock(settled.endMs)} 前后，按软件合计</p>
-                {group.entries.length === 0 ? (
-                  <p className="muted">没有数据</p>
-                ) : (
-                  <ol className="ranking">
-                    {group.entries.map((entry) => (
-                      <li key={entry.id}>
-                        <span title={entry.label}>{formatApp(entry.label)}</span>
-                        <b>{entry.value_label}</b>
-                      </li>
-                    ))}
-                  </ol>
-                )}
+        </section>
+        {grid.cores.length > 0 && (
+          <section className="panel cores">
+            <div className="panel-head">
+              <h2>核心</h2>
+              <Segmented
+                label="核心指标"
+                options={(Object.keys(CORE_METRICS) as CoreMetric[]).map((value) => ({
+                  value,
+                  label: CORE_METRICS[value].label,
+                }))}
+                value={coreMetric}
+                onChange={onCoreMetric}
+              />
+              <div className="ramp muted">
+                {formatNumber(fromZero ? 0 : grid.min, digits)}
+                <i style={{ background: `linear-gradient(to right, ${palette.ramp.join(", ")})` }} />
+                {formatNumber(grid.max, digits)} {unit}
               </div>
-            ))}
-        </aside>
+            </div>
+            <Chart label="每个核心随时间的变化" option={heatmap.option} height={heatmap.height} />
+          </section>
+        )}
       </div>
-    </>
+      <aside>
+        <RiseList
+          sessionId={sessionId}
+          rises={full.anomaly_spans}
+          hasCpuTemperature={findSeries(full, ...CPU_TEMPERATURE_KEYS) !== undefined}
+          canShowOnChart={(rise) =>
+            Date.parse(rise.start_at_utc) >= bounds.startMs && Date.parse(rise.end_at_utc) <= bounds.endMs
+          }
+          onShowOnChart={focusRise}
+        />
+        <Usage groups={rankings.data?.groups ?? []} endMs={settled.endMs} />
+      </aside>
+    </div>
   );
 }
 
-function RiseList({
-  rises,
-  hasCpuTemperature,
-  onSelect,
-}: {
-  rises: TemperatureRise[];
-  hasCpuTemperature: boolean;
-  onSelect: (rise: TemperatureRise) => void;
-}) {
+function Legend({ items }: { items: Array<{ name: string; color: string }> }) {
   return (
-    <div className="card">
-      <h2>快速升温</h2>
-      <p className="muted hint">10 秒内升高 8°C 以上。软件占用只是线索，不一定是原因。</p>
-      {rises.length === 0 && (
-        <p className="muted">
-          {hasCpuTemperature ? "这段时间没有快速升温。" : "没有 CPU 温度数据，无法判断。"}
-        </p>
-      )}
-      {rises.map((rise) => (
-        <button type="button" className="rise" key={rise.id} onClick={() => onSelect(rise)}>
-          <span className="rise-title">
-            <b>
-              ▲ {formatNumber(rise.start_value)} → {formatNumber(rise.peak_value)} °C
-            </b>
-            <span className="muted">{formatClock(Date.parse(rise.start_at_utc))}</span>
-          </span>
-          <span>
-            {rise.foreground_app
-              ? `正在使用 ${formatApp(rise.foreground_app)}${rise.foreground_title ? `：${rise.foreground_title}` : ""}`
-              : "没有前台窗口信息"}
-          </span>
-          <UsageIncreases increases={rise.usage_increases} />
-          {rise.peak_core_index !== null && (
-            <span className="muted">
-              最快：核心 {rise.peak_core_index}，{formatNumber(rise.peak_core_clock_mhz)} MHz
-            </span>
-          )}
-        </button>
+    <div className="legend">
+      {items.map((item) => (
+        <span key={item.name}>
+          <i style={{ background: item.color }} />
+          {item.name}
+        </span>
       ))}
     </div>
   );
 }
 
-function UsageIncreases({ increases }: { increases: TemperatureRise["usage_increases"] }) {
-  if (increases === null) {
-    return <span className="muted">没有可对比的进程数据</span>;
-  }
-  if (increases.length === 0) {
-    return <span className="muted">没有占用明显上涨的软件</span>;
-  }
+/** 显示鼠标所指时刻的数值，没有指向时显示时间段末尾的数值。 */
+function MetricTabs({
+  panels,
+  atMs,
+  showTime,
+  value,
+  onChange,
+}: {
+  panels: Record<ChartMetric, Panel>;
+  atMs: number;
+  showTime: boolean;
+  value: ChartMetric;
+  onChange: (metric: ChartMetric) => void;
+}) {
   return (
-    <span className="increases" title="按单个核心计算，多线程程序会超过 100%">
-      {increases.map((item) => (
-        <span key={item.app}>
-          {formatApp(item.app)}
-          <b>+{formatNumber(item.increase_percent)}%</b>
-        </span>
-      ))}
-    </span>
+    <div className="metrics" role="radiogroup" aria-label="图表指标">
+      {(Object.keys(panels) as ChartMetric[]).map((metric) => {
+        const { title, unit, lines } = panels[metric];
+        const [main, second] = lines;
+        const secondValue = valueAt(second.points, atMs);
+        return (
+          <button
+            key={metric}
+            type="button"
+            role="radio"
+            aria-checked={metric === value}
+            aria-label={title}
+            onClick={() => onChange(metric)}
+          >
+            <span className="metric-title">
+              {title}
+              {showTime && <small> {formatClock(atMs)}</small>}
+            </span>
+            <strong>
+              {formatNumber(valueAt(main.points, atMs))}
+              <small>{unit}</small>
+            </strong>
+            <span className="muted">
+              {main.name}
+              {secondValue !== undefined && ` · ${second.name} ${formatNumber(secondValue)}`}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function Usage({ groups, endMs }: { groups: RankingGroup[]; endMs: number }) {
+  const [groupId, setGroupId] = useState("cpu");
+  const group = groups.find((item) => item.id === groupId);
+  const entries = group?.entries ?? [];
+  const largest = Math.max(...entries.map((entry) => parseFloat(entry.value_label)), 0);
+  return (
+    <section>
+      <div className="spread">
+        <h2>占用最高</h2>
+        <Segmented
+          label="占用类型"
+          options={[
+            { value: "cpu", label: "CPU" },
+            { value: "memory", label: "内存" },
+          ]}
+          value={groupId}
+          onChange={setGroupId}
+        />
+      </div>
+      <p className="muted hint">{formatClock(endMs)} 前后，按软件合计</p>
+      {entries.length === 0 && <p className="muted">没有数据</p>}
+      <ol className="ranking">
+        {entries.map((entry) => (
+          <li key={entry.id}>
+            <span className="spread">
+              <span className="ellipsis" title={entry.label}>
+                {formatApp(entry.label)}
+              </span>
+              <b>{entry.value_label}</b>
+            </span>
+            <i style={{ width: `${largest > 0 ? (parseFloat(entry.value_label) / largest) * 100 : 0}%` }} />
+          </li>
+        ))}
+      </ol>
+      {group?.note && <p className="muted hint">{group.note}</p>}
+    </section>
   );
 }

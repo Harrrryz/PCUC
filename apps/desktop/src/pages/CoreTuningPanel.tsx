@@ -51,8 +51,8 @@ function CoreTable({ sessionId, report }: { sessionId: string; report: CoreTunin
   const hasLoad = report.cores.some((core) => core.loaded_sample_count > 0);
 
   return (
-    <div className="card table-card">
-      <div className="card-title">
+    <div>
+      <div className="panel-head">
         <label>
           对比{" "}
           <select value={baseId} onChange={(event) => setBaseId(event.target.value)}>

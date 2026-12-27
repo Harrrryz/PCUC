@@ -134,7 +134,7 @@ Environment assumptions:
 
 The recorder always writes a rolling 24-hour buffer (at most 2 GB). Recordings are separate copies made from it, so the cleanup never touches them.
 
-- `scripts/windows/install-autostart.ps1` installs a standalone build to `Program Files\PCUC` and runs it at logon with administrator rights. `-Uninstall` removes it and keeps the data.
+- `scripts/windows/install-autostart.ps1` installs a standalone build to `Program Files\PCUC` and runs it at logon with administrator rights. It also adds `PCUC` shortcuts to the desktop and the Start menu. `-Uninstall` removes it and keeps the data.
 - The installed recorder serves the interface at `http://127.0.0.1:18787`.
 - `GET /live`: state and size of the buffer
 - `POST /live/recording/start`, `POST /live/recording/stop`: record from now on

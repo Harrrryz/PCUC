@@ -1,18 +1,24 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 
 import { loadWindow, type MetricSummary } from "../api";
 import type { VisibleRange } from "../charts/Chart";
-import { CPU_TEMPERATURE_KEYS, findSeries, type CoreMetric } from "../charts/data";
-import { LoadError, Message, Segmented, Stat } from "../components";
+import type { CoreMetric } from "../charts/data";
+import { LoadError, Message, Segmented } from "../components";
 import { formatDateTime, formatDuration, formatNumber, formatUnit } from "../format";
+import { Toolbar } from "../Shell";
 import { CoreTuningPanel } from "./CoreTuningPanel";
 import { TimelineView } from "./TimelineView";
 
+/** 切换录制时重新创建页面，避免沿用上一个录制的缩放。 */
 export function ReviewPage() {
   const { sessionId = "" } = useParams();
-  const [tab, setTab] = useState<"timeline" | "cores">("timeline");
+  return <Review key={sessionId} sessionId={sessionId} />;
+}
+
+function Review({ sessionId }: { sessionId: string }) {
+  const [tab, setTab] = useState<"timeline" | "cores" | "metrics">("timeline");
   const [zoom, setZoom] = useState<VisibleRange | null>(null);
   const [coreMetric, setCoreMetric] = useState<CoreMetric>("effective_clock");
   const full = useQuery({ queryKey: ["window", sessionId], queryFn: () => loadWindow(sessionId) });
@@ -26,54 +32,42 @@ export function ReviewPage() {
   const window = full.data;
   const startMs = Date.parse(window.bounds.start_at_utc);
   const endMs = Date.parse(window.bounds.end_at_utc);
-  const hasCpuTemperature = findSeries(window, ...CPU_TEMPERATURE_KEYS) !== undefined;
-  const highest = (...keys: string[]) =>
-    window.metric_summaries.find((summary) => keys.includes(summary.key))?.max_value;
-
   return (
     <section className="page">
-      <div className="page-title">
-        <div>
-          <Link to="/recordings" className="muted">
-            ← 录制
-          </Link>
-          <h1>{formatDateTime(startMs)}</h1>
-        </div>
+      <Toolbar
+        title={formatDateTime(startMs)}
+        detail={`${formatDuration(endMs - startMs)} · ${window.anomaly_spans.length} 次快速升温`}
+      >
         <Segmented
           label="页面"
           options={[
             { value: "timeline", label: "时间轴" },
             { value: "cores", label: "核心调校" },
+            { value: "metrics", label: "全部指标" },
           ]}
           value={tab}
           onChange={setTab}
         />
-      </div>
-      <div className="stats">
-        <Stat label="时长" value={formatDuration(endMs - startMs)} />
-        <Stat
-          label="CPU 最高温度"
-          value={formatNumber(highest(...CPU_TEMPERATURE_KEYS), 1)}
-          unit="°C"
+      </Toolbar>
+      {tab === "timeline" && (
+        <TimelineView
+          sessionId={sessionId}
+          full={window}
+          zoom={zoom}
+          onZoom={setZoom}
+          coreMetric={coreMetric}
+          onCoreMetric={setCoreMetric}
         />
-        <Stat label="CPU 最高功耗" value={formatNumber(highest("cpu.ppt.power", "cpu.package.power"), 1)} unit="W" />
-        <Stat label="GPU 最高温度" value={formatNumber(highest("gpu.core.temp"), 1)} unit="°C" />
-        <Stat label="快速升温" value={hasCpuTemperature ? String(window.anomaly_spans.length) : "–"} unit="次" />
-      </div>
-      {tab === "timeline" ? (
-        <>
-          <TimelineView
-            sessionId={sessionId}
-            full={window}
-            zoom={zoom}
-            onZoom={setZoom}
-            coreMetric={coreMetric}
-            onCoreMetric={setCoreMetric}
-          />
+      )}
+      {tab === "cores" && (
+        <div className="page-body">
+          <CoreTuningPanel sessionId={sessionId} />
+        </div>
+      )}
+      {tab === "metrics" && (
+        <div className="page-body">
           <MetricTable summaries={window.metric_summaries} />
-        </>
-      ) : (
-        <CoreTuningPanel key={sessionId} sessionId={sessionId} />
+        </div>
       )}
     </section>
   );
@@ -86,11 +80,10 @@ function MetricTable({ summaries }: { summaries: MetricSummary[] }) {
     `${summary.display_label} ${summary.category_label} ${summary.key}`.toLowerCase().includes(keyword),
   );
   return (
-    <details className="card">
-      <summary>全部指标（{summaries.length}）</summary>
+    <>
       <input
         type="search"
-        placeholder="搜索指标"
+        placeholder={`搜索 ${summaries.length} 项指标`}
         aria-label="搜索指标"
         value={filter}
         onChange={(event) => setFilter(event.target.value)}
@@ -119,6 +112,6 @@ function MetricTable({ summaries }: { summaries: MetricSummary[] }) {
           ))}
         </tbody>
       </table>
-    </details>
+    </>
   );
 }

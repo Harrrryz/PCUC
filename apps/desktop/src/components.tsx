@@ -54,15 +54,3 @@ export function LoadError({ error, retry }: { error: Error; retry: () => void })
     </Message>
   );
 }
-
-export function Stat({ label, value, unit }: { label: string; value: string; unit?: string }) {
-  return (
-    <div className="stat">
-      <span>{label}</span>
-      <strong>
-        {value}
-        {unit && value !== "–" && <small> {unit}</small>}
-      </strong>
-    </div>
-  );
-}

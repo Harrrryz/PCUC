@@ -1,4 +1,5 @@
 import type { ForegroundActivity, MetricSeries, ReviewWindow } from "../api";
+import { formatApp } from "../format";
 
 export type Point = [number, number];
 
@@ -118,36 +119,35 @@ export function buildPeakCorePoints(window: ReviewWindow): Point[] {
   }).filter((point) => point !== null);
 }
 
-export interface AppRow {
+export interface AppUsage {
   app: string;
-  activities: Array<ForegroundActivity & { startMs: number; endMs: number }>;
+  durationMs: number;
 }
 
-const MAX_APP_ROWS = 8;
-export const OTHER_APPS = "其他";
-
-/** 每个软件一行，按首次出现排序；使用时间最短的几个合并为“其他”。 */
-export function buildAppRows(activities: ForegroundActivity[]): AppRow[] {
-  const rows = new Map<string, AppRow>();
+/** 时间段内每个软件的使用时长，从长到短；同一软件的不同进程按显示名称合并。 */
+export function summarizeApps(activities: ForegroundActivity[], startMs: number, endMs: number): AppUsage[] {
+  const durations = new Map<string, number>();
   for (const activity of activities) {
-    const row = rows.get(activity.app) ?? { app: activity.app, activities: [] };
-    row.activities.push({
-      ...activity,
-      startMs: Date.parse(activity.start_at_utc),
-      endMs: Date.parse(activity.end_at_utc),
-    });
-    rows.set(activity.app, row);
+    const start = Math.max(startMs, Date.parse(activity.start_at_utc));
+    const end = Math.min(endMs, Date.parse(activity.end_at_utc));
+    if (end > start) {
+      const app = formatApp(activity.app);
+      durations.set(app, (durations.get(app) ?? 0) + end - start);
+    }
   }
-  const all = [...rows.values()];
-  if (all.length <= MAX_APP_ROWS) {
-    return all;
-  }
+  return [...durations]
+    .map(([app, durationMs]) => ({ app, durationMs }))
+    .sort((left, right) => right.durationMs - left.durationMs);
+}
 
-  const duration = (row: AppRow) => row.activities.reduce((sum, item) => sum + item.endMs - item.startMs, 0);
-  const kept = new Set([...all].sort((left, right) => duration(right) - duration(left)).slice(0, MAX_APP_ROWS - 1));
-  const others = all.filter((row) => !kept.has(row)).flatMap((row) => row.activities);
-  return [
-    ...all.filter((row) => kept.has(row)),
-    { app: OTHER_APPS, activities: others.sort((left, right) => left.startMs - right.startMs) },
-  ];
+/** 把空闲的颜色分给使用时间最长的软件；已经分到颜色的软件保持不变。 */
+export function assignAppColors(slots: Map<string, number>, apps: AppUsage[], colorCount: number): void {
+  for (const { app } of apps) {
+    if (slots.size >= colorCount) {
+      return;
+    }
+    if (!slots.has(app)) {
+      slots.set(app, slots.size);
+    }
+  }
 }

@@ -8,6 +8,15 @@ vi.mock("../charts/Chart", () => ({
   Chart: ({ label }: { label: string }) => createElement("div", { role: "img", "aria-label": label }),
 }));
 
+// jsdom 没有实现模态弹窗。
+HTMLDialogElement.prototype.showModal = function () {
+  this.open = true;
+};
+HTMLDialogElement.prototype.close = function () {
+  this.open = false;
+  this.dispatchEvent(new Event("close"));
+};
+
 beforeEach(() => {
   localStorage.clear();
   vi.stubGlobal("matchMedia", () => ({

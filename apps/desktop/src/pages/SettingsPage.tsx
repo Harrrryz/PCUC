@@ -1,8 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
-
-import { loadLiveStatus } from "../api";
+import { useLiveStatus } from "../api";
 import { Segmented } from "../components";
 import { formatBytes } from "../format";
+import { Toolbar } from "../Shell";
 import { useTheme, type ThemeChoice } from "../theme";
 
 const THEME_OPTIONS: Array<{ value: ThemeChoice; label: string }> = [
@@ -13,16 +12,17 @@ const THEME_OPTIONS: Array<{ value: ThemeChoice; label: string }> = [
 
 export function SettingsPage() {
   const { choice, setChoice } = useTheme();
-  const live = useQuery({ queryKey: ["live"], queryFn: loadLiveStatus });
+  const live = useLiveStatus();
   return (
-    <section className="page narrow">
-      <h1>设置</h1>
-      <div className="card setting">
+    <section className="page">
+      <Toolbar title="设置" />
+      <div className="page-body">
+      <div className="setting spread">
         <span>外观</span>
         <Segmented label="外观" options={THEME_OPTIONS} value={choice} onChange={setChoice} />
       </div>
       {live.data && (
-        <div className="card setting">
+        <div className="setting spread">
           <span>
             实时数据
             <p className="muted hint">
@@ -32,6 +32,7 @@ export function SettingsPage() {
           <b>约 {formatBytes(live.data.used_bytes)}</b>
         </div>
       )}
+      </div>
     </section>
   );
 }

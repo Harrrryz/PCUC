@@ -4,32 +4,50 @@ import type { ThemeMode } from "../theme";
 export const PALETTES = {
   light: {
     surface: "#ffffff",
-    ink: "#191919",
-    inkMuted: "#666666",
-    grid: "#e7e7e7",
-    axis: "#c2c2c2",
+    ink: "#1d1d1f",
+    inkMuted: "#6e6e73",
+    grid: "#ededf0",
     cpu: "#257de0",
     gpu: "#f47230",
     peakCore: "#00b894",
     rise: "rgba(220, 60, 61, 0.12)",
+    raised: "#ffffff",
+    track: "#ebebf0",
+    trackActive: "#c7c7cc",
+    // 软件互相之间、任意相邻都能区分的三种颜色；其余软件用中性色并直接标名字。
+    apps: [
+      { fill: "#6a4ce2", text: "#ffffff" },
+      { fill: "#f2a600", text: "#0b0b0b" },
+      { fill: "#00b894", text: "#0b0b0b" },
+    ],
+    otherApp: "#dcdce1",
     // 由浅到深，最浅的一端表示接近 0。
     ramp: ["#eef5fe", "#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"],
   },
   dark: {
-    surface: "#191919",
-    ink: "#efefef",
-    inkMuted: "#9c9c9c",
-    grid: "#303030",
-    axis: "#474747",
+    surface: "#1c1c1e",
+    ink: "#f5f5f7",
+    inkMuted: "#98989d",
+    grid: "#2c2c2e",
     cpu: "#338ced",
     gpu: "#e76624",
     peakCore: "#00a888",
     rise: "rgba(220, 60, 61, 0.24)",
+    raised: "#2c2c2e",
+    track: "#2c2c2e",
+    trackActive: "#636366",
+    apps: [
+      { fill: "#9887ef", text: "#0b0b0b" },
+      { fill: "#d28e05", text: "#0b0b0b" },
+      { fill: "#00a888", text: "#0b0b0b" },
+    ],
+    otherApp: "#3a3a3c",
     ramp: ["#1d2530", "#0e3d7e", "#1757ac", "#2370cd", "#338ced", "#6aabf1", "#9dc8f7", "#cce3fd"],
   },
 } satisfies Record<ThemeMode, unknown>;
 
 export type Palette = (typeof PALETTES)[ThemeMode];
+export type AppColor = Palette["apps"][number];
 
 const channels = (hex: string) => [1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16));
 

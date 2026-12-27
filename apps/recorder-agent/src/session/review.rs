@@ -27,6 +27,8 @@ const MINIMAP_PREFERRED_KEYS: [&str; 5] = [
 const PROCESS_APPEARED_IN_SNAPSHOT_DETAILS: &str = "process appeared in snapshot";
 const PROCESS_DISAPPEARED_FROM_SNAPSHOT_DETAILS: &str = "process disappeared from snapshot";
 const RANKING_TOP_N: usize = 5;
+/// 存放的是其他软件被压缩的内存，不是一个独立的软件，因此不参与内存排行。
+const COMPRESSED_MEMORY_PROCESS_NAME: &str = "Memory Compression";
 const MIN_FOCUS_DURATION_MS: i64 = 1_000;
 const CURRENT_CPU_SAMPLE_MAX_AGE_MS: i64 = 15_000;
 pub const CPU_TEMPERATURE_KEYS: [&str; 2] = ["cpu.package.temp", "raw.temperature.core_(tctl_tdie)"];
@@ -343,8 +345,13 @@ pub fn build_ranking_panel(
     let fresh_cpu_samples = select_fresh_cpu_samples(&latest_rankable_samples);
     let cpu_process_groups =
         build_rankable_process_groups(&fresh_cpu_samples, &latest_rankable_samples);
-    let memory_process_groups =
-        build_rankable_process_groups(&latest_rankable_samples, &latest_rankable_samples);
+    let (compressed_memory, memory_process_groups): (Vec<_>, Vec<_>) =
+        build_rankable_process_groups(&latest_rankable_samples, &latest_rankable_samples)
+            .into_iter()
+            .partition(|group| group.group_label.eq_ignore_ascii_case(COMPRESSED_MEMORY_PROCESS_NAME));
+    let compressed_memory_note = compressed_memory.first().map(|group| {
+        format!("另有 {} 是 Windows 压缩存放的其他软件的数据", format_bytes_as_gib(group.total_rss_bytes))
+    });
     let cpu_entries = build_cpu_ranking_entries(&cpu_process_groups, logical_processor_count());
     let memory_entries = build_memory_ranking_entries(&memory_process_groups);
 
@@ -362,6 +369,7 @@ pub fn build_ranking_panel(
                 },
                 empty_state: "当前后端还没有提供进程级 CPU 连续样本。".to_string(),
                 entries: cpu_entries,
+                note: None,
             },
             RankingGroup {
                 id: "memory".to_string(),
@@ -373,6 +381,7 @@ pub fn build_ranking_panel(
                 },
                 empty_state: "当前后端还没有提供进程级内存连续样本。".to_string(),
                 entries: memory_entries,
+                note: compressed_memory_note,
             },
             RankingGroup {
                 id: "thermal".to_string(),
@@ -384,6 +393,7 @@ pub fn build_ranking_panel(
                 },
                 empty_state: "当前窗口内没有足够的温度异常证据。".to_string(),
                 entries: thermal_entries,
+                note: None,
             },
             RankingGroup {
                 id: "frequency".to_string(),
@@ -391,6 +401,7 @@ pub fn build_ranking_panel(
                 status: "insufficient_data".to_string(),
                 empty_state: "当前窗口内没有频率下滑关联样本。".to_string(),
                 entries: vec![],
+                note: None,
             },
         ],
     }
