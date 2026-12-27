@@ -17,6 +17,20 @@ try {
     & dotnet publish "apps/hardware-probe/PCUCHardwareProbe.csproj" -c Release -r win-x64 --self-contained true -o (Join-Path $releaseDir "hardware-probe")
     if ($LASTEXITCODE -ne 0) { throw "硬件探针发布失败" }
 
+    & bun install --cwd "apps/desktop" --frozen-lockfile
+    if ($LASTEXITCODE -ne 0) { throw "界面依赖安装失败" }
+    Push-Location "apps/desktop"
+    try {
+        & bun --bun x vite build
+        if ($LASTEXITCODE -ne 0) { throw "界面编译失败" }
+    }
+    finally {
+        Pop-Location
+    }
+    $webDir = Join-Path $releaseDir "web"
+    if (Test-Path -LiteralPath $webDir) { Remove-Item -LiteralPath $webDir -Recurse -Force }
+    Copy-Item -LiteralPath "apps/desktop/dist" -Destination $webDir -Recurse
+
     Copy-Item -LiteralPath "target/release/recorder-agent.exe" -Destination $releaseDir -Force
 }
 finally {

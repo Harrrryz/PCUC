@@ -8,6 +8,18 @@ const series = (key: string, values: number[]) => ({
   points: values.map((value, second) => ({ timestamp_utc: at(second), value })),
 });
 
+export const liveStatus = {
+  is_running: true,
+  is_paused: false,
+  probe_status: "healthy",
+  recording_since_utc: null as string | null,
+  start_at_utc: at(0),
+  end_at_utc: at(4),
+  used_bytes: 300 * 1024 * 1024,
+  max_bytes: 2 * 1024 * 1024 * 1024,
+  retention_hours: 24,
+};
+
 export const reviewWindow: ReviewWindow = {
   bounds: { start_at_utc: at(0), end_at_utc: at(4) },
   metric_series: [

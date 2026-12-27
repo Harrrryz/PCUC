@@ -4,7 +4,7 @@ import type { EChartsCoreOption } from "echarts/core";
 import type { ReviewWindow, TemperatureRise } from "../api";
 import { formatApp, formatClock, formatNumber } from "../format";
 import type { VisibleRange } from "./Chart";
-import { CPU_TEMPERATURE_KEYS, buildAppRows, buildPeakCorePoints, findSeries, toPoints, valueAt, type Point } from "./data";
+import { breakAtGaps, buildAppRows, CPU_TEMPERATURE_KEYS, buildPeakCorePoints, findSeries, toPoints, valueAt, type Point } from "./data";
 import type { Palette } from "./palette";
 
 export const PLOT_LEFT = 104;
@@ -134,7 +134,8 @@ export function buildTimeline(
       name: line.name,
       xAxisIndex: index,
       yAxisIndex: index,
-      data: line.points,
+      data: breakAtGaps(line.points),
+      connectNulls: false,
       showSymbol: false,
       symbolSize: 8,
       lineStyle: { width: 2, color: line.color, join: "round", cap: "round" },

@@ -19,7 +19,9 @@ export function RecordingsPage() {
     <section className="page">
       <h1>录制</h1>
       {sessions.data.length === 0 ? (
-        <Message title="还没有录制" />
+        <Message title="还没有录制">
+          <p className="muted">在“实时”页面点“开始录制”，或保存刚才几分钟。</p>
+        </Message>
       ) : (
         <div className="card table-card">
           <table>

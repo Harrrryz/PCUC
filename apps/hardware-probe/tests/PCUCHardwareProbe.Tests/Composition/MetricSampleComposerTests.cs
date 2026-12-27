@@ -254,6 +254,26 @@ public class MetricSampleComposerTests
     }
 
     [Theory]
+    [InlineData(0, "unsupported")]
+    [InlineData(900, "valid")]
+    public void Distinguishes_unreadable_core_sensors_from_sleeping_cores(double otherCore, string expected)
+    {
+        const string cpu = "AMD Ryzen 9 9900X";
+        var composer = new MetricSampleComposer([]);
+
+        var samples = composer.Compose(
+        [
+            new SensorReading("Cpu", cpu, "Clock", "Core #1 (Effective)", 0),
+            new SensorReading("Cpu", cpu, "Clock", "Core #2 (Effective)", otherCore),
+            new SensorReading("Cpu", cpu, "Clock", "Core #1", 0),
+            new SensorReading("Cpu", cpu, "Load", "CPU Core #1", 0),
+        ]);
+
+        Assert.Equal(expected, samples.Single(sample => sample.Key == "cpu.core.0.effective_clock").QualityFlag);
+        Assert.Equal("valid", samples.Single(sample => sample.Key == "cpu.core.0.thread.0.load").QualityFlag);
+    }
+
+    [Theory]
     [InlineData(5400, 0.38, "unsupported")]
     [InlineData(5400, 1.2, "valid")]
     [InlineData(600, 0.38, "valid")]

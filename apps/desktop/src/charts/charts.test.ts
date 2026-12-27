@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import { formatRange } from "../format";
 import { at, reviewWindow } from "../test/fixtures";
-import { buildAppRows, buildCoreGrid, buildPeakCorePoints, OTHER_APPS, valueAt } from "./data";
+import { breakAtGaps, buildAppRows, buildCoreGrid, buildPeakCorePoints, OTHER_APPS, valueAt } from "./data";
 import { buildHeatmap } from "./heatmap";
 import { PALETTES, rampColor } from "./palette";
 import { buildTimeline } from "./timeline";
@@ -23,6 +24,12 @@ describe("chart data", () => {
     expect(points.map(([, value]) => value)).toEqual([20, 900, 5200, 100]);
   });
 
+  it("breaks lines where recording was interrupted", () => {
+    const points: Array<[number, number]> = [[0, 1], [1_000, 2], [60_000, 3], [61_000, 4], [62_000, 5], [63_000, 6]];
+
+    expect(breakAtGaps(points).filter(([, value]) => value === null)).toEqual([[1_001, null]]);
+  });
+
   it("reads the latest value not after the pointer", () => {
     expect(valueAt([[10, 1], [20, 2]], 19)).toBe(1);
     expect(valueAt([[10, 1]], 5)).toBeUndefined();
@@ -42,6 +49,15 @@ describe("chart data", () => {
     expect(rows[0].app).toBe("app-5");
     expect(rows[7]).toMatchObject({ app: OTHER_APPS });
     expect(rows[7].activities).toHaveLength(5);
+  });
+});
+
+describe("time labels", () => {
+  it("adds dates only to long ranges", () => {
+    const start = new Date(2026, 0, 1, 8, 30, 5).getTime();
+
+    expect(formatRange(start, start + 60_000)).toBe("08:30:05 – 08:31:05");
+    expect(formatRange(start, start + 24 * 3_600_000)).toBe("01-01 08:30 – 01-02 08:30");
   });
 });
 

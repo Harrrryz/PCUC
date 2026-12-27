@@ -44,3 +44,11 @@ CREATE TABLE IF NOT EXISTS session_tuning_profiles (
   session_id TEXT PRIMARY KEY,
   profile_json TEXT NOT NULL
 );
+
+-- 实时记录的状态，只有一行。
+CREATE TABLE IF NOT EXISTS live_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  recording_since_utc TEXT,
+  is_paused INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO live_state(id) VALUES (1);

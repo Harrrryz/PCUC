@@ -7,7 +7,7 @@ use crate::session::{
     review::{is_reviewable_metric_value, normalize_metric_unit},
 };
 
-/// 指标筛选条件：完整名称，或以 `*` 结尾的前缀；为空表示全部。
+/// 指标筛选条件：完整名称，或带一个 `*` 的模式，例如 `cpu.core.*.temp`；为空表示全部。
 #[derive(Debug, Clone, Default)]
 pub struct MetricFilter(Vec<String>);
 
@@ -26,8 +26,12 @@ impl MetricFilter {
 
     fn matches(&self, key: &str) -> bool {
         self.0.is_empty()
-            || self.0.iter().any(|pattern| match pattern.strip_suffix('*') {
-                Some(prefix) => key.starts_with(prefix),
+            || self.0.iter().any(|pattern| match pattern.split_once('*') {
+                Some((prefix, suffix)) => {
+                    key.len() >= prefix.len() + suffix.len()
+                        && key.starts_with(prefix)
+                        && key.ends_with(suffix)
+                }
                 None => key == pattern,
             })
     }
@@ -91,13 +95,20 @@ pub fn load_metric_series(
         .map(|(id, metric)| (*id, metric))
         .collect::<HashMap<_, _>>();
 
-    let mut statement = conn.prepare(
+    // 只要少数指标时直接按主键查找，避免读取整段的全部数值。
+    let metric_condition = if filter.0.is_empty() {
+        String::new()
+    } else {
+        let ids = selected.keys().map(i64::to_string).collect::<Vec<_>>().join(",");
+        format!("AND v.metric_id IN ({ids})")
+    };
+    let mut statement = conn.prepare(&format!(
         "SELECT b.id, b.timestamp_utc, v.metric_id, v.value, v.quality_id
          FROM sample_batches AS b
-         JOIN telemetry_values AS v ON v.batch_id = b.id
+         CROSS JOIN telemetry_values AS v ON v.batch_id = b.id {metric_condition}
          WHERE b.session_id = ?1 AND b.timestamp_utc >= ?2 AND b.timestamp_utc <= ?3
-         ORDER BY b.timestamp_utc, v.metric_id, v.occurrence",
-    )?;
+         ORDER BY b.timestamp_utc, v.metric_id, v.occurrence"
+    ))?;
     let mut rows = statement.query(params![
         session_id,
         range.start_at_utc.as_deref().unwrap_or(""),
@@ -193,5 +204,9 @@ mod tests {
         assert!(filter.matches("cpu.package.temp") && filter.matches("cpu.core.3.temp"));
         assert!(!filter.matches("cpu.package.temperature"));
         assert!(MetricFilter::parse(None).matches("anything"));
+
+        let per_core = MetricFilter::parse(Some("cpu.core.*.temp"));
+        assert!(per_core.matches("cpu.core.11.temp"));
+        assert!(!per_core.matches("cpu.core.11.power"));
     }
 }

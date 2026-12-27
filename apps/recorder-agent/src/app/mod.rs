@@ -11,7 +11,6 @@ use tokio::{
     sync::{mpsc, watch},
     time::{interval_at, Instant, MissedTickBehavior},
 };
-use uuid::Uuid;
 
 use crate::{
     api::build_router_with_shutdown,
@@ -43,20 +42,27 @@ use crate::{
         task::{spawn_probe_task, ProbeTaskEvent},
     },
     session::{
+        live::{
+            end_foreground_activity,
+            finish_recording,
+            load_live_state,
+            prepare_live_session,
+            prune_live_session,
+            LIVE_MAX_BYTES,
+            LIVE_RETENTION_HOURS,
+            LIVE_SESSION_ID,
+        },
         models::make_window_event,
         storage::{
             insert_event,
             insert_app_sample,
             delete_sessions_ended_before,
             insert_telemetry_batch,
-            insert_session,
-            mark_session_ended,
             recover_incomplete_sessions,
             update_session_probe_status,
         },
         tuning::TuningProfile,
         tuning_storage::{
-            insert_cpu_cores,
             insert_hardware_errors,
             load_last_incomplete_session,
             save_tuning_profile,
@@ -66,6 +72,7 @@ use crate::{
 };
 
 const PROCESS_RESOURCE_TOP_N: usize = 5;
+const LIVE_PRUNE_INTERVAL: Duration = Duration::from_secs(60);
 const HARDWARE_ERROR_POLL_INTERVAL: Duration = Duration::from_secs(10);
 /// 严重错误可能在死机重启后才写入日志，因此补录时多看一段时间。
 const CRASH_HARDWARE_ERROR_WINDOW_MINUTES: i64 = 30;
@@ -122,10 +129,12 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
         }
     }
 
-    let session_id = Uuid::new_v4().to_string();
+    let session_id = LIVE_SESSION_ID.to_string();
     let started_at = Utc::now();
-    insert_session(&conn, &session_id, &started_at.to_rfc3339())?;
-    insert_cpu_cores(&conn, &session_id, &topology.cores)?;
+    if let Some(recovered) = prepare_live_session(&conn, &started_at.to_rfc3339(), &topology.cores)? {
+        log_info("recorder", &format!("已保存上次中断的录制: {recovered}"));
+    }
+    prune_live(&conn)?;
     if let Some(path) = &config.tuning_profile_path {
         match load_tuning_profile_file(path) {
             Ok(profile) => save_tuning_profile(&conn, &session_id, &profile)?,
@@ -134,7 +143,7 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
     }
 
     if config.print_events {
-        log_info("recorder", &format!("session started: {session_id}"));
+        log_info("recorder", "实时记录已开始");
     }
 
     let mut probe_shutdown_tx = None;
@@ -188,6 +197,8 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
     let poll_interval = Duration::from_millis(config.poll_interval_ms.max(1));
     let mut poll_timer = interval_at(Instant::now() + poll_interval, poll_interval);
     poll_timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut prune_timer = interval_at(Instant::now() + LIVE_PRUNE_INTERVAL, LIVE_PRUNE_INTERVAL);
+    let mut is_paused = load_live_state(&conn)?.is_paused;
     let mut hardware_errors_rx =
         spawn_hardware_error_watcher(started_at, topology.clone());
     let stop_requested = async {
@@ -214,10 +225,10 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
                 }
 
                 let ended_at_utc = Utc::now().to_rfc3339();
-                mark_session_ended(&conn, &session_id, &ended_at_utc, "completed")?;
-                if config.print_events {
-                    log_info("recorder", &format!("session ended: {session_id}"));
+                if let Some(saved) = finish_recording(&conn, Some(&ended_at_utc), "completed")? {
+                    log_info("recorder", &format!("录制已保存: {saved}"));
                 }
+                end_foreground_activity(&conn, &ended_at_utc)?;
                 return Ok(());
             }
             maybe_probe_event = async {
@@ -240,12 +251,14 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
                         }
 
                         probe_sample_count += envelope.samples.len();
-                        insert_telemetry_batch(
-                            &conn,
-                            &session_id,
-                            &envelope.timestamp_utc,
-                            &envelope.samples,
-                        )?;
+                        if !is_paused {
+                            insert_telemetry_batch(
+                                &conn,
+                                &session_id,
+                                &envelope.timestamp_utc,
+                                &envelope.samples,
+                            )?;
+                        }
 
                         if probe_sample_count > 0 {
                             let status = resolve_probe_status(if cpu_temperature_missing {
@@ -276,10 +289,21 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
             Some(errors) = hardware_errors_rx.recv() => {
                 record_hardware_errors(&conn, &session_id, &errors)?;
             }
+            _ = prune_timer.tick() => prune_live(&conn)?,
             _ = poll_timer.tick() => {
                 let polled_at = Utc::now();
                 let now = polled_at.to_rfc3339();
                 let current = take_process_snapshot(&mut system);
+                let was_paused = is_paused;
+                is_paused = load_live_state(&conn)?.is_paused;
+                if is_paused {
+                    if !was_paused {
+                        end_foreground_activity(&conn, &now)?;
+                        foreground_tracker = ForegroundTracker::default();
+                    }
+                    previous = current;
+                    continue;
+                }
                 let transaction = conn.unchecked_transaction()?;
 
                 for event in diff_processes(&now, &previous, &current) {
@@ -324,6 +348,11 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
             }
         }
     }
+}
+
+fn prune_live(conn: &rusqlite::Connection) -> anyhow::Result<()> {
+    let cutoff = Utc::now() - chrono::Duration::hours(LIVE_RETENTION_HOURS);
+    prune_live_session(conn, &cutoff.to_rfc3339(), LIVE_MAX_BYTES)
 }
 
 fn load_tuning_profile_file(path: &str) -> anyhow::Result<TuningProfile> {

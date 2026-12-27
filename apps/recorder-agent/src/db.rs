@@ -141,7 +141,8 @@ pub fn open_existing_database_for_write(path: &Path) -> anyhow::Result<Connectio
 }
 
 fn configure_connection(conn: &Connection, read_only: bool) -> anyhow::Result<()> {
-    conn.busy_timeout(Duration::from_secs(5))?;
+    // 保存较长的录制时会占用写锁几秒，采集需要等它完成。
+    conn.busy_timeout(Duration::from_secs(30))?;
 
     if !read_only {
         conn.pragma_update(None, "journal_mode", "WAL")?;

@@ -13,7 +13,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo = "0.30"
 tokio = { version = "1", features = ["full"] }
-tower-http = { version = "0.6", features = ["cors"] }
+tower-http = { version = "0.6", features = ["cors", "fs"] }
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
@@ -48,6 +48,10 @@ path = "tests/events/process_resources.rs"
 [[test]]
 name = "hardware_errors"
 path = "tests/hardware/errors.rs"
+
+[[test]]
+name = "session_live"
+path = "tests/session/live.rs"
 
 [[test]]
 name = "session_tuning"

@@ -69,6 +69,10 @@ impl RecorderRuntimeStatus {
         }
     }
 
+    pub fn is_read_only(&self) -> bool {
+        self.data_sources.process_events == "disabled"
+    }
+
     /// 只看不录模式：没有任何采集在运行。
     fn read_only(config: &AppConfig, runtime: RuntimeTruthStatus) -> Self {
         Self {

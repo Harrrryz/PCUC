@@ -67,7 +67,7 @@ public sealed class MetricSampleComposer(IEnumerable<IPowerMetricProvider>? powe
                 // 官方 SDK 已提供的同名核心指标优先，这里只补充缺少的部分。
                 if (double.IsFinite(reading.Value) && emittedMetricKeys.Add(coreKey))
                 {
-                    samples.Add(new MetricSample(coreKey, reading.Value, coreUnit, cpuCoreMapper.ResolveQualityFlag(reading)));
+                    samples.Add(new MetricSample(coreKey, reading.Value, coreUnit, cpuCoreMapper.ResolveQualityFlag(reading, coreKey)));
                 }
 
                 continue;

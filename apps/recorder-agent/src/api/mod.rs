@@ -1,3 +1,5 @@
+mod live;
+
 use std::path::PathBuf;
 
 use axum::{
@@ -17,7 +19,10 @@ use axum::{
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::mpsc;
-use tower_http::cors::{AllowOrigin, CorsLayer};
+use tower_http::{
+    cors::{AllowOrigin, CorsLayer},
+    services::{ServeDir, ServeFile},
+};
 
 use crate::{
     app::runtime_status::{RecorderRuntimeStatus, SharedRecorderRuntimeStatus},
@@ -336,10 +341,16 @@ pub fn build_router_with_shutdown(
     runtime_status: SharedRecorderRuntimeStatus,
     shutdown_tx: Option<mpsc::Sender<()>>,
 ) -> Router {
-    Router::new()
+    let router = Router::new()
         .route("/health", get(health))
         .route("/status", get(status))
         .route("/shutdown", post(shutdown))
+        .route("/live", get(live::status))
+        .route("/live/recording/start", post(live::start))
+        .route("/live/recording/stop", post(live::stop))
+        .route("/live/save-recent", post(live::save_recent))
+        .route("/live/pause", post(live::pause))
+        .route("/live/resume", post(live::resume))
         .route("/sessions", get(sessions))
         .route("/sessions/:session_id", delete(remove_session))
         .route(
@@ -358,9 +369,21 @@ pub fn build_router_with_shutdown(
         .layer(
             CorsLayer::new()
                 .allow_origin(AllowOrigin::predicate(|origin, _| is_local_origin(origin)))
-                .allow_methods([Method::GET, Method::PUT, Method::DELETE])
+                .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
                 .allow_headers([CONTENT_TYPE]),
         )
         .layer(middleware::from_fn(require_local_host))
-        .with_state(AppState { db_path, runtime_status, shutdown_tx })
+        .with_state(AppState { db_path, runtime_status, shutdown_tx });
+    match bundled_web_directory() {
+        Some(directory) => router.fallback_service(
+            ServeDir::new(&directory).fallback(ServeFile::new(directory.join("index.html"))),
+        ),
+        None => router,
+    }
+}
+
+/// 发布包自带网页界面，直接用浏览器打开接口地址即可使用。
+fn bundled_web_directory() -> Option<PathBuf> {
+    let directory = std::env::current_exe().ok()?.parent()?.join("web");
+    directory.join("index.html").is_file().then_some(directory)
 }

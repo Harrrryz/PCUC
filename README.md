@@ -130,7 +130,17 @@ Environment assumptions:
 - `.NET 10 SDK`
 - vendor runtime or SDK assets are required if you want to validate official AMD or NVIDIA telemetry paths
 
-### Recordings
+### Live view and recordings
+
+The recorder always writes a rolling 24-hour buffer (at most 2 GB). Recordings are separate copies made from it, so the cleanup never touches them.
+
+- `scripts/windows/install-autostart.ps1` installs a standalone build to `Program Files\PCUC` and runs it at logon with administrator rights. `-Uninstall` removes it and keeps the data.
+- The installed recorder serves the interface at `http://127.0.0.1:18787`.
+- `GET /live`: state and size of the buffer
+- `POST /live/recording/start`, `POST /live/recording/stop`: record from now on
+- `POST /live/save-recent?minutes=5`: keep what just happened
+- `POST /live/pause`, `POST /live/resume`: stop and continue writing
+- The buffer can be read like any session with the id `live`
 
 - Repeated text is stored once and referenced by id. Databases from older versions are upgraded on first start, after a full copy is saved next to them as `<name>.v1-backup`.
 - `GET /sessions/:id/review-window` returns at most 600 points per series and keeps peaks. Use `max_points` and `metrics=cpu.package.temp,cpu.core.*` to adjust it.

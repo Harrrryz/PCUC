@@ -8,6 +8,21 @@ export function toPoints(series: MetricSeries | undefined): Point[] {
   return series?.points.map((point) => [Date.parse(point.timestamp_utc), point.value]) ?? [];
 }
 
+const MIN_GAP_MS = 10_000;
+
+/** 暂停或关机期间没有数据，插入空点让曲线断开，而不是连成一条直线。 */
+export function breakAtGaps(points: Point[]): Array<[number, number | null]> {
+  if (points.length < 2) {
+    return points;
+  }
+  // 用中位数作为正常间隔，不受空档本身影响。
+  const intervals = points.slice(1).map((point, index) => point[0] - points[index][0]).sort((a, b) => a - b);
+  const gapMs = Math.max(MIN_GAP_MS, intervals[intervals.length >> 1] * 5);
+  return points.flatMap((point, index): Array<[number, number | null]> =>
+    index > 0 && point[0] - points[index - 1][0] > gapMs ? [[points[index - 1][0] + 1, null], point] : [point],
+  );
+}
+
 export function findSeries(window: ReviewWindow, ...keys: string[]): MetricSeries | undefined {
   for (const key of keys) {
     const series = window.metric_series.find((item) => item.key === key);
@@ -46,8 +61,10 @@ export interface CoreGrid {
 }
 
 const MAX_BINS = 240;
+/** 采样时间略有抖动时会出现个别空格，用前一格补上；更长的空白表示没有数据。 */
+const MAX_FILLED_BINS = 2;
 
-/** 把每个核心的曲线按时间等分，每格取最高值；空格沿用前一格。 */
+/** 把每个核心的曲线按时间等分，每格取最高值。 */
 export function buildCoreGrid(
   window: ReviewWindow,
   metric: CoreMetric,
@@ -76,9 +93,14 @@ export function buildCoreGrid(
       min = Math.min(min, value);
       max = Math.max(max, value);
     }
-    for (let bin = 1; bin < binCount; bin += 1) {
-      values[bin] ??= values[bin - 1];
-    }
+    let lastFilled = -Infinity;
+    values.forEach((value, bin) => {
+      if (value !== null) {
+        lastFilled = bin;
+      } else if (bin - lastFilled <= MAX_FILLED_BINS) {
+        values[bin] = values[lastFilled];
+      }
+    });
     return { index, values };
   });
   return { startMs, binMs, cores, min: Number.isFinite(min) ? min : 0, max: Number.isFinite(max) ? max : 0 };

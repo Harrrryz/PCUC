@@ -45,7 +45,11 @@ function readZoom(chart: ECharts): VisibleRange | null {
 function applyZoom(chart: ECharts, visible: VisibleRange) {
   const current = readZoom(chart);
   if (current && (current.startMs !== visible.startMs || current.endMs !== visible.endMs)) {
-    chart.dispatchAction({ type: "dataZoom", startValue: visible.startMs, endValue: visible.endMs });
+    // 静默更新，避免被当成用户手动缩放。
+    chart.dispatchAction(
+      { type: "dataZoom", startValue: visible.startMs, endValue: visible.endMs },
+      { silent: true },
+    );
   }
 }
 

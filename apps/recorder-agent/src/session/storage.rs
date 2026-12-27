@@ -15,6 +15,7 @@ use crate::session::models::{
     parse_event_type,
     SessionTimeline,
 };
+use crate::session::live::LIVE_SESSION_ID;
 use crate::session::metric_series::{load_metric_series, MetricFilter};
 use crate::session::review::{
     assemble_review_overview,
@@ -278,8 +279,8 @@ pub fn recover_incomplete_sessions(conn: &Connection) -> anyhow::Result<usize> {
                          WHERE session_id = sessions.session_id), ''),
                COALESCE((SELECT MAX(timestamp_utc) FROM events
                          WHERE session_id = sessions.session_id), ''))
-         WHERE ended_at_utc IS NULL",
-        [],
+         WHERE ended_at_utc IS NULL AND session_id != ?1",
+        [LIVE_SESSION_ID],
     )?;
     Ok(updated)
 }
@@ -331,11 +332,12 @@ pub fn list_sessions(conn: &Connection) -> anyhow::Result<Vec<pcuc_contracts::Se
     let mut statement = conn.prepare(
         "SELECT session_id, started_at_utc, ended_at_utc, probe_status, end_reason
          FROM sessions
+         WHERE session_id != ?1
          ORDER BY started_at_utc DESC",
     )?;
 
     let sessions = statement
-        .query_map([], |row| {
+        .query_map([LIVE_SESSION_ID], |row| {
             Ok(make_session_summary(
                 row.get(0)?,
                 row.get(1)?,
@@ -375,7 +377,7 @@ pub fn load_session_summary(
 }
 
 pub fn load_session_timeline(conn: &Connection, session_id: &str) -> anyhow::Result<Option<SessionTimeline>> {
-    let Some(timeline) = load_session_events(conn, session_id)? else {
+    let Some(timeline) = load_session_events(conn, session_id, &ReviewTimeRange::default())? else {
         return Ok(None);
     };
     Ok(Some(SessionTimeline {
@@ -385,24 +387,70 @@ pub fn load_session_timeline(conn: &Connection, session_id: &str) -> anyhow::Res
 }
 
 /// 只读取会话信息和事件，`telemetry` 留空，由调用方按需加载。
-fn load_session_events(conn: &Connection, session_id: &str) -> anyhow::Result<Option<SessionTimeline>> {
+fn load_session_events(
+    conn: &Connection,
+    session_id: &str,
+    range: &ReviewTimeRange,
+) -> anyhow::Result<Option<SessionTimeline>> {
     let Some(session) = load_session_summary(conn, session_id)? else {
         return Ok(None);
     };
+    let events = if session_id == LIVE_SESSION_ID {
+        load_live_events(conn, range)?
+    } else {
+        query_events(
+            conn,
+            "session_id = ?1
+             -- 隐藏窗口的软件抢到前台不算切换；只有按软件合计的新录制才有可靠的窗口信息。
+             AND NOT (event_type = 'ForegroundWindowChanged' AND process_name IN (
+               SELECT process_name FROM process_samples
+               WHERE session_id = ?1 AND process_count IS NOT NULL
+               GROUP BY process_name HAVING MAX(has_window) = 0))",
+            params![session_id],
+        )?
+    };
 
-    let mut event_statement = conn.prepare(
+    Ok(Some(SessionTimeline {
+        session_id: session.session_id,
+        probe_status: session.probe_status,
+        end_reason: session.end_reason,
+        events,
+        telemetry: vec![],
+    }))
+}
+
+/// 实时数据会频繁刷新，只读取所选时间段，以及开始前最后一次前台切换。
+fn load_live_events(conn: &Connection, range: &ReviewTimeRange) -> anyhow::Result<Vec<EventRecord>> {
+    let start_at_utc = range.start_at_utc.as_deref().unwrap_or("");
+    let end_at_utc = range.end_at_utc.as_deref().unwrap_or("9999-12-31T23:59:59Z");
+    let mut events = query_events(
+        conn,
+        "id = (SELECT id FROM events
+               WHERE session_id = ?1 AND timestamp_utc < ?2 AND event_type = 'ForegroundWindowChanged'
+               ORDER BY timestamp_utc DESC, id DESC LIMIT 1)",
+        params![LIVE_SESSION_ID, start_at_utc],
+    )?;
+    events.extend(query_events(
+        conn,
+        "session_id = ?1 AND timestamp_utc >= ?2 AND timestamp_utc <= ?3",
+        params![LIVE_SESSION_ID, start_at_utc, end_at_utc],
+    )?);
+    Ok(events)
+}
+
+fn query_events(
+    conn: &Connection,
+    condition: &str,
+    parameters: &[&dyn rusqlite::ToSql],
+) -> anyhow::Result<Vec<EventRecord>> {
+    let mut statement = conn.prepare(&format!(
         "SELECT timestamp_utc, event_type, process_name, pid, details
          FROM events
-         WHERE session_id = ?1
-           -- 隐藏窗口的软件抢到前台不算切换；只有按软件合计的新录制才有可靠的窗口信息。
-           AND NOT (event_type = 'ForegroundWindowChanged' AND process_name IN (
-             SELECT process_name FROM process_samples
-             WHERE session_id = ?1 AND process_count IS NOT NULL
-             GROUP BY process_name HAVING MAX(has_window) = 0))
-         ORDER BY timestamp_utc ASC, id ASC",
-    )?;
-    let events = event_statement
-        .query_map(params![session_id], |row| {
+         WHERE {condition}
+         ORDER BY timestamp_utc ASC, id ASC"
+    ))?;
+    let events = statement
+        .query_map(parameters, |row| {
             Ok(EventRecord {
                 timestamp_utc: row.get(0)?,
                 event_type: parse_event_type(&row.get::<_, String>(1)?),
@@ -412,14 +460,7 @@ fn load_session_events(conn: &Connection, session_id: &str) -> anyhow::Result<Op
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-
-    Ok(Some(SessionTimeline {
-        session_id: session.session_id,
-        probe_status: session.probe_status,
-        end_reason: session.end_reason,
-        events,
-        telemetry: vec![],
-    }))
+    Ok(events)
 }
 
 /// 没有加载全部采样时，用最后一次采样时间补齐会话的结束边界。
@@ -463,7 +504,7 @@ pub fn load_review_overview(conn: &Connection, session_id: &str) -> anyhow::Resu
     let Some(bounded_session) = load_bounded_session(conn, session_id)? else {
         return Ok(None);
     };
-    let Some(timeline) = load_session_events(conn, session_id)? else {
+    let Some(timeline) = load_session_events(conn, session_id, &ReviewTimeRange::default())? else {
         return Ok(None);
     };
     let metrics = load_metric_series(conn, session_id, &ReviewTimeRange::default(), &MetricFilter::default())?;
@@ -481,7 +522,7 @@ pub fn load_review_window(
     let Some(session) = load_bounded_session(conn, session_id)? else {
         return Ok(None);
     };
-    let Some(timeline) = load_session_events(conn, session_id)? else {
+    let Some(timeline) = load_session_events(conn, session_id, range)? else {
         return Ok(None);
     };
     let metrics = load_metric_series(conn, session_id, range, filter)?;
@@ -507,7 +548,7 @@ pub fn load_app_lane_collection(
     let Some(session) = load_bounded_session(conn, session_id)? else {
         return Ok(None);
     };
-    let Some(timeline) = load_session_events(conn, session_id)? else {
+    let Some(timeline) = load_session_events(conn, session_id, range)? else {
         return Ok(None);
     };
     let process_samples = load_process_samples(
@@ -533,7 +574,7 @@ pub fn load_ranking_panel(
     let Some(session) = load_bounded_session(conn, session_id)? else {
         return Ok(None);
     };
-    let Some(mut timeline) = load_session_events(conn, session_id)? else {
+    let Some(mut timeline) = load_session_events(conn, session_id, range)? else {
         return Ok(None);
     };
     timeline.telemetry = load_telemetry_samples_for_keys(conn, session_id, range, &CPU_TEMPERATURE_KEYS)?;

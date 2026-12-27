@@ -1,4 +1,9 @@
-const BASE_URL: string = import.meta.env.VITE_RECORDER_BASE_URL ?? "http://127.0.0.1:18787";
+const DEFAULT_BASE_URL = "http://127.0.0.1:18787";
+/** 由录制器直接提供页面时，接口就在同一个地址。 */
+const isServedByRecorder =
+  import.meta.env.PROD && ["127.0.0.1", "localhost"].includes(globalThis.location?.hostname ?? "");
+const BASE_URL: string =
+  import.meta.env.VITE_RECORDER_BASE_URL ?? (isServedByRecorder ? globalThis.location.origin : DEFAULT_BASE_URL);
 
 export interface Session {
   session_id: string;
@@ -11,6 +16,28 @@ export interface Session {
 export interface TimeRange {
   start_at_utc: string;
   end_at_utc: string;
+}
+
+export const toRange = (range: { startMs: number; endMs: number }): TimeRange => ({
+  start_at_utc: new Date(range.startMs).toISOString(),
+  end_at_utc: new Date(range.endMs).toISOString(),
+});
+
+export interface LiveStatus {
+  is_running: boolean;
+  is_paused: boolean;
+  probe_status: string;
+  recording_since_utc: string | null;
+  start_at_utc: string | null;
+  end_at_utc: string | null;
+  used_bytes: number;
+  max_bytes: number;
+  retention_hours: number;
+}
+
+export interface SavedRecording {
+  /** 时间段内没有数据时为空。 */
+  session_id: string | null;
 }
 
 export interface MetricSeries {
@@ -122,6 +149,15 @@ function query(params: Record<string, string | undefined>): string {
 
 const sessionPath = (sessionId: string) => `/sessions/${encodeURIComponent(sessionId)}`;
 
+const post = <T,>(path: string) => request<T>(path, { method: "POST" });
+
+export const loadLiveStatus = () => request<LiveStatus>("/live");
+export const startRecording = () => post<void>("/live/recording/start");
+export const stopRecording = () => post<SavedRecording>("/live/recording/stop");
+export const saveRecent = (minutes: number) => post<SavedRecording>(`/live/save-recent${query({ minutes: String(minutes) })}`);
+export const pauseLive = () => post<void>("/live/pause");
+export const resumeLive = () => post<void>("/live/resume");
+
 export const listSessions = () => request<Session[]>("/sessions");
 
 export const deleteSession = (sessionId: string) =>
@@ -130,14 +166,14 @@ export const deleteSession = (sessionId: string) =>
 export const loadOverview = (sessionId: string) =>
   request<ReviewOverview>(`${sessionPath(sessionId)}/review-overview`);
 
-export const loadWindow = (sessionId: string, range?: TimeRange) =>
-  request<ReviewWindow>(`${sessionPath(sessionId)}/review-window${query({ ...range })}`);
+export const loadWindow = (sessionId: string, range?: TimeRange, metrics?: string) =>
+  request<ReviewWindow>(`${sessionPath(sessionId)}/review-window${query({ ...range, metrics })}`);
 
 export const loadRankings = (sessionId: string, range?: TimeRange) =>
   request<{ groups: RankingGroup[] }>(`${sessionPath(sessionId)}/rankings${query({ ...range })}`);
 
-export const loadCoreTuning = (sessionId: string) =>
-  request<CoreTuningReport>(`${sessionPath(sessionId)}/core-tuning`);
+export const loadCoreTuning = (sessionId: string, range?: TimeRange) =>
+  request<CoreTuningReport>(`${sessionPath(sessionId)}/core-tuning${query({ ...range })}`);
 
 export const compareCoreTuning = (base: string, target: string) =>
   request<CoreTuningComparison>(`/core-tuning/compare${query({ base, target })}`);

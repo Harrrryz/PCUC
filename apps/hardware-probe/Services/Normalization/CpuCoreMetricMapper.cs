@@ -15,6 +15,7 @@ public sealed partial class CpuCoreMetricMapper
 
     private readonly int _threadsPerCore;
     private readonly bool _hasReliableVid;
+    private readonly HashSet<string> _readableMetrics = [];
 
     public CpuCoreMetricMapper(IReadOnlyList<SensorReading> readings)
     {
@@ -24,17 +25,28 @@ public sealed partial class CpuCoreMetricMapper
             reading.SensorType == "Load" && ThreadPattern().IsMatch(reading.SensorName));
         _threadsPerCore = coreCount > 0 && threadCount % coreCount == 0 ? threadCount / coreCount : 0;
         _hasReliableVid = !HasImplausibleVid(readings);
+        foreach (var reading in readings)
+        {
+            if (reading.Value != 0 && TryMap(reading, out var key, out _))
+            {
+                _readableMetrics.Add(MetricName(key));
+            }
+        }
     }
 
     /// <summary>
     /// 部分新架构（如 Zen 5）读到的逐核心 VID 不是真实电压，这类数值不能用于调校。
     /// </summary>
-    public string ResolveQualityFlag(SensorReading reading)
+    public string ResolveQualityFlag(SensorReading reading, string key)
     {
-        return reading.SensorType == "Voltage" && !_hasReliableVid
+        // 所有核心同时为 0 说明没有读取权限，而不是都在休眠；线程负载不需要权限，可以真的为 0。
+        var isUnreadable = reading.SensorType != "Load" && !_readableMetrics.Contains(MetricName(key));
+        return isUnreadable || reading.SensorType == "Voltage" && !_hasReliableVid
             ? MetricQualityFlags.Unsupported
             : MetricQualityFlags.Valid;
     }
+
+    private static string MetricName(string key) => key[(key.LastIndexOf('.') + 1)..];
 
     private static bool HasImplausibleVid(IReadOnlyList<SensorReading> readings)
     {

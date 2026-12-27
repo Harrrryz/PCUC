@@ -85,8 +85,7 @@ $cargoArgs = @(
     "--manifest-path", "apps/recorder-agent/Cargo.toml",
     "--",
     "--db-path", $DbPath,
-    "--api-port", $ApiPort,
-    "--print-events"
+    "--api-port", $ApiPort
 )
 
 $hasTuningProfile = Test-Path -LiteralPath (Join-Path $repoRoot $TuningProfile)
@@ -117,8 +116,8 @@ if ($Serve) {
     Write-Host "只查看已有录制，不会新增数据。按 Ctrl+C 退出。"
 }
 else {
-    Write-Host "Recorder 即将启动。录制期间请切换几个真实前台窗口。"
-    Write-Host "做完交互后，先在另一个 PowerShell 里运行 .\\scripts\\windows\\capture-phase2-evidence.ps1 抓证据，再回到这个窗口按 Ctrl+C。"
+    Write-Host "正在记录，只保留最近 24 小时。需要长期保存时，在界面里点“开始录制”。"
+    Write-Host "按 Ctrl+C 停止。"
 }
 Write-Host ""
 
