@@ -81,7 +81,7 @@ pub fn set_paused(conn: &Connection, is_paused: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn load_live_status(conn: &Connection, is_running: bool) -> anyhow::Result<LiveStatus> {
+pub fn load_live_status(conn: &Connection, is_running: bool, used_bytes: i64) -> anyhow::Result<LiveStatus> {
     let state = load_live_state(conn)?;
     let (start_at_utc, end_at_utc) = live_bounds(conn)?;
     Ok(LiveStatus {
@@ -92,7 +92,7 @@ pub fn load_live_status(conn: &Connection, is_running: bool) -> anyhow::Result<L
         recording_since_utc: state.recording_since_utc,
         start_at_utc,
         end_at_utc,
-        used_bytes: estimate_live_bytes(conn)?,
+        used_bytes,
         max_bytes: LIVE_MAX_BYTES,
         retention_hours: LIVE_RETENTION_HOURS,
     })
@@ -282,7 +282,7 @@ fn live_bounds(conn: &Connection) -> anyhow::Result<(Option<String>, Option<Stri
 }
 
 /// 按采样批次占比估算，逐行统计实际大小太慢。
-fn estimate_live_bytes(conn: &Connection) -> anyhow::Result<i64> {
+pub fn estimate_live_bytes(conn: &Connection) -> anyhow::Result<i64> {
     let pragma = |name: &str| conn.query_row(&format!("PRAGMA {name}"), [], |row| row.get::<_, i64>(0));
     let used = (pragma("page_count")? - pragma("freelist_count")?) * pragma("page_size")?;
     let (live, total) = conn.query_row(

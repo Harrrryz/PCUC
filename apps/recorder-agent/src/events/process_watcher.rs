@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use sysinfo::System;
+use sysinfo::{ProcessRefreshKind, System, UpdateKind};
 
 use crate::events::gpu_usage::{busiest_engine, GpuUsage};
 use crate::events::process_identity::{resolve_process_app_identity, ResolvedProcessAppIdentity};
@@ -68,7 +68,10 @@ fn is_windows_component_label(label: &str) -> bool {
     label.contains("windows") && label.contains("operating system")
 }
 pub fn take_process_snapshot(system: &mut System) -> BTreeMap<u32, ProcessSnapshot> {
-    system.refresh_processes();
+    // 只读需要的内容；磁盘读写等信息要逐个进程查询，很慢。
+    system.refresh_processes_specifics(
+        ProcessRefreshKind::new().with_cpu().with_memory().with_exe(UpdateKind::OnlyIfNotSet),
+    );
     let mut snapshot = system
         .processes()
         .iter()

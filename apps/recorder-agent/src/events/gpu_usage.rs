@@ -90,7 +90,8 @@ mod windows_impl {
     use super::{combine_counters, GpuUsage};
     use crate::support::logging::log_warn;
 
-    const READ_INTERVAL: Duration = Duration::from_secs(1);
+    /// 每次要读几百个进程的计数器；占用是两次读取之间的平均值，间隔长一点不会漏掉。
+    const READ_INTERVAL: Duration = Duration::from_secs(2);
     const RETRY_INTERVAL: Duration = Duration::from_secs(60);
 
     pub fn spawn_reader(latest: Weak<Mutex<Option<GpuUsage>>>) {

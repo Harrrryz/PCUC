@@ -11,7 +11,7 @@ use axum::{
         StatusCode,
     },
     middleware::{self, Next},
-    response::Response,
+    response::{Html, Response},
     routing::{delete, get, post},
     Json,
     Router,
@@ -62,6 +62,7 @@ struct AppState {
     db_path: PathBuf,
     runtime_status: SharedRecorderRuntimeStatus,
     shutdown_tx: Option<mpsc::Sender<()>>,
+    used_bytes: live::UsedBytesCache,
 }
 
 async fn health() -> Json<serde_json::Value> {
@@ -404,7 +405,7 @@ pub fn build_router_with_shutdown(
         .route("/live/pause", post(live::pause))
         .route("/live/resume", post(live::resume))
         .route("/sessions", get(sessions))
-        .route("/sessions/:session_id", delete(remove_session))
+        .route("/sessions/:session_id", delete(remove_session).get(session_page))
         .route(
             "/sessions/:session_id/tuning-profile",
             get(tuning_profile).put(update_tuning_profile),
@@ -428,13 +429,21 @@ pub fn build_router_with_shutdown(
                 .allow_headers([CONTENT_TYPE]),
         )
         .layer(middleware::from_fn(require_local_host))
-        .with_state(AppState { db_path, runtime_status, shutdown_tx });
+        .with_state(AppState { db_path, runtime_status, shutdown_tx, used_bytes: live::UsedBytesCache::default() });
     match bundled_web_directory() {
         Some(directory) => router.fallback_service(
             ServeDir::new(&directory).fallback(ServeFile::new(directory.join("index.html"))),
         ),
         None => router,
     }
+}
+
+/// 录制页面和删除录制用的是同一个地址，在浏览器里刷新时返回网页。
+async fn session_page() -> Result<Html<Vec<u8>>, StatusCode> {
+    bundled_web_directory()
+        .and_then(|directory| std::fs::read(directory.join("index.html")).ok())
+        .map(Html)
+        .ok_or(StatusCode::NOT_FOUND)
 }
 
 /// 发布包自带网页界面，直接用浏览器打开接口地址即可使用。

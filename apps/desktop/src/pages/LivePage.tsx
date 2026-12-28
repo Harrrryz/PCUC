@@ -20,28 +20,37 @@ const SPANS = [
   { value: "1440", label: "24 小时", ms: 1440 * MINUTE, refreshMs: 60_000 },
 ];
 
-/** 这么久没有操作就不再连续滚动，并放慢刷新，避免窗口一直开着时白白占用 CPU。 */
+/** 正在看时连续滚动；在用别的软件，或很久没有操作时放慢，避免窗口一直开着白白占用 CPU。 */
+type Pace = "active" | "background" | "idle";
+const BACKGROUND_AFTER_MS = 5_000;
 const IDLE_AFTER_MS = 2 * MINUTE;
-const IDLE_REFRESH_MS = 15_000;
+const MIN_REFRESH_MS: Record<Pace, number> = { active: 0, background: 5_000, idle: 15_000 };
 
-function useIsIdle(): boolean {
-  const [isIdle, setIsIdle] = useState(false);
+function usePace(): Pace {
+  const [pace, setPace] = useState<Pace>("active");
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    const wake = () => {
-      clearTimeout(timer);
-      setIsIdle(false);
-      timer = setTimeout(() => setIsIdle(true), IDLE_AFTER_MS);
+    let hasFocus = true;
+    let timers: Array<ReturnType<typeof setTimeout>> = [];
+    const wake = ({ type }: Pick<Event, "type">) => {
+      if (type === "focus" || type === "blur") {
+        hasFocus = type === "focus";
+      }
+      timers.forEach(clearTimeout);
+      setPace("active");
+      timers = [
+        setTimeout(() => setPace("idle"), IDLE_AFTER_MS),
+        ...(hasFocus ? [] : [setTimeout(() => setPace("background"), BACKGROUND_AFTER_MS)]),
+      ];
     };
-    const events = ["pointermove", "pointerdown", "keydown", "wheel", "focus"];
+    const events = ["pointermove", "pointerdown", "keydown", "wheel", "focus", "blur"];
     events.forEach((event) => globalThis.addEventListener(event, wake));
-    wake();
+    wake({ type: "open" });
     return () => {
-      clearTimeout(timer);
+      timers.forEach(clearTimeout);
       events.forEach((event) => globalThis.removeEventListener(event, wake));
     };
   }, []);
-  return isIdle;
+  return pace;
 }
 
 const chartMetrics = (coreMetric: CoreMetric) =>
@@ -89,8 +98,8 @@ function LiveView({ status }: { status: LiveStatus }) {
   const [isHovering, setIsHovering] = useState(false);
   const [coreMetric, setCoreMetric] = useState<CoreMetric>("effective_clock");
   const span = SPANS.find((item) => item.value === spanValue)!;
-  const isIdle = useIsIdle();
-  const refreshMs = isIdle ? Math.max(span.refreshMs, IDLE_REFRESH_MS) : span.refreshMs;
+  const pace = usePace();
+  const refreshMs = Math.max(span.refreshMs, MIN_REFRESH_MS[pace]);
   const isFollowing = status.is_running && !status.is_paused && anchorMs === null && zoom === null;
   const latestMs = () => (status.is_running && !status.is_paused ? Date.now() : Date.parse(status.end_at_utc ?? ""));
   const metrics = chartMetrics(coreMetric);
@@ -152,7 +161,7 @@ function LiveView({ status }: { status: LiveStatus }) {
           full={window.data}
           metrics={metrics}
           isLive
-          follow={isFollowing && !isIdle ? { refreshMs, isPaused: isHovering } : undefined}
+          follow={isFollowing && pace === "active" ? { refreshMs, isPaused: isHovering } : undefined}
           onHover={(hovering) => {
             setIsHovering(hovering);
             if (!hovering && isFollowing) {

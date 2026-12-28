@@ -270,6 +270,15 @@ describe("App", () => {
       expect(await refreshes(30_000)).toBeLessThanOrEqual(2);
       fireEvent.pointerMove(window);
       expect(await refreshes(30_000)).toBeGreaterThan(10);
+
+      // 切到别的软件后放慢，切回来恢复。
+      fireEvent.blur(window);
+      await refreshes(6_000);
+      const inBackground = await refreshes(30_000);
+      expect(inBackground).toBeGreaterThanOrEqual(5);
+      expect(inBackground).toBeLessThanOrEqual(7);
+      fireEvent.focus(window);
+      expect(await refreshes(30_000)).toBeGreaterThan(10);
     } finally {
       vi.useRealTimers();
     }

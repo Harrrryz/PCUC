@@ -1,3 +1,8 @@
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
 use axum::{
     extract::{Query, State},
     http::StatusCode,
@@ -10,7 +15,7 @@ use crate::{
     api::AppState,
     db::{open_existing_database, open_existing_database_for_write},
     session::live::{
-        finish_recording, load_live_status, save_live_range, set_paused, start_recording, LiveStatus,
+        estimate_live_bytes, finish_recording, load_live_status, save_live_range, set_paused, start_recording, LiveStatus,
     },
     support::logging::log_error,
 };
@@ -43,10 +48,28 @@ async fn with_live_database<T: Send + 'static>(
         })
 }
 
+/// 界面每 2 秒查询一次状态，而估算容量要数一遍全部采样，因此隔一段时间才重新计算。
+#[derive(Debug, Clone, Default)]
+pub struct UsedBytesCache(Arc<Mutex<Option<(Instant, i64)>>>);
+
+const USED_BYTES_MAX_AGE: Duration = Duration::from_secs(60);
+
+impl UsedBytesCache {
+    fn get(&self, conn: &rusqlite::Connection) -> anyhow::Result<i64> {
+        let mut cached = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((_, bytes)) = cached.filter(|(at, _)| at.elapsed() < USED_BYTES_MAX_AGE) {
+            return Ok(bytes);
+        }
+        let bytes = estimate_live_bytes(conn)?;
+        *cached = Some((Instant::now(), bytes));
+        Ok(bytes)
+    }
+}
+
 pub async fn status(State(state): State<AppState>) -> Result<Json<LiveStatus>, StatusCode> {
     let is_running = !state.runtime_status.read().await.is_read_only();
     open_existing_database(&state.db_path)
-        .and_then(|conn| load_live_status(&conn, is_running))
+        .and_then(|conn| load_live_status(&conn, is_running, state.used_bytes.get(&conn)?))
         .map(Json)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
