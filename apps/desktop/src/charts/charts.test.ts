@@ -8,7 +8,7 @@ import { buildCurveChart } from "./curve";
 import { buildHeatmap } from "./heatmap";
 import { PALETTES, rampColor, readableInk } from "./palette";
 import { buildPanels, buildTimeline, describeRise } from "./timeline";
-import { assignUsageColors, buildLayers, buildUsageChart, mergeApps, type AppLoad } from "./usage";
+import { assignUsageColors, buildLayers, buildUsageChart, hideApps, mergeApps, type AppLoad } from "./usage";
 
 const bounds = { startMs: Date.parse(at(0)), endMs: Date.parse(at(4)) };
 
@@ -70,9 +70,13 @@ describe("app usage", () => {
     const option = buildUsageChart(appUsage, apps, layers, bounds, PALETTES.light, true);
     const { formatter } = option.tooltip as { formatter: (params: unknown) => string };
     const html = formatter([{ axisValue: Date.parse(at(2)) + 500 }]);
-    expect(html).toContain("合计 273%");
+    expect(html).toContain("合计 273.0%");
     expect(html.indexOf("Windows Defender 杀毒")).toBeLessThan(html.indexOf("Steam"));
     expect(formatter([{ axisValue: Date.parse(at(3)) + 500 }])).toBe("");
+
+    const shown = hideApps(apps, layers, new Set(["Windows Defender 杀毒", "其他"]));
+    expect(shown.layers.map((layer) => layer.name)).toEqual(["Steam"]);
+    expect(shown.apps.map((item) => item.app)).toEqual(["Steam"]);
   });
 
   it("prefers steady usage over short spikes in long ranges", () => {

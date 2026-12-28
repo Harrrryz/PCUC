@@ -81,6 +81,8 @@ export function assignUsageColors(
   }
 }
 
+const OTHERS = "其他";
+
 /** 从下往上堆叠：最下面是没有单独上色的软件合计。 */
 export function buildLayers(
   report: AppUsageReport,
@@ -91,9 +93,22 @@ export function buildLayers(
   const colored = apps.filter((app) => slots.has(app.app)).sort((left, right) => slots.get(left.app)! - slots.get(right.app)!);
   const others = apps.filter((app) => !slots.has(app.app)).reduce((total, app) => sum(total, app.values), report.others);
   return [
-    { name: "其他", color: palette.otherApp, values: others },
+    { name: OTHERS, color: palette.otherApp, values: others },
     ...colored.map((app) => ({ name: app.app, color: palette.apps[slots.get(app.app)!].fill, values: app.values })),
   ];
+}
+
+/** 图例里隐藏的软件不参与堆叠和合计，纵轴随剩下的软件缩放。 */
+export function hideApps(
+  apps: AppLoad[],
+  layers: UsageLayer[],
+  hidden: ReadonlySet<string>,
+): { apps: AppLoad[]; layers: UsageLayer[] } {
+  const colored = new Set(layers.map((layer) => layer.name));
+  return {
+    apps: apps.filter((app) => !hidden.has(colored.has(app.app) ? app.app : OTHERS)),
+    layers: layers.filter((layer) => !hidden.has(layer.name)),
+  };
 }
 
 export function buildUsageChart(
@@ -119,13 +134,13 @@ export function buildUsageChart(
       .map((app) => ({ app: app.app, percent: app.values[bucket] ?? 0 }))
       .sort((left, right) => right.percent - left.percent)
       .slice(0, MAX_TIP_APPS)
-      .filter(({ percent }) => percent >= 0.5)
+      .filter(({ percent }) => percent >= 0.05)
       .map(
         ({ app, percent }) =>
-          `<div class="tip-row"><i style="background:${colors.get(app) ?? palette.otherApp}"></i>${escapeHtml(app)}<b>${formatNumber(percent)}%</b></div>`,
+          `<div class="tip-row"><i style="background:${colors.get(app) ?? palette.otherApp}"></i>${escapeHtml(app)}<b>${formatNumber(percent, 1)}%</b></div>`,
       )
       .join("");
-    return `<div class="tip"><strong>${formatTime(middleOf(bucket))}</strong><div class="tip-group">合计 ${formatNumber(total)}%</div>${rows}</div>`;
+    return `<div class="tip"><strong>${formatTime(middleOf(bucket))}</strong><div class="tip-group">合计 ${formatNumber(total, 1)}%</div>${rows}</div>`;
   };
 
   return {

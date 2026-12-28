@@ -31,6 +31,7 @@ use crate::{
     session::{
         analysis::{load_recording_analysis, RecordingAnalysis},
         app_usage::{load_app_usage, AppUsageReport},
+        band_software::{load_band_software, BandSoftware},
         export::load_session_export,
         models::{ReviewTimeRange, SessionTimelineResponse},
         metric_series::MetricFilter,
@@ -242,6 +243,25 @@ async fn analysis(
         .ok_or(StatusCode::NOT_FOUND)
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct BandSoftwareQuery {
+    core: u32,
+    /// 频率段的序号，与 `band_seconds` 的下标一致。
+    band: usize,
+}
+
+async fn band_software(
+    Path(session_id): Path<String>,
+    Query(query): Query<BandSoftwareQuery>,
+    State(state): State<AppState>,
+) -> Result<Json<BandSoftware>, StatusCode> {
+    let conn = open_existing_database(&state.db_path).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    load_band_software(&conn, &session_id, query.core, query.band)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map(Json)
+        .ok_or(StatusCode::NOT_FOUND)
+}
+
 async fn core_tuning(
     Path(session_id): Path<String>,
     Query(query): Query<ReviewRangeQuery>,
@@ -397,6 +417,7 @@ pub fn build_router_with_shutdown(
         .route("/sessions/:session_id/rankings", get(rankings))
         .route("/sessions/:session_id/app-usage", get(app_usage))
         .route("/sessions/:session_id/analysis", get(analysis))
+        .route("/sessions/:session_id/band-software", get(band_software))
         .route("/sessions/:session_id/core-tuning", get(core_tuning))
         .route("/sessions/:session_id/hardware-errors", get(hardware_errors))
         .route("/core-tuning/compare", get(core_tuning_comparison))

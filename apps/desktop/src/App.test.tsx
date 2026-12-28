@@ -203,7 +203,10 @@ describe("App", () => {
     expect(screen.queryByRole("img", { name: "功耗和温度的关系" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Steam" }));
-    expect(screen.getByText("同时变忙：Windows Defender 杀毒 +89%")).toBeInTheDocument();
+    expect(screen.getByText("同时变忙：Windows Defender 杀毒 多用 0.9 个核心")).toBeInTheDocument();
+    const defender = await screen.findByRole("button", { name: "Windows Defender 杀毒" });
+    fireEvent.click(defender);
+    expect(defender).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(screen.getByRole("radio", { name: "平均占用" }));
     expect(screen.getByRole("heading", { name: "整段平均占用" })).toBeInTheDocument();
 
@@ -211,6 +214,33 @@ describe("App", () => {
     fireEvent.change(screen.getByLabelText("对比"), { target: { value: "s2" } });
     expect(await screen.findAllByText("对比（虚线）")).toHaveLength(2);
     expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/sessions/s2/analysis"))).toBe(true);
+  });
+
+  it("lists the software running while a core was in a clock band", async () => {
+    const fetchMock = stubRecorder({
+      "/sessions/s1/band-software": {
+        seconds: 3_695,
+        apps: [
+          { app: "steam.exe", average_percent: 2 },
+          { app: "MsMpEng.exe", average_percent: 3 },
+          { app: "steamwebhelper.exe", average_percent: 1.5 },
+        ],
+        foreground: [{ app: "chrome.exe", seconds: 120 }],
+      },
+    });
+    renderApp("/sessions/s1");
+
+    fireEvent.click(await screen.findByRole("button", { name: "核心 0，5.2–5.4，1.0 小时" }));
+    const dialog = within(screen.getByRole("dialog", { name: "当时的软件" }));
+    expect((await dialog.findAllByRole("listitem")).map((item) => item.textContent)).toEqual([
+      "Steam3.5%",
+      "Windows Defender 杀毒3.0%",
+      "chrome2 分",
+    ]);
+    const [url] = fetchMock.mock.calls.find(([url]) => url.includes("/band-software"))!;
+    expect(new URL(url).search).toBe("?core=0&band=2");
+    fireEvent.click(dialog.getByRole("button", { name: "关闭" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("only shows software for recordings without hardware data", async () => {

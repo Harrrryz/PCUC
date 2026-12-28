@@ -1529,7 +1529,7 @@ fn ranking_process_reason(group: &RankingProcessGroup) -> String {
     "当前窗口末尾最近样本。".to_string()
 }
 
-fn logical_processor_count() -> usize {
+pub fn logical_processor_count() -> usize {
     std::thread::available_parallelism()
         .map(usize::from)
         .unwrap_or(1)

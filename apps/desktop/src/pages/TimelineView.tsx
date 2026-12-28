@@ -26,13 +26,14 @@ import {
   assignUsageColors,
   buildLayers,
   buildUsageChart,
+  hideApps,
   mergeApps,
 } from "../charts/usage";
 import { buildPanels, buildTimeline, type ChartMetric, type Panel } from "../charts/timeline";
 import { Segmented } from "../components";
 import { formatApp, formatClock, formatDuration, formatNumber, formatRange } from "../format";
 import { useTheme } from "../theme";
-import { UsageLegend } from "./AnalysisView";
+import { UsageLegend, useHiddenApps } from "./AnalysisView";
 import { RiseList } from "./Rises";
 
 /** 超过这个时长时，放大后重新读取所选时间段以显示更多细节。 */
@@ -132,6 +133,7 @@ export function TimelineView({
     gcTime: USAGE_CACHE_MS,
   });
   const usageSlots = useRef(new Map<string, number>());
+  const [hiddenApps, toggleApp] = useHiddenApps();
   const usageChart = useMemo(() => {
     if (!usage.data) {
       return null;
@@ -140,8 +142,9 @@ export function TimelineView({
     const merged = mergeApps(report);
     assignUsageColors(usageSlots.current, merged, palette.apps.length, report.bucket_ms);
     const layers = buildLayers(report, merged, usageSlots.current, palette);
-    return { layers, axis, option: buildUsageChart(report, merged, layers, axis, palette, false) };
-  }, [usage.data, palette]);
+    const shown = hideApps(merged, layers, hiddenApps);
+    return { layers, axis, option: buildUsageChart(report, shown.apps, shown.layers, axis, palette, false) };
+  }, [usage.data, hiddenApps, palette]);
 
   const panels = useMemo(() => buildPanels(data, palette), [data, palette]);
   const option = useMemo(
@@ -216,8 +219,8 @@ export function TimelineView({
           <section className="panel cores">
             <div className="panel-head">
               <h2>CPU 软件占用</h2>
-              <UsageLegend layers={usageChart.layers} />
-              <span className="muted hint">100% 等于占满一个核心</span>
+              <UsageLegend layers={usageChart.layers} hidden={hiddenApps} onToggle={toggleApp} />
+              <span className="muted hint">占整颗 CPU 的百分比</span>
             </div>
             <Chart
               label="CPU 软件占用"

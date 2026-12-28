@@ -20,11 +20,12 @@ import {
 import { Chart, type VisibleRange } from "../charts/Chart";
 import { buildCurveChart, MIN_CURVE_POINTS, type CurveStyle } from "../charts/curve";
 import { PALETTES, readableInk, type Palette } from "../charts/palette";
-import { assignUsageColors, buildLayers, buildUsageChart, mergeApps, type AppLoad, type UsageLayer } from "../charts/usage";
+import { assignUsageColors, buildLayers, buildUsageChart, hideApps, mergeApps, type AppLoad, type UsageLayer } from "../charts/usage";
 import { LoadError, Message, Segmented } from "../components";
 import { formatApp, formatChange, formatNumber, formatSeconds, formatShortDate } from "../format";
 import { useTheme } from "../theme";
 import { LIMITS } from "../tuning";
+import { BandDialog, type SelectedBand } from "./BandDialog";
 
 const CHART_HEIGHT = 210;
 const MAX_LISTED_APPS = 8;
@@ -67,8 +68,8 @@ export function AnalysisView({ sessionId, baseId, bounds }: { sessionId: string;
       <div className="cards">
         {data.cores.length > 0 ? (
           <>
-            <Card title="每个核心在哪些频率干过活" note="只算核心忙碌的时间，颜色越深时间越长">
-              <CoreBands data={data} palette={palette} />
+            <Card title="每个核心在哪些频率干过活" note="只算核心忙碌的时间，颜色越深时间越长。点一格看当时在用什么软件">
+              <CoreBands sessionId={sessionId} data={data} palette={palette} />
             </Card>
             <Card title="离各项上限有多近" note="这段时间里的最高值">
               <Limits data={data} />
@@ -158,41 +159,61 @@ function Facts({ data }: { data: RecordingAnalysis }) {
   );
 }
 
-function CoreBands({ data, palette }: { data: RecordingAnalysis; palette: Palette }) {
+function CoreBands({ sessionId, data, palette }: { sessionId: string; data: RecordingAnalysis; palette: Palette }) {
+  const [selected, setSelected] = useState<SelectedBand | null>(null);
   const bands = describeBands(data.band_edges_mhz);
   const isNewCcd = (core: CoreActivity, index: number) => index > 0 && core.ccd_index !== data.cores[index - 1].ccd_index;
   return (
-    <table className="bands">
-      <thead>
-        <tr>
-          <th>核心</th>
-          <th className="number">偏移</th>
-          {bands.map((band) => (
-            <th key={band}>{band}</th>
-          ))}
-          <th title="从空闲直接冲到高频的次数。每秒只记录一次，实际会更多">突然加速</th>
-        </tr>
-      </thead>
-      <tbody>
-        {data.cores.map((core, index) => (
-          <tr key={core.core_index} className={isNewCcd(core, index) ? "new-ccd" : undefined}>
-            <td title={core.max_clock_mhz === null ? undefined : `最高 ${formatNumber(core.max_clock_mhz)} MHz`}>
-              核心 {core.core_index}
-              {core.hardware_error_count > 0 && <b className="danger"> 报错 {core.hardware_error_count} 次</b>}
-            </td>
-            <td className="number muted">{core.bios_offset ?? "–"}</td>
-            {core.band_seconds.map((seconds, band) => (
-              <BandCell key={bands[band]} seconds={seconds} palette={palette} />
+    <>
+      <table className="bands">
+        <thead>
+          <tr>
+            <th>核心</th>
+            <th className="number">偏移</th>
+            {bands.map((band) => (
+              <th key={band}>{band}</th>
             ))}
-            <td>{core.jump_count} 次</td>
+            <th title="从空闲直接冲到高频的次数。每秒只记录一次，实际会更多">突然加速</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {data.cores.map((core, index) => (
+            <tr key={core.core_index} className={isNewCcd(core, index) ? "new-ccd" : undefined}>
+              <td title={core.max_clock_mhz === null ? undefined : `最高 ${formatNumber(core.max_clock_mhz)} MHz`}>
+                核心 {core.core_index}
+                {core.hardware_error_count > 0 && <b className="danger"> 报错 {core.hardware_error_count} 次</b>}
+              </td>
+              <td className="number muted">{core.bios_offset ?? "–"}</td>
+              {core.band_seconds.map((seconds, band) => (
+                <BandCell
+                  key={bands[band]}
+                  label={`核心 ${core.core_index}，${bands[band]}`}
+                  seconds={seconds}
+                  palette={palette}
+                  onClick={() => setSelected({ core: core.core_index, band, label: bands[band], seconds })}
+                />
+              ))}
+              <td>{core.jump_count} 次</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {selected && <BandDialog sessionId={sessionId} selected={selected} onClose={() => setSelected(null)} />}
+    </>
   );
 }
 
-function BandCell({ seconds, palette }: { seconds: number; palette: Palette }) {
+function BandCell({
+  label,
+  seconds,
+  palette,
+  onClick,
+}: {
+  label: string;
+  seconds: number;
+  palette: Palette;
+  onClick: () => void;
+}) {
   if (seconds === 0) {
     return (
       <td>
@@ -204,7 +225,14 @@ function BandCell({ seconds, palette }: { seconds: number; palette: Palette }) {
   const background = palette.ramp[step];
   return (
     <td>
-      <span style={{ background, color: readableInk(background) }}>{formatSeconds(seconds)}</span>
+      <button
+        type="button"
+        aria-label={`${label}，${formatSeconds(seconds)}`}
+        style={{ background, color: readableInk(background) }}
+        onClick={onClick}
+      >
+        {formatSeconds(seconds)}
+      </button>
     </td>
   );
 }
@@ -306,27 +334,31 @@ function Software({
   palette: Palette;
 }) {
   const usage = useQuery({ queryKey: ["app-usage", sessionId], queryFn: () => loadAppUsage(sessionId) });
-  const { apps, layers, option } = useMemo(() => {
+  const [hidden, toggle] = useHiddenApps();
+  const { apps, layers } = useMemo(() => {
     if (!usage.data) {
-      return { apps: [], layers: [], option: null };
+      return { apps: [], layers: [] };
     }
     const merged = mergeApps(usage.data);
     const slots = new Map<string, number>();
     assignUsageColors(slots, merged, palette.apps.length, usage.data.bucket_ms);
-    const stacked = buildLayers(usage.data, merged, slots, palette);
-    return {
-      apps: merged,
-      layers: stacked,
-      option: buildUsageChart(usage.data, merged, stacked, bounds, palette, true),
-    };
-  }, [usage.data, bounds.startMs, bounds.endMs, palette]);
+    return { apps: merged, layers: buildLayers(usage.data, merged, slots, palette) };
+  }, [usage.data, palette]);
+  const option = useMemo(() => {
+    const shown = hideApps(apps, layers, hidden);
+    return usage.data ? buildUsageChart(usage.data, shown.apps, shown.layers, bounds, palette, true) : null;
+  }, [usage.data, apps, layers, hidden, bounds.startMs, bounds.endMs, palette]);
   const switches = useMemo(() => summarizeSwitches(data.foreground_apps), [data]);
   const [chosen, setChosen] = useState<"switches" | "average" | null>(null);
   const tab = chosen ?? (switches.length > 0 ? "switches" : "average");
 
   return (
     <>
-      <Card title="CPU 软件占用" note="100% 等于占满一个核心" legend={<UsageLegend layers={layers} />}>
+      <Card
+        title="CPU 软件占用"
+        note="占整颗 CPU 的百分比，点软件名可以隐藏"
+        legend={<UsageLegend layers={layers} hidden={hidden} onToggle={toggle} />}
+      >
         {usage.isError ? (
           <NotEnough>读取失败</NotEnough>
         ) : !option || apps.length === 0 ? (
@@ -360,15 +392,46 @@ function Software({
   );
 }
 
-export function UsageLegend({ layers }: { layers: UsageLayer[] }) {
+export function useHiddenApps(): [ReadonlySet<string>, (name: string) => void] {
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (name: string) =>
+    setHidden((current) => {
+      const next = new Set(current);
+      if (!next.delete(name)) {
+        next.add(name);
+      }
+      return next;
+    });
+  return [hidden, toggle];
+}
+
+/** 点击名称可以隐藏，方便看清被压扁的其他软件。 */
+export function UsageLegend({
+  layers,
+  hidden,
+  onToggle,
+}: {
+  layers: UsageLayer[];
+  hidden: ReadonlySet<string>;
+  onToggle: (name: string) => void;
+}) {
   return (
     <div className="legend">
-      {[...layers.slice(1), ...layers.slice(0, 1)].map((layer) => (
-        <span key={layer.name}>
-          <i style={{ background: layer.color }} />
-          {layer.name}
-        </span>
-      ))}
+      {[...layers.slice(1), ...layers.slice(0, 1)].map((layer) => {
+        const isShown = !hidden.has(layer.name);
+        return (
+          <button
+            key={layer.name}
+            type="button"
+            aria-pressed={isShown}
+            title={isShown ? "点击隐藏" : "点击显示"}
+            onClick={() => onToggle(layer.name)}
+          >
+            <i style={{ background: layer.color }} />
+            {layer.name}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -467,7 +530,7 @@ function SwitchRows({ item, isOpen, toggle }: { item: SwitchSummary; isOpen: boo
             <td className="muted others">
               {change.other_increases.length === 0
                 ? "后台没有明显变化"
-                : `同时变忙：${change.other_increases.map((other) => `${formatApp(other.app)} +${formatNumber(other.increase_percent)}%`).join("，")}`}
+                : `同时变忙：${change.other_increases.map((other) => `${formatApp(other.app)} 多用 ${formatNumber(other.increase_percent / 100, 1)} 个核心`).join("，")}`}
             </td>
           </tr>
         ))}

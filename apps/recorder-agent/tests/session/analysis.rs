@@ -12,6 +12,8 @@ use recorder_agent::{
     session::{
         analysis::{CurvePoint, RecordingAnalysis},
         app_usage::AppUsageReport,
+        band_software::BandSoftware,
+        review::logical_processor_count,
         storage::{
             insert_event, insert_process_sample_with_app_group, insert_session, insert_telemetry_sample,
             mark_session_ended,
@@ -138,16 +140,48 @@ async fn totals_cpu_usage_per_app_over_time() {
     let report = serde_json::from_slice::<AppUsageReport>(&body).unwrap();
 
     assert_eq!(report.bucket_ms, 1_000);
-    let apps = report.apps.iter().map(|item| (item.app.as_str(), item.average_percent)).collect::<Vec<_>>();
+    let threads = logical_processor_count() as f64;
+    let apps = report
+        .apps
+        .iter()
+        .map(|item| (item.app.as_str(), (item.average_percent * threads).round()))
+        .collect::<Vec<_>>();
     assert_eq!(apps, [("game.exe", 50.0), ("MsMpEng.exe", 40.0), ("Google Chrome", 15.0)]);
     // 没有记录到的时刻按 0 计算，没有采样的时间格为空。
-    assert_eq!((report.apps[0].values[0], report.apps[0].values[30]), (Some(0.0), Some(100.0)));
+    assert_eq!((report.apps[0].values[0], report.apps[0].values[30]), (Some(0.0), Some(100.0 / threads)));
     assert_eq!(report.others[SECONDS], None);
 
     let range = format!("start_at_utc={}&end_at_utc={}", at(40), at(49));
     let (_, body) = get(&file, &format!("/sessions/{SESSION}/app-usage?{range}")).await;
     let report = serde_json::from_slice::<AppUsageReport>(&body).unwrap();
-    assert_eq!((report.apps[0].average_percent, report.apps[0].values.len()), (100.0, 10));
+    assert_eq!(((report.apps[0].average_percent * threads).round(), report.apps[0].values.len()), (100.0, 10));
+}
+
+#[tokio::test]
+async fn lists_software_running_while_a_core_was_in_a_clock_band() {
+    let file = NamedTempFile::new().unwrap();
+    seed(&file);
+    let uri = |core: u32, band: usize| format!("/sessions/{SESSION}/band-software?core={core}&band={band}");
+
+    let (status, body) = get(&file, &uri(0, 5)).await;
+    assert_eq!(status, StatusCode::OK);
+    let software = serde_json::from_slice::<BandSoftware>(&body).unwrap();
+    let threads = logical_processor_count() as f64;
+    let apps = software
+        .apps
+        .iter()
+        .map(|item| (item.app.as_str(), (item.average_percent * threads).round()))
+        .collect::<Vec<_>>();
+    assert_eq!(software.seconds, 30.0);
+    assert_eq!(apps, [("game.exe", 100.0), ("MsMpEng.exe", 80.0), ("Google Chrome", 15.0)]);
+    assert_eq!(software.foreground.len(), 1);
+    assert_eq!((software.foreground[0].app.as_str(), software.foreground[0].seconds), ("game.exe", 30.0));
+
+    // 空闲的核心没有停在任何频率段。
+    let (_, body) = get(&file, &uri(1, 0)).await;
+    let idle = serde_json::from_slice::<BandSoftware>(&body).unwrap();
+    assert_eq!(idle, BandSoftware { seconds: 0.0, apps: vec![], foreground: vec![] });
+    assert_eq!(get(&file, &uri(9, 0)).await.0, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

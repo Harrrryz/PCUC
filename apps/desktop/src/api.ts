@@ -99,7 +99,7 @@ export interface RankingGroup {
   note?: string;
 }
 
-/** 100% 等于占满一个核心；某个时间格没有数据时为空。 */
+/** 占整颗 CPU 的百分比；某个时间格没有数据时为空。 */
 export interface AppUsageReport {
   start_ms: number;
   bucket_ms: number;
@@ -165,6 +165,13 @@ export interface RecordingAnalysis {
   voltage_by_clock: CurvePoint[];
   temperature_by_power: CurvePoint[];
   foreground_apps: ForegroundApp[];
+}
+
+/** 某个核心停在某个频率段时，电脑上在运行什么。 */
+export interface BandSoftware {
+  seconds: number;
+  apps: Array<{ app: string; average_percent: number }>;
+  foreground: Array<{ app: string; seconds: number }>;
 }
 
 export interface TuningProfile {
@@ -263,6 +270,9 @@ export const loadRankings = (sessionId: string, range?: TimeRange) =>
 
 export const loadAppUsage = (sessionId: string, range?: TimeRange) =>
   request<AppUsageReport>(`${sessionPath(sessionId)}/app-usage${query({ ...range })}`);
+
+export const loadBandSoftware = (sessionId: string, core: number, band: number) =>
+  request<BandSoftware>(`${sessionPath(sessionId)}/band-software${query({ core: String(core), band: String(band) })}`);
 
 export const loadAnalysis = (sessionId: string) =>
   request<RecordingAnalysis>(`${sessionPath(sessionId)}/analysis`);

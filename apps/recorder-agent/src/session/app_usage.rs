@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::session::{
     models::{ReviewTimeBounds, ReviewTimeRange},
-    review::timestamp_ms,
+    review::{logical_processor_count, timestamp_ms},
     storage::load_session_activity,
 };
 
@@ -14,7 +14,7 @@ const MAX_BUCKETS: i64 = 300;
 /// 平均占用和瞬时占用各取前几名，其余合并成“其他”。
 const TOP_APPS: usize = 8;
 
-/// 100% 等于占满一个核心；某个时间格没有数据时为空。
+/// 占整颗 CPU 的百分比；某个时间格没有数据时为空。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AppUsage {
     pub app: String,
@@ -41,11 +41,42 @@ pub fn load_app_usage(
         return Ok(None);
     };
     let grid = TimeGrid::new(&bounds);
+    let names = load_app_names(conn)?;
+    let mut sample_counts = vec![0u32; grid.bucket_count];
+    let mut totals = BTreeMap::<&str, Vec<f64>>::new();
+    visit_process_values(conn, session_id, &bounds, |value| {
+        let bucket = grid.bucket_at(value.at_ms);
+        sample_counts[bucket] += u32::from(value.is_new_sample);
+        if let Some(name) = names.get(&value.process_id) {
+            totals.entry(name).or_insert_with(|| vec![0.0; grid.bucket_count])[bucket] += value.cpu_percent;
+        }
+    })?;
+    Ok(Some(summarize_usage(&grid, &sample_counts, totals)))
+}
+
+pub(super) fn load_app_names(conn: &Connection) -> anyhow::Result<HashMap<i64, String>> {
     let names = conn
         .prepare("SELECT id, COALESCE(app_group_label, process_name) FROM processes")?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<rusqlite::Result<HashMap<i64, String>>>()?;
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(names)
+}
 
+pub(super) struct ProcessValue {
+    pub at_ms: i64,
+    /// 同一次采样会连续给出多个软件，只有第一个为 `true`。
+    pub is_new_sample: bool,
+    pub process_id: i64,
+    pub cpu_percent: f64,
+}
+
+/// 按时间顺序逐条读取，避免把长时间录制的全部数据放进内存。
+pub(super) fn visit_process_values(
+    conn: &Connection,
+    session_id: &str,
+    bounds: &ReviewTimeBounds,
+    mut visit: impl FnMut(ProcessValue),
+) -> anyhow::Result<()> {
     // 旧数据里同一进程可能重复出现，只取第一条。
     let mut statement = conn.prepare(
         "SELECT b.id, b.timestamp_utc, v.process_id, v.cpu_percent
@@ -55,26 +86,17 @@ pub fn load_app_usage(
          ORDER BY b.timestamp_utc",
     )?;
     let mut rows = statement.query(params![session_id, bounds.start_at_utc, bounds.end_at_utc])?;
-    let mut sample_counts = vec![0u32; grid.bucket_count];
-    let mut totals = BTreeMap::<&str, Vec<f64>>::new();
     let mut current = None;
     while let Some(row) = rows.next()? {
         let batch_id = row.get::<_, i64>(0)?;
-        let bucket = match current {
-            Some((id, bucket)) if id == batch_id => bucket,
-            _ => {
-                let bucket = grid.bucket_at(timestamp_ms(&row.get::<_, String>(1)?));
-                sample_counts[bucket] += 1;
-                current = Some((batch_id, bucket));
-                bucket
-            }
+        let (at_ms, is_new_sample) = match current {
+            Some((id, at_ms)) if id == batch_id => (at_ms, false),
+            _ => (timestamp_ms(&row.get::<_, String>(1)?), true),
         };
-        let Some(name) = names.get(&row.get::<_, i64>(2)?) else {
-            continue;
-        };
-        totals.entry(name).or_insert_with(|| vec![0.0; grid.bucket_count])[bucket] += row.get::<_, f64>(3)?;
+        current = Some((batch_id, at_ms));
+        visit(ProcessValue { at_ms, is_new_sample, process_id: row.get(2)?, cpu_percent: row.get(3)? });
     }
-    Ok(Some(summarize_usage(&grid, &sample_counts, totals)))
+    Ok(())
 }
 
 /// 时间格对齐到固定时刻，实时刷新时已有的格子不会变。
@@ -103,16 +125,18 @@ impl TimeGrid {
 
 /// 每次采样只记录占用靠前的软件，没有记录到的按 0 计算。
 fn summarize_usage(grid: &TimeGrid, sample_counts: &[u32], totals: BTreeMap<&str, Vec<f64>>) -> AppUsageReport {
+    // 采样值以一个线程占满为 100%。
+    let threads = logical_processor_count() as f64;
     let sample_count = sample_counts.iter().sum::<u32>().max(1) as f64;
     let mut apps = totals
         .into_iter()
         .map(|(app, sums)| AppUsage {
             app: app.to_string(),
-            average_percent: sums.iter().sum::<f64>() / sample_count,
+            average_percent: sums.iter().sum::<f64>() / sample_count / threads,
             values: sums
                 .iter()
                 .zip(sample_counts)
-                .map(|(sum, count)| (*count > 0).then(|| sum / f64::from(*count)))
+                .map(|(sum, count)| (*count > 0).then(|| sum / f64::from(*count) / threads))
                 .collect(),
         })
         .collect::<Vec<_>>();

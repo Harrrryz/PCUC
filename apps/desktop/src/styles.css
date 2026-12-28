@@ -425,6 +425,19 @@ main {
   gap: 6px;
 }
 
+.legend button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  background: transparent;
+}
+
+.legend button[aria-pressed="false"] {
+  opacity: 0.4;
+  text-decoration: line-through;
+}
+
 .legend i,
 .apps i,
 .tip-row i {
@@ -811,8 +824,11 @@ dialog::backdrop {
   width: 9%;
 }
 
-.bands td span {
+.bands td span,
+.bands td button {
   display: block;
+  width: 100%;
+  padding: 0;
   border-radius: 3px;
   font-size: 11px;
   line-height: 21px;

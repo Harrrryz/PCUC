@@ -179,23 +179,29 @@ pub fn load_recording_analysis(
     }))
 }
 
-struct CoreSamples {
+pub(super) struct CoreSamples {
     clock: Vec<Option<f64>>,
     active_percent: Vec<Option<f64>>,
 }
 
 impl CoreSamples {
+    /// 忙碌时所在的频率段；空闲或没有频率时为空。
+    pub(super) fn busy_band(&self, index: usize, band_edges: &[f64]) -> Option<usize> {
+        let clock = self.clock[index].filter(|_| self.is_active(index, BUSY_PERCENT))?;
+        Some(band_edges.iter().filter(|edge| clock >= **edge).count())
+    }
+
     fn is_active(&self, index: usize, percent: f64) -> bool {
         self.active_percent[index].is_some_and(|value| value >= percent)
     }
 }
 
 /// 按采样时刻对齐的数值，同一下标是同一时刻。
-struct Samples {
-    times_ms: Vec<i64>,
+pub(super) struct Samples {
+    pub(super) times_ms: Vec<i64>,
     /// 每次采样代表的时长。
-    seconds: Vec<f64>,
-    cores: BTreeMap<u32, CoreSamples>,
+    pub(super) seconds: Vec<f64>,
+    pub(super) cores: BTreeMap<u32, CoreSamples>,
     power: Vec<Option<f64>>,
     temperature: Vec<Option<f64>>,
     /// 当时最忙的核心的频率。
@@ -203,7 +209,7 @@ struct Samples {
 }
 
 impl Samples {
-    fn new(metrics: &MetricSeriesSet) -> Self {
+    pub(super) fn new(metrics: &MetricSeriesSet) -> Self {
         let times_ms = metrics.timestamps().iter().map(|value| timestamp_ms(value)).collect::<Vec<_>>();
         let seconds = (0..times_ms.len())
             .map(|index| match times_ms.get(index + 1) {
@@ -246,7 +252,7 @@ impl Samples {
     }
 
     /// 频率段的分界：从最高频率往下，每 200 MHz 一段。
-    fn band_edges(&self) -> Vec<f64> {
+    pub(super) fn band_edges(&self) -> Vec<f64> {
         let Some(highest) = maximum(self.cores.values().flat_map(|core| core.clock.iter().flatten().copied())) else {
             return Vec::new();
         };
@@ -275,10 +281,9 @@ impl Samples {
                         continue;
                     }
                     activity.busy_seconds += self.seconds[index];
-                    let Some(clock) = core.clock[index] else {
+                    let (Some(clock), Some(band)) = (core.clock[index], core.busy_band(index, band_edges)) else {
                         continue;
                     };
-                    let band = band_edges.iter().filter(|edge| clock >= **edge).count();
                     activity.band_seconds[band] += self.seconds[index];
                     let was_idle = index > 0
                         && self.times_ms[index] - self.times_ms[index - 1] <= MAX_SAMPLE_GAP_MS

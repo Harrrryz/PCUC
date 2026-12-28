@@ -27,7 +27,11 @@ function Stop-InstalledRecorder {
     # 正在使用的窗口会占用程序文件。
     Get-Process PCUC -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -like "$installDir\*" } |
-        Stop-Process -Force
+        ForEach-Object {
+            Stop-Process -InputObject $_ -Force
+            # 等它完全退出，否则接下来删不掉程序文件。
+            $_.WaitForExit(10000) | Out-Null
+        }
 }
 
 if ($Uninstall) {
