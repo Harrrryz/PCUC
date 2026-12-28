@@ -141,15 +141,3 @@ export function summarizeApps(activities: ForegroundActivity[], startMs: number,
     .map(([app, durationMs]) => ({ app, durationMs }))
     .sort((left, right) => right.durationMs - left.durationMs);
 }
-
-/** 把空闲的颜色分给使用时间最长的软件；已经分到颜色的软件保持不变。 */
-export function assignAppColors(slots: Map<string, number>, apps: AppUsage[], colorCount: number): void {
-  for (const { app } of apps) {
-    if (slots.size >= colorCount) {
-      return;
-    }
-    if (!slots.has(app)) {
-      slots.set(app, slots.size);
-    }
-  }
-}

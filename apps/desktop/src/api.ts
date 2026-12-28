@@ -99,6 +99,74 @@ export interface RankingGroup {
   note?: string;
 }
 
+/** 100% 等于占满一个核心；某个时间格没有数据时为空。 */
+export interface AppUsageReport {
+  start_ms: number;
+  bucket_ms: number;
+  apps: Array<{ app: string; average_percent: number; values: Array<number | null> }>;
+  others: Array<number | null>;
+}
+
+/** 某个区间内的中间值，以及 10% 到 90% 的范围。 */
+export interface CurvePoint {
+  x: number;
+  sample_count: number;
+  low: number;
+  median: number;
+  high: number;
+}
+
+export interface CoreActivity {
+  core_index: number;
+  ccd_index: number | null;
+  bios_offset: number | null;
+  hardware_error_count: number;
+  busy_seconds: number;
+  /** 忙碌时在每个频率段停留的秒数，比 band_edges_mhz 多一段。 */
+  band_seconds: number[];
+  max_clock_mhz: number | null;
+  jump_count: number;
+}
+
+export interface LimitPeak {
+  kind: LimitUsage["kind"];
+  max: number;
+  /** 旧录制没有记录上限。 */
+  limit: number | null;
+  reached_seconds: number;
+}
+
+/** 切换后 5 秒内的最高值，减去切换前 5 秒内的最高值。 */
+export interface AppSwitch {
+  at_utc: string;
+  from_app: string;
+  power_change_watts: number | null;
+  temperature_change_c: number | null;
+  clock_change_mhz: number | null;
+  other_increases: Array<{ app: string; increase_percent: number }>;
+}
+
+export interface ForegroundApp {
+  app: string;
+  foreground_seconds: number;
+  average_power_watts: number | null;
+  average_temperature_c: number | null;
+  switches: AppSwitch[];
+}
+
+export interface RecordingAnalysis {
+  sampled_seconds: number;
+  hardware_error_count: number;
+  all_core_seconds: number;
+  max_clock_limit_mhz: number | null;
+  band_edges_mhz: number[];
+  cores: CoreActivity[];
+  limits: LimitPeak[];
+  voltage_by_clock: CurvePoint[];
+  temperature_by_power: CurvePoint[];
+  foreground_apps: ForegroundApp[];
+}
+
 export interface TuningProfile {
   note: string;
   core_offsets: Record<string, number>;
@@ -192,6 +260,12 @@ export const loadWindow = (sessionId: string, range?: TimeRange, metrics?: strin
 
 export const loadRankings = (sessionId: string, range?: TimeRange) =>
   request<{ groups: RankingGroup[] }>(`${sessionPath(sessionId)}/rankings${query({ ...range })}`);
+
+export const loadAppUsage = (sessionId: string, range?: TimeRange) =>
+  request<AppUsageReport>(`${sessionPath(sessionId)}/app-usage${query({ ...range })}`);
+
+export const loadAnalysis = (sessionId: string) =>
+  request<RecordingAnalysis>(`${sessionPath(sessionId)}/analysis`);
 
 export const loadCoreTuning = (sessionId: string, range?: TimeRange) =>
   request<CoreTuningReport>(`${sessionPath(sessionId)}/core-tuning${query({ ...range })}`);

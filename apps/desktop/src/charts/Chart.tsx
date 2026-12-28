@@ -65,10 +65,11 @@ const isShift = (from: VisibleRange, to: VisibleRange, refreshMs: number) =>
   to.endMs >= from.endMs &&
   to.endMs - from.endMs < from.endMs - from.startMs;
 
-function setAxisRange(chart: ECharts, { startMs, endMs }: VisibleRange) {
-  const axis = { min: startMs, max: endMs };
-  chart.setOption({ xAxis: [axis, axis] });
+function setAxisRange(chart: ECharts, axisCount: number, { startMs, endMs }: VisibleRange) {
+  chart.setOption({ xAxis: Array.from({ length: axisCount }, () => ({ min: startMs, max: endMs })) });
 }
+
+const countAxes = ({ xAxis }: EChartsCoreOption) => (Array.isArray(xAxis) ? xAxis.length : 1);
 
 function readZoom(chart: ECharts): VisibleRange | null {
   const zoom = (chart.getOption().dataZoom as Array<{ startValue: number; endValue: number }> | undefined)?.[0];
@@ -132,7 +133,7 @@ export function Chart({ label, option, height, visible, onZoom, onPointer, onHov
     const from = axisRange.current;
     instance.setOption(option, { notMerge: true });
     if (glide && from && isShift(from, glide.range, glide.refreshMs)) {
-      setAxisRange(instance, from);
+      setAxisRange(instance, countAxes(option), from);
     } else {
       axisRange.current = glide?.range ?? null;
       if (visible) {
@@ -169,6 +170,7 @@ export function Chart({ label, option, height, visible, onZoom, onPointer, onHov
     const durationMs = shiftMs > glide.refreshMs * 1.5 ? CATCH_UP_MS : glide.refreshMs;
     const msPerPixel = (to.endMs - to.startMs) / Math.max(1, element.current!.clientWidth);
     const frameMs = Math.max(MIN_FRAME_MS, (MIN_STEP_PX * msPerPixel * durationMs) / Math.max(1, shiftMs));
+    const axisCount = countAxes(option);
     const startedAt = performance.now();
     let drawnAt = startedAt;
     let frame = requestAnimationFrame(function step(now) {
@@ -179,7 +181,7 @@ export function Chart({ label, option, height, visible, onZoom, onPointer, onHov
           startMs: from.startMs + (to.startMs - from.startMs) * progress,
           endMs: from.endMs + shiftMs * progress,
         };
-        setAxisRange(chart.current!, axisRange.current);
+        setAxisRange(chart.current!, axisCount, axisRange.current);
       }
       if (progress < 1) {
         frame = requestAnimationFrame(step);

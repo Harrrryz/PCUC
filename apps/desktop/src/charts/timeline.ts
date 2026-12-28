@@ -14,7 +14,7 @@ import {
   valueAt,
   type Point,
 } from "./data";
-import type { AppColor, Palette } from "./palette";
+import type { Palette } from "./palette";
 
 export const PLOT_LEFT = 44;
 export const PLOT_RIGHT = 8;
@@ -85,7 +85,7 @@ export function buildPanels(window: ReviewWindow, palette: Palette): Record<Char
   };
 }
 
-const escapeHtml = (text: string) =>
+export const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 
 export const DEVICE_NAMES = { cpu: "CPU", gpu: "显卡" };
@@ -112,7 +112,7 @@ export function describeRise(rise: TemperatureRise): string {
 
 const LABEL_CHARACTER_WIDTH = 7;
 
-function drawActivity(names: string[], textColors: string[]): CustomSeriesRenderItem {
+function drawActivity(names: string[], textColor: string): CustomSeriesRenderItem {
   return (params, api) => {
     const start = api.coord([api.value(0), 0]);
     const end = api.coord([api.value(1), 0]);
@@ -131,7 +131,7 @@ function drawActivity(names: string[], textColors: string[]): CustomSeriesRender
       style: { fill: api.visual("color") },
       textContent: {
         type: "text",
-        style: { text: hasRoom ? name : "", fill: textColors[params.dataIndex], fontSize: 11 },
+        style: { text: hasRoom ? name : "", fill: textColor, fontSize: 11 },
       },
       textConfig: { position: "insideLeft", distance: 8 },
     };
@@ -144,7 +144,6 @@ export function buildTimeline(
   metric: ChartMetric,
   rises: TemperatureRise[],
   bounds: VisibleRange,
-  colorOf: (app: string) => AppColor | undefined,
   palette: Palette,
 ): EChartsCoreOption {
   const panel = panels[metric];
@@ -318,12 +317,10 @@ export function buildTimeline(
         encode: { x: [0, 1] },
         renderItem: drawActivity(
           activities.map((activity) => formatApp(activity.app)),
-          activities.map((activity) => colorOf(activity.app)?.text ?? palette.ink),
+          palette.ink,
         ),
-        data: activities.map((activity) => ({
-          value: [Date.parse(activity.start_at_utc), Date.parse(activity.end_at_utc)],
-          itemStyle: { color: colorOf(activity.app)?.fill ?? palette.otherApp },
-        })),
+        itemStyle: { color: palette.otherApp },
+        data: activities.map((activity) => [Date.parse(activity.start_at_utc), Date.parse(activity.end_at_utc)]),
       },
       {
         // 不可见的线，让鼠标停在软件条上时也能触发同一个提示框。

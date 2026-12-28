@@ -18,7 +18,7 @@ pub const LIMIT_KEYS: [(LimitKind, &str, &str); 4] = [
     (LimitKind::Temperature, "cpu.package.temp", "cpu.temp.limit"),
 ];
 /// CPU 会在上限附近小幅波动，接近到这个比例就算碰到。
-const LIMIT_REACHED_RATIO: f64 = 0.98;
+pub const LIMIT_REACHED_RATIO: f64 = 0.98;
 const LOADED_THRESHOLD_PERCENT: f64 = 80.0;
 const MIN_LOADED_SAMPLES_FOR_COMPARISON: usize = 5;
 const MIN_PEER_CORES: usize = 3;

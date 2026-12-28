@@ -1,4 +1,4 @@
-import type { CoreTuningEntry, CpuLimitReport, ReviewWindow } from "../api";
+import type { AppUsageReport, CoreTuningEntry, CpuLimitReport, RecordingAnalysis, ReviewWindow } from "../api";
 
 export const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
 
@@ -44,6 +44,63 @@ export const cpuLimits: CpuLimitReport = {
     { kind: "temperature", limit: 95, loaded_average: 80, loaded_max: 84, reached_percent: 0 },
   ],
   max_clock_mhz: 5650,
+};
+
+export const appUsage: AppUsageReport = {
+  start_ms: Date.parse(at(0)),
+  bucket_ms: 1_000,
+  apps: [
+    { app: "svchost.exe", average_percent: 10, values: [10, 10, 10, null] },
+    { app: "MsMpEng.exe", average_percent: 8, values: [0, 0, 190, null] },
+    { app: "Steam Client WebHelper", average_percent: 6, values: [0, 0, 50, null] },
+    { app: "steam.exe", average_percent: 5, values: [0, 5, 20, null] },
+    { app: "idle.exe", average_percent: 1, values: [1, 1, 1, null] },
+  ],
+  others: [2, 2, 2, null],
+};
+
+const steamSwitch = {
+  at_utc: at(2),
+  from_app: "chrome.exe",
+  power_change_watts: 42.4,
+  temperature_change_c: 9.9,
+  clock_change_mhz: 656,
+  other_increases: [
+    { app: "MsMpEng.exe", increase_percent: 89 },
+    { app: "Steam Client WebHelper", increase_percent: 56 },
+  ],
+};
+
+export const analysis: RecordingAnalysis = {
+  sampled_seconds: 7_200,
+  hardware_error_count: 0,
+  all_core_seconds: 5,
+  max_clock_limit_mhz: 5450,
+  band_edges_mhz: [5000, 5200, 5400],
+  cores: [
+    { core_index: 0, ccd_index: 0, bios_offset: -25, hardware_error_count: 0, busy_seconds: 4_000, band_seconds: [5, 300, 3_695, 0], max_clock_mhz: 5425, jump_count: 18 },
+    { core_index: 6, ccd_index: 1, bios_offset: -30, hardware_error_count: 0, busy_seconds: 10, band_seconds: [0, 10, 0, 0], max_clock_mhz: 5150, jump_count: 1 },
+  ],
+  limits: [
+    { kind: "ppt", max: 125, limit: 125, reached_seconds: 3 },
+    { kind: "temperature", max: 67, limit: null, reached_seconds: 0 },
+  ],
+  voltage_by_clock: [
+    { x: 5250, sample_count: 90, low: 1.15, median: 1.17, high: 1.19 },
+    { x: 5350, sample_count: 90, low: 1.17, median: 1.19, high: 1.2 },
+  ],
+  temperature_by_power: [{ x: 42.5, sample_count: 90, low: 50, median: 52, high: 53 }],
+  foreground_apps: [
+    { app: "chrome.exe", foreground_seconds: 7_000, average_power_watts: 42, average_temperature_c: 51, switches: [] },
+    { app: "steam.exe", foreground_seconds: 2, average_power_watts: 70, average_temperature_c: 57, switches: [steamSwitch] },
+    {
+      app: "steamwebhelper.exe",
+      foreground_seconds: 38,
+      average_power_watts: 49,
+      average_temperature_c: 53,
+      switches: [{ ...steamSwitch, from_app: "steam.exe", power_change_watts: -20 }],
+    },
+  ],
 };
 
 export const reviewWindow: ReviewWindow = {

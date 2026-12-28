@@ -55,6 +55,10 @@ name = "hardware_errors"
 path = "tests/hardware/errors.rs"
 
 [[test]]
+name = "session_analysis"
+path = "tests/session/analysis.rs"
+
+[[test]]
 name = "session_live"
 path = "tests/session/live.rs"
 

@@ -56,7 +56,7 @@ export function summarize(report: CoreTuningReport): Summary {
   return { verdict: "ok", title: "没有硬件错误" };
 }
 
-const LIMITS: Record<LimitUsage["kind"], { name: string; unit: string }> = {
+export const LIMITS: Record<LimitUsage["kind"], { name: string; unit: string }> = {
   ppt: { name: "功耗上限（PPT）", unit: "W" },
   tdc: { name: "持续电流上限（TDC）", unit: "A" },
   edc: { name: "瞬时电流上限（EDC）", unit: "A" },

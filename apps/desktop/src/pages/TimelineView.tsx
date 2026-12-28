@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
+  loadAppUsage,
   loadCoreTuning,
   loadRankings,
   loadWindow,
@@ -12,7 +13,6 @@ import {
 } from "../api";
 import { Chart, type VisibleRange } from "../charts/Chart";
 import {
-  assignAppColors,
   buildCoreGrid,
   CPU_TEMPERATURE_KEYS,
   findSeries,
@@ -22,10 +22,17 @@ import {
 } from "../charts/data";
 import { buildHeatmap, CORE_METRICS } from "../charts/heatmap";
 import { PALETTES, type Palette } from "../charts/palette";
+import {
+  assignUsageColors,
+  buildLayers,
+  buildUsageChart,
+  mergeApps,
+} from "../charts/usage";
 import { buildPanels, buildTimeline, type ChartMetric, type Panel } from "../charts/timeline";
 import { Segmented } from "../components";
 import { formatApp, formatClock, formatDuration, formatNumber, formatRange } from "../format";
 import { useTheme } from "../theme";
+import { UsageLegend } from "./AnalysisView";
 import { RiseList } from "./Rises";
 
 /** 超过这个时长时，放大后重新读取所选时间段以显示更多细节。 */
@@ -36,6 +43,9 @@ const RANKING_SPAN_MS = 30_000;
 const TOPOLOGY_SPAN_MS = 5_000;
 const SETTLE_DELAY_MS = 250;
 const MAX_LISTED_APPS = 6;
+const USAGE_HEIGHT = 104;
+/** 实时刷新会不断产生新的时间段，旧的很快就用不到了。 */
+const USAGE_CACHE_MS = 10_000;
 
 /** 拖回全程时视为没有缩放，实时页面可以继续跟随。 */
 const coversAll = (range: VisibleRange, bounds: VisibleRange) =>
@@ -114,15 +124,29 @@ export function TimelineView({
     () => summarizeApps(full.foreground_activity, settled.startMs, settled.endMs),
     [full, settled],
   );
-  // 颜色分配后保持不变，避免实时刷新时软件换颜色。
-  const appSlots = useRef(new Map<string, number>());
-  assignAppColors(appSlots.current, apps, palette.apps.length);
-  const colorOf = (app: string) => palette.apps[appSlots.current.get(formatApp(app)) ?? -1];
+  const usageRange = needsDetail ? settled : bounds;
+  const usage = useQuery({
+    queryKey: ["app-usage", sessionId, usageRange.startMs, usageRange.endMs, bounds.startMs],
+    queryFn: async () => ({ report: await loadAppUsage(sessionId, toRange(usageRange)), bounds }),
+    placeholderData: keepPreviousData,
+    gcTime: USAGE_CACHE_MS,
+  });
+  const usageSlots = useRef(new Map<string, number>());
+  const usageChart = useMemo(() => {
+    if (!usage.data) {
+      return null;
+    }
+    const { report, bounds: axis } = usage.data;
+    const merged = mergeApps(report);
+    assignUsageColors(usageSlots.current, merged, palette.apps.length, report.bucket_ms);
+    const layers = buildLayers(report, merged, usageSlots.current, palette);
+    return { layers, axis, option: buildUsageChart(report, merged, layers, axis, palette, false) };
+  }, [usage.data, palette]);
 
   const panels = useMemo(() => buildPanels(data, palette), [data, palette]);
   const option = useMemo(
-    () => buildTimeline(data, panels, chartMetric, full.anomaly_spans, bounds, colorOf, palette),
-    [data, panels, chartMetric, full, bounds, apps, palette],
+    () => buildTimeline(data, panels, chartMetric, full.anomaly_spans, bounds, palette),
+    [data, panels, chartMetric, full, bounds, palette],
   );
   const grid = useMemo(
     () => buildCoreGrid(data, coreMetric, settled.startMs, settled.endMs),
@@ -180,7 +204,6 @@ export function TimelineView({
             <ul className="apps" aria-label="软件使用时长">
               {apps.slice(0, MAX_LISTED_APPS).map((item) => (
                 <li key={item.app}>
-                  <i style={{ background: colorOf(item.app)?.fill ?? palette.otherApp }} />
                   {item.app}
                   <span className="muted">{formatDuration(item.durationMs)}</span>
                 </li>
@@ -189,6 +212,24 @@ export function TimelineView({
             </ul>
           )}
         </section>
+        {usageChart && (
+          <section className="panel cores">
+            <div className="panel-head">
+              <h2>CPU 软件占用</h2>
+              <UsageLegend layers={usageChart.layers} />
+              <span className="muted hint">100% 等于占满一个核心</span>
+            </div>
+            <Chart
+              label="CPU 软件占用"
+              option={usageChart.option}
+              height={USAGE_HEIGHT}
+              visible={visible}
+              onZoom={(range) => onZoom(coversAll(range, bounds) ? null : range)}
+              onHover={onHover}
+              glide={follow && { range: usageChart.axis, ...follow }}
+            />
+          </section>
+        )}
         {grid.cores.length > 0 && (
           <section className="panel cores">
             <div className="panel-head">

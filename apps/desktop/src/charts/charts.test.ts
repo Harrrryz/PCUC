@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import { formatApp, formatRange } from "../format";
-import { at, reviewWindow } from "../test/fixtures";
-import { assignAppColors, breakAtGaps, buildCoreGrid, buildPeakCorePoints, summarizeApps, valueAt } from "./data";
+import { analysis, appUsage, at, reviewWindow } from "../test/fixtures";
+import { breakAtGaps, buildCoreGrid, buildPeakCorePoints, summarizeApps, valueAt } from "./data";
+import { describeBands, describeOffsets, summarizeSwitches } from "../analysis";
+import { buildCurveChart } from "./curve";
 import { buildHeatmap } from "./heatmap";
-import { PALETTES, rampColor } from "./palette";
+import { PALETTES, rampColor, readableInk } from "./palette";
 import { buildPanels, buildTimeline, describeRise } from "./timeline";
+import { assignUsageColors, buildLayers, buildUsageChart, mergeApps, type AppLoad } from "./usage";
 
 const bounds = { startMs: Date.parse(at(0)), endMs: Date.parse(at(4)) };
 
@@ -44,12 +47,87 @@ describe("chart data", () => {
     ]);
   });
 
-  it("keeps app colors stable when the ranking changes", () => {
-    const slots = new Map<string, number>();
-    assignAppColors(slots, [{ app: "a", durationMs: 9 }], 2);
-    assignAppColors(slots, [{ app: "b", durationMs: 9 }, { app: "a", durationMs: 1 }, { app: "c", durationMs: 1 }], 2);
+});
 
+describe("app usage", () => {
+  const load = (app: string, value: number): AppLoad => ({ app, averagePercent: value, values: [value] });
+
+  it("merges processes of the same app and stacks the rest below", () => {
+    const apps = mergeApps(appUsage);
+    expect(apps.map((item) => [item.app, item.averagePercent])).toEqual([
+      ["Steam", 11],
+      ["Windows 系统服务", 10],
+      ["Windows Defender 杀毒", 8],
+      ["idle", 1],
+    ]);
+
+    const slots = new Map<string, number>();
+    assignUsageColors(slots, apps, 2, 1_000);
+    const layers = buildLayers(appUsage, apps, slots, PALETTES.light);
+    expect(layers.map((layer) => layer.name)).toEqual(["其他", "Windows Defender 杀毒", "Steam"]);
+    expect(layers[0].values).toEqual([13, 13, 13, null]);
+
+    const option = buildUsageChart(appUsage, apps, layers, bounds, PALETTES.light, true);
+    const { formatter } = option.tooltip as { formatter: (params: unknown) => string };
+    const html = formatter([{ axisValue: Date.parse(at(2)) + 500 }]);
+    expect(html).toContain("合计 273%");
+    expect(html.indexOf("Windows Defender 杀毒")).toBeLessThan(html.indexOf("Steam"));
+    expect(formatter([{ axisValue: Date.parse(at(3)) + 500 }])).toBe("");
+  });
+
+  it("prefers steady usage over short spikes in long ranges", () => {
+    const steady = { app: "steady", averagePercent: 13, values: [13, 13] };
+    const spike = { app: "spike", averagePercent: 1, values: [0, 90] };
+    const pick = (bucketMs: number) => {
+      const slots = new Map<string, number>();
+      assignUsageColors(slots, [steady, spike], 1, bucketMs);
+      return [...slots.keys()];
+    };
+    expect([pick(1_000), pick(60_000)]).toEqual([["spike"], ["steady"]]);
+  });
+
+  it("keeps colors stable until another app is clearly busier", () => {
+    const slots = new Map<string, number>();
+    assignUsageColors(slots, [load("a", 50), load("b", 40), load("c", 10)], 2, 1_000);
     expect([...slots]).toEqual([["a", 0], ["b", 1]]);
+    assignUsageColors(slots, [load("a", 50), load("b", 40), load("c", 60)], 2, 1_000);
+    expect(slots.has("c")).toBe(false);
+    assignUsageColors(slots, [load("a", 50), load("b", 40), load("c", 90)], 2, 1_000);
+    expect([...slots]).toEqual([["a", 0], ["c", 1]]);
+    assignUsageColors(slots, [load("c", 90), load("d", 1)], 2, 1_000);
+    expect([...slots]).toEqual([["c", 1], ["d", 0]]);
+  });
+});
+
+describe("recording analysis", () => {
+  it("ignores switches between processes of the same app", () => {
+    const [steam, ...rest] = summarizeSwitches(analysis.foreground_apps);
+
+    expect(rest).toEqual([]);
+    expect(steam).toMatchObject({ app: "Steam", foregroundSeconds: 40, power: 42.4, temperature: 9.9, clock: 656 });
+    expect(steam.averagePower).toBeCloseTo(50.05);
+    expect(steam.switches[0].other_increases.map((item) => item.app)).toEqual(["MsMpEng.exe"]);
+  });
+
+  it("describes offsets and frequency bands", () => {
+    expect(describeOffsets(analysis)).toBe("CCD0 偏移 -25，CCD1 偏移 -30");
+    expect(describeOffsets({ ...analysis, cores: [] })).toBe("没有记录 BIOS 偏移");
+    expect(describeBands(analysis.band_edges_mhz)).toEqual(["5.0G 以下", "5.0–5.2", "5.2–5.4", "5.4G 以上"]);
+  });
+
+  it("compares two recordings at the same frequency", () => {
+    const style = { formatX: String, unit: "V", digits: 3 };
+    const base = [{ ...analysis.voltage_by_clock[0], median: 1.2 }];
+    const option = buildCurveChart(analysis.voltage_by_clock, base, style, PALETTES.dark);
+    const { formatter } = option.tooltip as { formatter: (params: unknown) => string };
+
+    expect(formatter([{ axisValue: 5250 }])).toMatch(/这次<b>1\.170 V.*对比<b>1\.200 V/);
+    expect(formatter([{ axisValue: 5350 }])).not.toContain("对比");
+  });
+
+  it("picks readable text for every heat level", () => {
+    expect(readableInk("#eef5fe")).toBe("#0b0b0b");
+    expect(readableInk("#1757ac")).toBe("#ffffff");
   });
 });
 
@@ -71,7 +149,7 @@ describe("labels", () => {
 describe("chart options", () => {
   it("draws one measure per axis and describes all of them in the tooltip", () => {
     const panels = buildPanels(reviewWindow, PALETTES.light);
-    const option = buildTimeline(reviewWindow, panels, "clock", [], bounds, () => undefined, PALETTES.light);
+    const option = buildTimeline(reviewWindow, panels, "clock", [], bounds, PALETTES.light);
     const names = (option.series as Array<{ name?: string }>).map((series) => series.name).filter(Boolean);
     expect(names).toEqual(["最快核心", "平均"]);
 
@@ -84,7 +162,7 @@ describe("chart options", () => {
 
   it("explains the rise when pointing at its marker or highlighted area", () => {
     const panels = buildPanels(reviewWindow, PALETTES.light);
-    const option = buildTimeline(reviewWindow, panels, "load", reviewWindow.anomaly_spans, bounds, () => undefined, PALETTES.light);
+    const option = buildTimeline(reviewWindow, panels, "load", reviewWindow.anomaly_spans, bounds, PALETTES.light);
     const { formatter } = option.tooltip as { formatter: (params: unknown) => string };
     const area = formatter([{ axisValue: Date.parse(at(2)) }]);
     expect(area).toContain("1 秒升了 11°C");

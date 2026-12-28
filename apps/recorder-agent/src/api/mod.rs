@@ -29,6 +29,8 @@ use crate::{
     db::{open_existing_database, open_existing_database_for_write},
     hardware::whea::HardwareError,
     session::{
+        analysis::{load_recording_analysis, RecordingAnalysis},
+        app_usage::{load_app_usage, AppUsageReport},
         export::load_session_export,
         models::{ReviewTimeRange, SessionTimelineResponse},
         metric_series::MetricFilter,
@@ -123,6 +125,12 @@ struct ReviewRangeQuery {
     end_at_utc: Option<String>,
 }
 
+impl From<ReviewRangeQuery> for ReviewTimeRange {
+    fn from(query: ReviewRangeQuery) -> Self {
+        Self { start_at_utc: query.start_at_utc, end_at_utc: query.end_at_utc }
+    }
+}
+
 async fn review_overview(
     Path(session_id): Path<String>,
     State(state): State<AppState>,
@@ -208,6 +216,30 @@ async fn rankings(
         Some(rankings) => Ok(Json(rankings)),
         None => Err(StatusCode::NOT_FOUND),
     }
+}
+
+async fn app_usage(
+    Path(session_id): Path<String>,
+    Query(query): Query<ReviewRangeQuery>,
+    State(state): State<AppState>,
+) -> Result<Json<AppUsageReport>, StatusCode> {
+    let conn = open_existing_database(&state.db_path).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    load_app_usage(&conn, &session_id, &query.into())
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map(Json)
+        .ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn analysis(
+    Path(session_id): Path<String>,
+    Query(query): Query<ReviewRangeQuery>,
+    State(state): State<AppState>,
+) -> Result<Json<RecordingAnalysis>, StatusCode> {
+    let conn = open_existing_database(&state.db_path).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    load_recording_analysis(&conn, &session_id, &query.into())
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map(Json)
+        .ok_or(StatusCode::NOT_FOUND)
 }
 
 async fn core_tuning(
@@ -363,6 +395,8 @@ pub fn build_router_with_shutdown(
         .route("/sessions/:session_id/review-window", get(review_window))
         .route("/sessions/:session_id/app-lanes", get(app_lanes))
         .route("/sessions/:session_id/rankings", get(rankings))
+        .route("/sessions/:session_id/app-usage", get(app_usage))
+        .route("/sessions/:session_id/analysis", get(analysis))
         .route("/sessions/:session_id/core-tuning", get(core_tuning))
         .route("/sessions/:session_id/hardware-errors", get(hardware_errors))
         .route("/core-tuning/compare", get(core_tuning_comparison))

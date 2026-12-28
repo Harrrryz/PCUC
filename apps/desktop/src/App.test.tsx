@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import App from "./App";
-import { at, coreEntry, cpuLimits, liveStatus, reviewWindow } from "./test/fixtures";
+import { analysis, appUsage, at, coreEntry, cpuLimits, liveStatus, reviewWindow } from "./test/fixtures";
 import { ThemeProvider } from "./theme";
 
 const session = {
@@ -29,6 +29,9 @@ function stubRecorder(overrides: Record<string, unknown> = {}) {
     "/live/save-recent": { session_id: null },
     "/sessions/live/review-window": reviewWindow,
     "/sessions/live/rankings": { groups: [] },
+    "/sessions/live/app-usage": appUsage,
+    "/sessions/s1/app-usage": appUsage,
+    "/sessions/s1/analysis": analysis,
     "/status": { runtime: { cpu_name: "Ryzen 9" } },
     "/sessions/live/tuning-profile": { note: "", core_offsets: { 0: -25 }, offsets_since_utc: at(1) },
     "/sessions/live/core-tuning": {
@@ -85,6 +88,11 @@ function renderApp(path = "/") {
       </ThemeProvider>
     </QueryClientProvider>,
   );
+}
+
+async function openTimeline() {
+  renderApp("/sessions/s1");
+  fireEvent.click(await screen.findByRole("radio", { name: "时间轴" }));
 }
 
 describe("App", () => {
@@ -162,7 +170,7 @@ describe("App", () => {
     stubRecorder({
       "/sessions/s1/review-window": { ...reviewWindow, anomaly_spans: [earlier, latest] },
     });
-    renderApp("/sessions/s1");
+    await openTimeline();
 
     const rise = await screen.findByRole("button", { name: /51 → 62°C/ });
     expect(rise).toHaveTextContent("可能是 chrome");
@@ -181,9 +189,65 @@ describe("App", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("analyses a whole recording and compares it with another", async () => {
+    const other = { ...session, session_id: "s2", started_at_utc: at(30) };
+    const fetchMock = stubRecorder({ "/sessions": [session, other], "/sessions/s2/analysis": analysis });
+    renderApp("/sessions/s1");
+
+    expect(await screen.findByText("CCD0 偏移 -25，CCD1 偏移 -30")).toBeInTheDocument();
+    expect(screen.getByText("1 / 2")).toBeInTheDocument();
+    expect(screen.getByText(/碰到约 3 秒/)).toBeInTheDocument();
+    expect(screen.getByText(/没有记录上限/)).toBeInTheDocument();
+    // 只有一个点时看不出关系。
+    expect(screen.getByRole("img", { name: "频率和电压的关系" })).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "功耗和温度的关系" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Steam" }));
+    expect(screen.getByText("同时变忙：Windows Defender 杀毒 +89%")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "平均占用" }));
+    expect(screen.getByRole("heading", { name: "整段平均占用" })).toBeInTheDocument();
+
+    expect(screen.queryByText("对比（虚线）")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("对比"), { target: { value: "s2" } });
+    expect(await screen.findAllByText("对比（虚线）")).toHaveLength(2);
+    expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/sessions/s2/analysis"))).toBe(true);
+  });
+
+  it("only shows software for recordings without hardware data", async () => {
+    stubRecorder({ "/sessions/s1/analysis": { ...analysis, cores: [], limits: [], foreground_apps: [] } });
+    renderApp("/sessions/s1");
+
+    expect(await screen.findByText(/没有硬件数据/)).toBeInTheDocument();
+    expect(screen.queryByText("全核满载")).not.toBeInTheDocument();
+    expect(await screen.findByRole("img", { name: "CPU 软件占用" })).toBeInTheDocument();
+  });
+
+  it("shows app usage on the live page and slows down when nobody is there", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const fetchMock = stubRecorder();
+      renderApp();
+      expect(await screen.findByRole("img", { name: "CPU 软件占用" })).toBeInTheDocument();
+      const refreshes = async (ms: number) => {
+        const count = () => fetchMock.mock.calls.filter(([url]) => url.includes("/sessions/live/review-window")).length;
+        const before = count();
+        await vi.advanceTimersByTimeAsync(ms);
+        return count() - before;
+      };
+
+      expect(await refreshes(30_000)).toBeGreaterThan(10);
+      await refreshes(120_000);
+      expect(await refreshes(30_000)).toBeLessThanOrEqual(2);
+      fireEvent.pointerMove(window);
+      expect(await refreshes(30_000)).toBeGreaterThan(10);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("ranks apps by GPU usage", async () => {
     stubRecorder();
-    renderApp("/sessions/s1");
+    await openTimeline();
     await screen.findByText("Google Chrome ×29");
 
     fireEvent.click(screen.getByRole("radio", { name: "显卡" }));
@@ -194,7 +258,7 @@ describe("App", () => {
 
   it("shows current values and switches charts", async () => {
     stubRecorder();
-    renderApp("/sessions/s1");
+    await openTimeline();
     expect(await screen.findByText("Google Chrome ×29")).toBeInTheDocument();
 
     // 顶部数字是时间段末尾的值，不是最高值；点击后切换图表。
@@ -211,7 +275,7 @@ describe("App", () => {
     stubRecorder({
       "/sessions/s1/review-window": { ...reviewWindow, metric_series: [], metric_summaries: [], anomaly_spans: [] },
     });
-    renderApp("/sessions/s1");
+    await openTimeline();
 
     expect(await screen.findByText("没有 CPU 温度数据，无法判断。")).toBeInTheDocument();
   });

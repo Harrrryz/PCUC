@@ -31,6 +31,19 @@ export function formatDuration(ms: number): string {
   return minutes > 0 ? `${minutes} 分 ${seconds % 60} 秒` : `${seconds} 秒`;
 }
 
+/** 表格里用的简短时长。 */
+export function formatSeconds(seconds: number): string {
+  if (seconds < 59.5) {
+    return `${Math.round(seconds)} 秒`;
+  }
+  return seconds < 3_570 ? `${Math.round(seconds / 60)} 分` : `${formatNumber(seconds / 3_600, 1)} 小时`;
+}
+
+export const formatChange = (value: number | null, digits = 0): string => {
+  const text = formatNumber(value === null ? null : Math.abs(value), digits);
+  return value === null || Number(value.toFixed(digits)) === 0 ? text : `${value > 0 ? "+" : "−"}${text}`;
+};
+
 export function formatNumber(value: number | null | undefined, digits = 0): string {
   return value === null || value === undefined
     ? "–"
@@ -60,6 +73,7 @@ const FRIENDLY_NAMES: Record<string, string> = {
   tiworker: "Windows 更新",
   trustedinstaller: "Windows 更新",
   vmmemwsl: "WSL（Linux 子系统）",
+  "microsoft edge webview2": "WebView2 网页组件",
   "memory compression": "Windows 内存压缩",
   "power shell": "PowerShell",
   windowsterminal: "Windows 终端",

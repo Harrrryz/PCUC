@@ -5,10 +5,12 @@ use crate::{db::column_exists, events::process_watcher::AppSample};
 
 use crate::session::models::{
     AppLaneCollection,
+    ForegroundActivity,
     RankingPanel,
     PersistedProcessSample,
     PersistedTelemetrySample,
     ReviewOverview,
+    ReviewTimeBounds,
     ReviewTimeRange,
     ReviewWindow,
     make_session_summary,
@@ -23,6 +25,7 @@ use crate::session::review::{
     build_app_lane_collection,
     build_ranking_panel,
     find_usage_increases,
+    summarize_session_activity,
     usage_sample_range,
     CPU_TEMPERATURE_KEYS,
     GPU_TEMPERATURE_KEY,
@@ -550,6 +553,22 @@ pub fn load_review_window(
     }
     Ok(Some(window))
 }
+
+/// 时间段的起止，以及期间的前台软件。
+pub fn load_session_activity(
+    conn: &Connection,
+    session_id: &str,
+    range: &ReviewTimeRange,
+) -> anyhow::Result<Option<(ReviewTimeBounds, Vec<ForegroundActivity>)>> {
+    let Some(session) = load_bounded_session(conn, session_id)? else {
+        return Ok(None);
+    };
+    let Some(timeline) = load_session_events(conn, session_id, range)? else {
+        return Ok(None);
+    };
+    Ok(Some(summarize_session_activity(&session, &timeline, range)))
+}
+
 pub fn load_app_lane_collection(
     conn: &Connection,
     session_id: &str,

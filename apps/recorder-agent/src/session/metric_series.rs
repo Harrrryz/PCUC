@@ -52,6 +52,10 @@ pub struct CompactSeries {
 }
 
 impl MetricSeriesSet {
+    pub fn timestamps(&self) -> &[String] {
+        &self.timestamps
+    }
+
     pub fn series(&self) -> &[CompactSeries] {
         &self.series
     }

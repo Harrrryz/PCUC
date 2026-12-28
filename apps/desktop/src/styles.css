@@ -703,3 +703,169 @@ dialog::backdrop {
   font-weight: 400;
   overflow-wrap: anywhere;
 }
+
+/* 录制分析 */
+.analysis {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.analysis-note {
+  grid-column: 1 / -1;
+  padding: 14px 20px;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.facts > div {
+  padding: 12px 20px;
+}
+
+.facts > div + div {
+  border-left: 1px solid var(--line);
+}
+
+.facts dd {
+  margin: 0;
+}
+
+.facts strong,
+.facts small {
+  display: block;
+}
+
+.facts strong {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  border-bottom: 1px solid var(--line);
+  background: var(--line);
+}
+
+.cards > * {
+  background: var(--surface);
+}
+
+@media (max-width: 1100px) {
+  .cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.card {
+  min-width: 0;
+  padding: 14px 20px 16px;
+}
+
+.card > p {
+  margin-bottom: 10px;
+}
+
+.card .spread {
+  min-height: 26px;
+}
+
+.card .legend {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin: 0;
+}
+
+.not-enough {
+  display: grid;
+  place-content: center;
+}
+
+.bands {
+  table-layout: fixed;
+  text-align: center;
+}
+
+.bands th,
+.bands td {
+  position: static;
+  padding: 1px;
+  border: 0;
+  text-align: center;
+}
+
+.bands th:first-child,
+.bands td:first-child {
+  width: 15%;
+  text-align: left;
+}
+
+.bands th:nth-child(2),
+.bands td:nth-child(2) {
+  width: 9%;
+}
+
+.bands td span {
+  display: block;
+  border-radius: 3px;
+  font-size: 11px;
+  line-height: 21px;
+}
+
+.bands .new-ccd td {
+  padding-top: 10px;
+}
+
+.limits {
+  display: grid;
+  gap: 22px;
+}
+
+.meter {
+  height: 12px;
+  margin-top: 6px;
+  border-radius: 4px;
+  background: var(--fill);
+  overflow: hidden;
+}
+
+.meter i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+}
+
+.meter .reached {
+  background: var(--danger);
+}
+
+.switches th,
+.switches td {
+  position: static;
+  padding: 5px 6px;
+}
+
+.switches td:first-child .text {
+  padding: 0;
+  text-align: left;
+}
+
+.switches .hint {
+  margin-top: 8px;
+}
+
+.switches .detail td {
+  background: var(--fill);
+  font-size: 12px;
+}
+
+.switches .others {
+  white-space: normal;
+}

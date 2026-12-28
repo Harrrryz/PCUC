@@ -2,12 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
-import { loadWindow, type MetricSummary } from "../api";
+import { listSessions, loadWindow, type MetricSummary } from "../api";
 import type { VisibleRange } from "../charts/Chart";
 import type { CoreMetric } from "../charts/data";
 import { LoadError, Message, Segmented } from "../components";
 import { formatDateTime, formatDuration, formatNumber, formatUnit } from "../format";
 import { Toolbar } from "../Shell";
+import { AnalysisView } from "./AnalysisView";
 import { TimelineView } from "./TimelineView";
 
 /** 切换录制时重新创建页面，避免沿用上一个录制的缩放。 */
@@ -17,9 +18,11 @@ export function ReviewPage() {
 }
 
 function Review({ sessionId }: { sessionId: string }) {
-  const [tab, setTab] = useState<"timeline" | "metrics">("timeline");
+  const [tab, setTab] = useState<"analysis" | "timeline" | "metrics">("analysis");
+  const [baseId, setBaseId] = useState("");
   const [zoom, setZoom] = useState<VisibleRange | null>(null);
   const [coreMetric, setCoreMetric] = useState<CoreMetric>("effective_clock");
+  const sessions = useQuery({ queryKey: ["sessions"], queryFn: listSessions });
   const full = useQuery({ queryKey: ["window", sessionId], queryFn: () => loadWindow(sessionId) });
 
   if (full.isPending) {
@@ -37,9 +40,22 @@ function Review({ sessionId }: { sessionId: string }) {
         title={formatDateTime(startMs)}
         detail={`${formatDuration(endMs - startMs)} · ${window.anomaly_spans.length} 次快速升温`}
       >
+        {tab === "analysis" && (
+          <select aria-label="对比" value={baseId} onChange={(event) => setBaseId(event.target.value)}>
+            <option value="">不对比</option>
+            {(sessions.data ?? [])
+              .filter((session) => session.session_id !== sessionId && session.probe_status !== "disabled")
+              .map((session) => (
+                <option key={session.session_id} value={session.session_id}>
+                  {formatDateTime(Date.parse(session.started_at_utc))}
+                </option>
+              ))}
+          </select>
+        )}
         <Segmented
           label="页面"
           options={[
+            { value: "analysis", label: "分析" },
             { value: "timeline", label: "时间轴" },
             { value: "metrics", label: "全部指标" },
           ]}
@@ -50,6 +66,7 @@ function Review({ sessionId }: { sessionId: string }) {
           分析核心
         </Link>
       </Toolbar>
+      {tab === "analysis" && <AnalysisView sessionId={sessionId} baseId={baseId} bounds={{ startMs, endMs }} />}
       {tab === "timeline" && (
         <TimelineView
           sessionId={sessionId}

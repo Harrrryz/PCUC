@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { loadWindow, toRange, useLiveStatus, type LiveStatus } from "../api";
@@ -19,6 +19,30 @@ const SPANS = [
   { value: "120", label: "2 小时", ms: 120 * MINUTE, refreshMs: 15_000 },
   { value: "1440", label: "24 小时", ms: 1440 * MINUTE, refreshMs: 60_000 },
 ];
+
+/** 这么久没有操作就不再连续滚动，并放慢刷新，避免窗口一直开着时白白占用 CPU。 */
+const IDLE_AFTER_MS = 2 * MINUTE;
+const IDLE_REFRESH_MS = 15_000;
+
+function useIsIdle(): boolean {
+  const [isIdle, setIsIdle] = useState(false);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const wake = () => {
+      clearTimeout(timer);
+      setIsIdle(false);
+      timer = setTimeout(() => setIsIdle(true), IDLE_AFTER_MS);
+    };
+    const events = ["pointermove", "pointerdown", "keydown", "wheel", "focus"];
+    events.forEach((event) => globalThis.addEventListener(event, wake));
+    wake();
+    return () => {
+      clearTimeout(timer);
+      events.forEach((event) => globalThis.removeEventListener(event, wake));
+    };
+  }, []);
+  return isIdle;
+}
 
 const chartMetrics = (coreMetric: CoreMetric) =>
   [
@@ -65,6 +89,8 @@ function LiveView({ status }: { status: LiveStatus }) {
   const [isHovering, setIsHovering] = useState(false);
   const [coreMetric, setCoreMetric] = useState<CoreMetric>("effective_clock");
   const span = SPANS.find((item) => item.value === spanValue)!;
+  const isIdle = useIsIdle();
+  const refreshMs = isIdle ? Math.max(span.refreshMs, IDLE_REFRESH_MS) : span.refreshMs;
   const isFollowing = status.is_running && !status.is_paused && anchorMs === null && zoom === null;
   const latestMs = () => (status.is_running && !status.is_paused ? Date.now() : Date.parse(status.end_at_utc ?? ""));
   const metrics = chartMetrics(coreMetric);
@@ -75,7 +101,7 @@ function LiveView({ status }: { status: LiveStatus }) {
       const endMs = anchorMs ?? (latestMs() || Date.now());
       return loadWindow(LIVE_SESSION, toRange({ startMs: endMs - span.ms, endMs }), metrics);
     },
-    refetchInterval: isFollowing && !isHovering ? span.refreshMs : false,
+    refetchInterval: isFollowing && !isHovering ? refreshMs : false,
     placeholderData: keepPreviousData,
   });
 
@@ -126,7 +152,7 @@ function LiveView({ status }: { status: LiveStatus }) {
           full={window.data}
           metrics={metrics}
           isLive
-          follow={isFollowing ? { refreshMs: span.refreshMs, isPaused: isHovering } : undefined}
+          follow={isFollowing && !isIdle ? { refreshMs, isPaused: isHovering } : undefined}
           onHover={(hovering) => {
             setIsHovering(hovering);
             if (!hovering && isFollowing) {

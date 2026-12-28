@@ -806,6 +806,16 @@ fn visible_focus_indexes(events: &[EventRecord]) -> Vec<usize> {
     visible.into_iter().map(|(index, _)| index).collect()
 }
 
+pub fn summarize_session_activity(
+    session: &SessionSummary,
+    timeline: &SessionTimeline,
+    requested_range: &ReviewTimeRange,
+) -> (ReviewTimeBounds, Vec<ForegroundActivity>) {
+    let bounds = resolve_range(session, timeline, requested_range);
+    let activity = build_foreground_activity(&timeline.events, &bounds);
+    (bounds, activity)
+}
+
 /// 按软件和标题列出前台活动，停留不足 1 秒的不计入。
 fn build_foreground_activity(
     events: &[EventRecord],
@@ -1792,7 +1802,7 @@ fn distance_ms(left_utc: &str, right_utc: &str) -> i64 {
     (timestamp_ms(left_utc) - timestamp_ms(right_utc)).abs()
 }
 
-fn timestamp_ms(value: &str) -> i64 {
+pub fn timestamp_ms(value: &str) -> i64 {
     chrono::DateTime::parse_from_rfc3339(value)
         .map(|value| value.timestamp_millis())
         .unwrap_or_default()

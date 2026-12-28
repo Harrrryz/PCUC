@@ -47,9 +47,17 @@ export const PALETTES = {
 } satisfies Record<ThemeMode, unknown>;
 
 export type Palette = (typeof PALETTES)[ThemeMode];
-export type AppColor = Palette["apps"][number];
 
 const channels = (hex: string) => [1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16));
+
+/** 在底色上更容易看清的文字颜色。 */
+export function readableInk(hex: string): string {
+  const [red, green, blue] = channels(hex).map((value) => {
+    const share = value / 255;
+    return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.18 ? "#0b0b0b" : "#ffffff";
+}
 
 export function rampColor(ramp: string[], ratio: number): string {
   const position = Math.min(1, Math.max(0, ratio)) * (ramp.length - 1);
