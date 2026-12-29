@@ -42,4 +42,3 @@ finally {
 }
 
 Write-Host "已生成：$releaseDir"
-Write-Host "目标电脑仍需安装 AMD Ryzen Master Monitoring SDK 和 PawnIO 驱动，并以管理员身份运行。"

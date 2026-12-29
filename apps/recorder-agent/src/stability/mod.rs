@@ -4,7 +4,7 @@
 //! 普通权限的工作进程里（见 `launcher`），录制器只接收它报告的进度。
 
 pub mod corecycler;
-mod launcher;
+pub mod launcher;
 pub mod manager;
 pub mod storage;
 pub mod tools;

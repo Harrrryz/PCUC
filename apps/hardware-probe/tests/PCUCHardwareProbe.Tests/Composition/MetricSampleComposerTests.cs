@@ -38,6 +38,28 @@ public class MetricSampleComposerTests
     }
 
     [Fact]
+    public void Derives_core_activity_when_the_sdk_does_not_provide_it()
+    {
+        const string cpu = "AMD Ryzen 9 9900X";
+        SensorReading[] readings =
+        [
+            new("Cpu", cpu, "Clock", "Core #1", 5000),
+            new("Cpu", cpu, "Clock", "Core #1 (Effective)", 2450),
+            new("Cpu", cpu, "Load", "CPU Core #1", 100),
+            new("Cpu", cpu, "Load", "CPU Core #2", 0),
+        ];
+
+        // 两个线程平均是 2450，只有一个线程忙，所以这个核心其实跑在 4900。
+        var derived = new MetricSampleComposer([]).Compose(readings);
+        Assert.Equal(100, Assert.Single(derived, sample => sample.Key.EndsWith("c0_residency")).Value);
+        Assert.Equal(4900, Assert.Single(derived, sample => sample.Key.EndsWith("effective_clock")).Value);
+
+        var official = new StubPowerMetricProvider(new MetricSample("cpu.core.0.c0_residency", 79, "Percent"));
+        var samples = new MetricSampleComposer([official]).Compose(readings);
+        Assert.Equal(79, Assert.Single(samples, sample => sample.Key.EndsWith("c0_residency")).Value);
+    }
+
+    [Fact]
     public void Promotes_gpu_package_power_to_stable_metric_key()
     {
         var composer = new MetricSampleComposer([new LibreHardwareMonitorPowerMetricProvider()]);
@@ -237,7 +259,7 @@ public class MetricSampleComposerTests
             new SensorReading("Cpu", cpu, "Load", "CPU Core #1", 10),
             new SensorReading("Cpu", cpu, "Load", "CPU Core #2", 20),
             new SensorReading("Cpu", cpu, "Load", "CPU Core #3", 30),
-            new SensorReading("Cpu", cpu, "Load", "CPU Core #4", 40),
+            new SensorReading("Cpu", cpu, "Load", "CPU Core #4", 30),
         ]);
 
         var values = samples.ToDictionary(sample => sample.Key, sample => sample.Value);

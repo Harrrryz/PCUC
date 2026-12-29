@@ -34,7 +34,7 @@ fn start_directly() -> anyhow::Result<Worker> {
 }
 
 #[cfg(not(windows))]
-fn is_elevated() -> bool {
+pub fn is_elevated() -> bool {
     false
 }
 
@@ -44,7 +44,9 @@ fn start_as_desktop_user() -> anyhow::Result<Worker> {
 }
 
 #[cfg(windows)]
-use windows_impl::{is_elevated, start_as_desktop_user};
+pub use windows_impl::is_elevated;
+#[cfg(windows)]
+use windows_impl::start_as_desktop_user;
 
 #[cfg(windows)]
 mod windows_impl {

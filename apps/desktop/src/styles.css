@@ -170,6 +170,10 @@ code {
   color: var(--danger);
 }
 
+.ok {
+  color: var(--ok);
+}
+
 .hint {
   font-size: 11px;
 }
@@ -663,6 +667,10 @@ summary {
   max-width: 560px;
   padding: 14px 0;
   border-bottom: 1px solid var(--line);
+}
+
+.setting + p {
+  margin-top: 16px;
 }
 
 .setting-group {

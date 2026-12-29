@@ -134,7 +134,10 @@ Environment assumptions:
 
 The recorder always writes a rolling 24-hour buffer (at most 2 GB). Recordings are separate copies made from it, so the cleanup never touches them.
 
-- `scripts/windows/install-autostart.ps1` installs a standalone build to `Program Files\PCUC` and runs it at logon with administrator rights. It also adds `PCUC` shortcuts to the desktop and the Start menu. `-Uninstall` removes it and keeps the data.
+- `scripts/windows/build-installer.ps1` creates `PCUC_<version>_x64-setup.exe`, which needs no developer tools on the target PC. It installs to `Program Files\PCUC`, installs the PawnIO driver when it is missing, and runs the recorder at logon with administrator rights. Recordings are kept in `%LOCALAPPDATA%\PCUC\pcuc.sqlite`, also after uninstalling.
+- `scripts/windows/install-autostart.ps1` builds the installer and installs it on this PC.
+- The installer is not signed, so Windows warns about an unknown publisher. The signed-in user must be an administrator.
+- The AMD Ryzen Master Monitoring SDK is optional and not included. Without it there are no power limits and no per-core temperatures.
 - The installed recorder serves the interface at `http://127.0.0.1:18787`.
 - `GET /live`: state and size of the buffer
 - `POST /live/recording/start`, `POST /live/recording/stop`: record from now on

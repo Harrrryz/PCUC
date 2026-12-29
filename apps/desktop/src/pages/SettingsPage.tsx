@@ -1,3 +1,5 @@
+import { Link } from "react-router-dom";
+
 import { useLiveStatus } from "../api";
 import { Segmented } from "../components";
 import { formatBytes } from "../format";
@@ -34,6 +36,10 @@ export function SettingsPage() {
           <b>约 {formatBytes(live.data.used_bytes)}</b>
         </div>
       )}
+      <div className="setting spread">
+        <span>硬件数据</span>
+        <Link to="/setup">检查能不能读到</Link>
+      </div>
         <h2 className="setting-group">AI</h2>
         <AiSettingsSection />
         <h2 className="setting-group">测试工具</h2>

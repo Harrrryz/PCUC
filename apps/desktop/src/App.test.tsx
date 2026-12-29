@@ -70,7 +70,7 @@ function stubRecorder(overrides: Record<string, unknown> = {}) {
     }
     if (
       ["/live/recording/start", "/live/pause", "/live/resume"].includes(pathname) ||
-      (pathname.startsWith("/stability/") && init?.method)
+      (/^\/(stability|setup)\//.test(pathname) && init?.method)
     ) {
       return new Response(null, { status: 204 });
     }
@@ -138,6 +138,19 @@ describe("App", () => {
     await waitFor(() => expect(deleted()).toEqual(["/sessions/s1", "/sessions/s2"]));
   });
 
+  it("checks the hardware first and offers the missing driver", async () => {
+    localStorage.clear();
+    const setup = { cpu_name: "Ryzen 9", is_amd: true, is_elevated: true, has_pawnio: false, can_install_pawnio: true };
+    const fetchMock = stubRecorder({ "/setup": setup, "/sessions/live/review-window": { ...reviewWindow, metric_series: [] } });
+    renderApp();
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "安装驱动" }))[0]);
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/setup/driver"))).toBe(true));
+    expect(screen.getByRole("button", { name: "去 AMD 官网下载" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "开始使用" }));
+    expect(await screen.findByRole("heading", { name: "实时" })).toBeInTheDocument();
+  });
+
   it("records from the live page and links to the saved recording", async () => {
     const posted = (fetchMock: ReturnType<typeof stubRecorder>) =>
       fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => new URL(url).pathname);
@@ -180,7 +193,7 @@ describe("App", () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
     renderApp();
 
-    expect(await screen.findByText(/start-phase2-recorder/)).toBeInTheDocument();
+    expect(await screen.findByText(/录制器没有在运行/)).toBeInTheDocument();
   });
 
   it("shows one rise at a time and explains it in a dialog", async () => {

@@ -19,6 +19,8 @@ HTMLDialogElement.prototype.close = function () {
 
 beforeEach(() => {
   localStorage.clear();
+  // 大部分测试不关心第一次打开时的检查。
+  localStorage.setItem("pcuc-setup-seen", "1");
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
     addEventListener: () => {},

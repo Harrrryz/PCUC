@@ -1,0 +1,22 @@
+{
+  "mainBinaryName": "PCUC",
+  "bundle": {
+    "publisher": "PCUC",
+    "licenseFile": "../../../installer/notice.txt",
+    "resources": {
+      "../../../target/pcuc-release/recorder-agent.exe": "recorder-agent.exe",
+      "../../../target/pcuc-release/hardware-probe/": "hardware-probe/",
+      "../../../target/pcuc-release/web/": "web/",
+      "../../../target/pcuc-release/drivers/": "drivers/",
+      "../../../installer/setup.ps1": "setup.ps1"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "languages": ["SimpChinese"],
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "../../../installer/hooks.nsh"
+      }
+    }
+  }
+}

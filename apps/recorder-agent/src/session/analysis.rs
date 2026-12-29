@@ -6,13 +6,13 @@ use serde::{Deserialize, Serialize};
 use crate::session::{
     metric_series::{load_metric_series, MetricFilter, MetricSeriesSet},
     models::{ForegroundActivity, PersistedProcessSample, ReviewTimeRange},
+    readings::CPU_POWER_KEYS,
     review::{timestamp_ms, CPU_TEMPERATURE_KEYS},
     storage::{load_process_samples, load_session_activity},
     tuning::{parse_core_key, LimitKind, BOARD_VCORE_KEY, CLOCK_LIMIT_KEY, LIMIT_KEYS, LIMIT_REACHED_RATIO},
     tuning_storage::{load_cpu_cores, load_hardware_errors, load_tuning_profile},
 };
 
-const POWER_KEY: &str = "cpu.ppt.power";
 const BUSY_PERCENT: f64 = 50.0;
 const LOADED_PERCENT: f64 = 80.0;
 const IDLE_PERCENT: f64 = 30.0;
@@ -122,6 +122,7 @@ pub fn load_recording_analysis(
         .iter()
         .flat_map(|(_, value_key, limit_key)| [*value_key, *limit_key])
         .chain(CPU_TEMPERATURE_KEYS)
+        .chain(CPU_POWER_KEYS)
         .chain([BOARD_VCORE_KEY, CLOCK_LIMIT_KEY, "cpu.core.*.clock", "cpu.core.*.c0_residency"])
         .collect::<Vec<_>>()
         .join(",");
@@ -239,13 +240,12 @@ impl Samples {
                     .map(|(_, clock)| clock)
             })
             .collect();
-        let temperature_key = CPU_TEMPERATURE_KEYS
-            .into_iter()
-            .find(|key| metrics.find(key).is_some())
-            .unwrap_or(CPU_TEMPERATURE_KEYS[0]);
+        let align_first = |keys: &[&str]| {
+            align(metrics, keys.iter().find(|key| metrics.find(key).is_some()).unwrap_or(&keys[0]))
+        };
         Self {
-            power: align(metrics, POWER_KEY),
-            temperature: align(metrics, temperature_key),
+            power: align_first(&CPU_POWER_KEYS),
+            temperature: align_first(&CPU_TEMPERATURE_KEYS),
             times_ms,
             seconds,
             cores,

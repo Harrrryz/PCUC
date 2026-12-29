@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use pcuc_contracts::ProbeEnvelope;
 use tokio::{
-    sync::{mpsc, watch},
+    sync::{mpsc, watch, Notify},
     task::JoinHandle,
     time::{sleep, Instant},
 };
@@ -15,6 +15,13 @@ use crate::{
 const INITIAL_RESTART_DELAY: Duration = Duration::from_secs(1);
 const MAX_RESTART_DELAY: Duration = Duration::from_secs(30);
 const STABLE_RUN_DURATION: Duration = Duration::from_secs(60);
+
+static RESTART_REQUESTED: Notify = Notify::const_new();
+
+/// 新装的驱动要重新启动探针才能用上。
+pub fn restart_probe() {
+    RESTART_REQUESTED.notify_waiters();
+}
 
 pub enum ProbeTaskEvent {
     Envelope(ProbeEnvelope),
@@ -112,6 +119,7 @@ async fn run_probe_once(
             ProbeRunOutcome::Exited
         }
         _ = shutdown_rx.changed() => ProbeRunOutcome::Shutdown,
+        _ = RESTART_REQUESTED.notified() => ProbeRunOutcome::Exited,
     };
 
     // 输出流结束不代表进程已退出，统一终止，避免无限等待。

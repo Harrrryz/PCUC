@@ -287,6 +287,14 @@ export type ChatEvent =
   | { type: "done"; messages: ChatMessage[] }
   | { type: "error"; message: string };
 
+export interface SetupStatus {
+  cpu_name: string;
+  is_amd: boolean;
+  is_elevated: boolean;
+  has_pawnio: boolean;
+  can_install_pawnio: boolean;
+}
+
 export interface RecorderStatus {
   runtime: { cpu_name: string };
 }
@@ -344,6 +352,10 @@ export async function streamChat(messages: ChatMessage[], signal: AbortSignal, o
   }
 }
 
+export const loadSetup = () => request<SetupStatus>("/setup");
+export const installDriver = () => post<void>("/setup/driver");
+export const openSdkPage = () => post<void>("/setup/sdk-page");
+export const recheckHardware = () => post<void>("/setup/recheck");
 export const loadLiveStatus = () => request<LiveStatus>("/live");
 export const useLiveStatus = () =>
   useQuery({ queryKey: ["live"], queryFn: loadLiveStatus, refetchInterval: 2_000 });

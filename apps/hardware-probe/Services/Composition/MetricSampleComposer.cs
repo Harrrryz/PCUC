@@ -79,9 +79,42 @@ public sealed class MetricSampleComposer(IEnumerable<IPowerMetricProvider>? powe
             }
         }
 
+        AddMissingCoreActivity(samples, emittedMetricKeys);
         return samples;
     }
 
+    /// <summary>
+    /// 没有装 Ryzen Master SDK 时读不到核心活跃占比，用同一核心里最忙的线程的占用代替。
+    /// 这时有效频率是各线程的平均值，只有一个线程忙会少一半，也换算成最忙的线程的频率。
+    /// </summary>
+    private static void AddMissingCoreActivity(List<MetricSample> samples, HashSet<string> emittedMetricKeys)
+    {
+        const string threadMarker = ".thread.";
+        var cores = samples
+            .Where(sample => sample.Key.StartsWith("cpu.core.", StringComparison.Ordinal) && sample.Key.Contains(threadMarker))
+            .GroupBy(sample => sample.Key[..sample.Key.IndexOf(threadMarker, StringComparison.Ordinal)], sample => sample.Value)
+            .ToList();
+        foreach (var threadLoads in cores)
+        {
+            var activityKey = $"{threadLoads.Key}.c0_residency";
+            if (!emittedMetricKeys.Add(activityKey))
+            {
+                continue;
+            }
+
+            var busiest = Math.Clamp(threadLoads.Max(), 0, 100);
+            samples.Add(new MetricSample(activityKey, busiest, "Percent", MetricQualityFlags.Valid));
+
+            var effectiveIndex = samples.FindIndex(sample => sample.Key == $"{threadLoads.Key}.effective_clock");
+            var clock = samples.Find(sample => sample.Key == $"{threadLoads.Key}.clock");
+            if (effectiveIndex >= 0 && clock is not null && busiest > 0)
+            {
+                var effective = samples[effectiveIndex];
+                var corrected = Math.Min(effective.Value * busiest / threadLoads.Average(), clock.Value);
+                samples[effectiveIndex] = effective with { Value = corrected };
+            }
+        }
+    }
     /// <summary>
     /// 同一批次内重名的指标，第一个保持原名，之后依次加上 #2、#3。
     /// </summary>

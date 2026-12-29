@@ -42,9 +42,7 @@ export function LoadError({ error, retry }: { error: Error; retry: () => void })
   return (
     <Message title={isOffline ? "连不上录制器" : "读取失败"}>
       {isOffline ? (
-        <p>
-          请先运行 <code>.\scripts\windows\start-phase2-recorder.ps1 -Serve</code>
-        </p>
+        <p>录制器没有在运行。请重新启动电脑；还是不行就重新安装 PCUC。</p>
       ) : (
         <p>{error.message}</p>
       )}
