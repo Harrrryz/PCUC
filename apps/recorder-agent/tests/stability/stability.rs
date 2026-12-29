@@ -20,7 +20,7 @@ use recorder_agent::{
         storage::{
             apply_event, create_test, finish_test, load_results, load_unfinished_test, recover_test, CoreOutcome,
         },
-        tools::resolve_tool,
+        tools::{find_tool, resolve_tool, user_folders},
         worker::parse_score,
         TestPlan, Tool, WorkerEvent,
     },
@@ -210,6 +210,15 @@ fn finds_corecycler_in_a_folder_only_when_complete() {
     // 没有版本信息的同名文件不是 R23。
     fs::write(directory.path().join("Cinebench.exe"), "").unwrap();
     assert_eq!(resolve_tool(Tool::Cinebench, directory.path()), None);
+}
+
+#[cfg(windows)]
+#[test]
+fn asks_windows_where_the_user_folders_are() {
+    let folders = user_folders();
+    println!("{folders:?} {:?}", Tool::ALL.map(|tool| find_tool(tool, None)));
+    assert_eq!(folders.len(), 3);
+    assert!(folders.iter().all(|folder| folder.is_absolute()));
 }
 
 #[test]

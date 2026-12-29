@@ -46,10 +46,9 @@ pub fn find_tool(tool: Tool, saved: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = saved.filter(|path| tool.is_usable(path)) {
         return Some(path.to_path_buf());
     }
-    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
     tools_directory()
         .into_iter()
-        .chain(home.iter().flat_map(|home| ["Desktop", "Downloads", "Documents"].map(|name| home.join(name))))
+        .chain(user_folders())
         .find_map(|directory| search(tool, &directory, SEARCH_DEPTH))
 }
 
@@ -76,6 +75,33 @@ fn search(tool: Tool, directory: &Path, depth: usize) -> Option<PathBuf> {
         // 不跟随链接，避免绕圈。
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .find_map(|entry| search(tool, &entry.path(), depth - 1))
+}
+
+/// 桌面、下载和文档的真实位置；它们可能被 OneDrive 或用户移到别处。
+#[cfg(windows)]
+pub fn user_folders() -> Vec<PathBuf> {
+    use windows::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::Shell::{FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, SHGetKnownFolderPath, KF_FLAG_DEFAULT},
+    };
+
+    [FOLDERID_Desktop, FOLDERID_Downloads, FOLDERID_Documents]
+        .iter()
+        .filter_map(|folder| {
+            // SAFETY: 返回的字符串由系统分配，复制后按要求释放。
+            unsafe {
+                let path = SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, None).ok()?;
+                let copied = path.to_string();
+                CoTaskMemFree(Some(path.0.cast()));
+                Some(PathBuf::from(copied.ok()?))
+            }
+        })
+        .collect()
+}
+
+#[cfg(not(windows))]
+pub fn user_folders() -> Vec<PathBuf> {
+    Vec::new()
 }
 
 #[cfg(windows)]
