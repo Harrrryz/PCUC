@@ -131,5 +131,5 @@ fn works_with_the_readings_of_another_computer() {
     request.fan_name = Some("fan_#2".into());
     assert_eq!(simulate(&request).unwrap().fan_name, "fan_#2");
     request.fan_name = Some("fan_#1".into());
-    assert!(simulate(&request).unwrap_err().contains("没有百分比"));
+    assert!(simulate(&request).unwrap_err().contains("not a percentage"));
 }

@@ -9,6 +9,7 @@ use rusqlite::{
 };
 use serde_json::{json, Value};
 
+use crate::support::language::tr;
 use crate::db::open_existing_database;
 
 const MAX_ROWS: usize = 200;
@@ -105,9 +106,9 @@ pub fn query_database(db_path: &Path, sql: &str) -> anyhow::Result<Value> {
 
     let explain = |error: rusqlite::Error| match error.sqlite_error_code() {
         Some(rusqlite::ErrorCode::OperationInterrupted) => {
-            anyhow::anyhow!("查询超过 10 秒，已停止。请限定 session_id 和时间，或先汇总")
+            anyhow::anyhow!(tr("Stopped: the query took over 10 seconds. Limit session_id and the time range, or aggregate first.", "查询超过 10 秒，已停止。请限定 session_id 和时间，或先汇总"))
         }
-        Some(rusqlite::ErrorCode::AuthorizationForStatementDenied) => anyhow::anyhow!("只能用 SELECT 查询，且不能读取这张表"),
+        Some(rusqlite::ErrorCode::AuthorizationForStatementDenied) => anyhow::anyhow!(tr("Only SELECT is allowed, and this table can't be read", "只能用 SELECT 查询，且不能读取这张表")),
         _ => error.into(),
     };
     let mut statement = conn.prepare(sql).map_err(explain)?;

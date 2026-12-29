@@ -52,7 +52,7 @@ $status = $statusJson | ConvertFrom-Json
 $sessions = $sessionsJson | ConvertFrom-Json
 
 if (-not $sessions -or $sessions.Count -eq 0) {
-    throw "Recorder 当前没有任何 session，无法导出验收证据。"
+    throw "The recorder has no sessions, so no evidence can be exported."
 }
 
 if ([string]::IsNullOrWhiteSpace($SessionId)) {
@@ -62,7 +62,7 @@ if ([string]::IsNullOrWhiteSpace($SessionId)) {
 else {
     $selected = $sessions | Where-Object { $_.session_id -eq $SessionId } | Select-Object -First 1
     if (-not $selected) {
-        throw "未找到 session_id=$SessionId"
+        throw "Not found: session_id=$SessionId"
     }
 }
 
@@ -98,23 +98,23 @@ $summaryPath = Join-Path $outputDir "summary.txt"
 $summary | Set-Content -LiteralPath $summaryPath -Encoding UTF8
 
 if (-not $status.runtime.host_is_windows) {
-    Write-Warning "当前 host_is_windows=false，这次结果不能作为 Windows 原生 host 验收证据。"
+    Write-Warning "host_is_windows=false: this result is not evidence for a native Windows host."
 }
 
 if ($status.runtime.capture_mode -ne "windows-host") {
-    Write-Warning "当前 capture_mode=$($status.runtime.capture_mode)，不是期望的 windows-host。"
+    Write-Warning "capture_mode=$($status.runtime.capture_mode), expected windows-host."
 }
 
 if ($status.runtime.foreground_window_support -ne "native") {
-    Write-Warning "当前 foreground_window_support=$($status.runtime.foreground_window_support)，foreground identity 可能仍然退化。"
+    Write-Warning "foreground_window_support=$($status.runtime.foreground_window_support): foreground identity may be degraded."
 }
 
-Write-Host "Phase 2 验收证据已导出："
+Write-Host "Phase 2 evidence exported:"
 Write-Host "SessionId : $SessionId"
 Write-Host "OutputDir : $outputDir"
 Write-Host ""
-Write-Host "关键摘要："
+Write-Host "Summary:"
 Get-Content -LiteralPath $summaryPath | ForEach-Object { Write-Host "  $_" }
 Write-Host ""
-Write-Host "文件："
+Write-Host "Files:"
 $written + $summaryPath | ForEach-Object { Write-Host "  $_" }

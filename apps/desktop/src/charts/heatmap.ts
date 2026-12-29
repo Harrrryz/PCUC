@@ -5,12 +5,13 @@ import { formatClock, formatNumber } from "../format";
 import type { CoreGrid, CoreMetric } from "./data";
 import { rampColor, type Palette } from "./palette";
 import { PLOT_LEFT, PLOT_RIGHT } from "./timeline";
+import { tr } from "../language";
 
 export const CORE_METRICS: Record<CoreMetric, { label: string; unit: string; digits: number; fromZero: boolean }> = {
-  effective_clock: { label: "频率", unit: "MHz", digits: 0, fromZero: true },
-  temp: { label: "温度", unit: "°C", digits: 1, fromZero: false },
-  power: { label: "功耗", unit: "W", digits: 1, fromZero: true },
-  c0_residency: { label: "活跃占比", unit: "%", digits: 0, fromZero: true },
+  effective_clock: { label: tr("Clock", "频率"), unit: "MHz", digits: 0, fromZero: true },
+  temp: { label: tr("Temperature", "温度"), unit: "°C", digits: 1, fromZero: false },
+  power: { label: tr("Power", "功耗"), unit: "W", digits: 1, fromZero: true },
+  c0_residency: { label: tr("Active time", "活跃占比"), unit: "%", digits: 0, fromZero: true },
 };
 
 const ROW_HEIGHT = 12;
@@ -86,7 +87,7 @@ export function buildHeatmap(
           const [bin, , reading, core] = value;
           const ccd = ccdByCore.get(core) ?? null;
           const isAsleep = metric === "effective_clock" && reading < 50;
-          return `<div class="tip"><strong>${formatClock(grid.startMs + bin * grid.binMs)}</strong><div class="tip-row">${ccd === null ? "" : `CCD${ccd} `}核心 ${core} ${label}<b>${formatNumber(reading, digits)} ${unit}${isAsleep ? "（休眠）" : ""}</b></div></div>`;
+          return `<div class="tip"><strong>${formatClock(grid.startMs + bin * grid.binMs)}</strong><div class="tip-row">${ccd === null ? "" : `CCD${ccd} `}${tr("Core", "核心")} ${core} ${label}<b>${formatNumber(reading, digits)} ${unit}${isAsleep ? tr(" (asleep)", "（休眠）") : ""}</b></div></div>`;
         },
       },
       series: [{ type: "custom", renderItem: drawCell, encode: { x: 0, y: 1 }, data: cells }],

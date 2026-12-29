@@ -1,19 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigate, useNavigate } from "react-router-dom";
 
-import {
-  installDriver,
-  loadSetup,
-  loadWindow,
-  openSdkPage,
-  recheckHardware,
-  toRange,
-  useLiveStatus,
-} from "../api";
+import { installDriver, loadSetup, loadWindow, openSdkPage, recheckHardware, toRange, useLiveStatus } from "../api";
 import { LoadError, Message } from "../components";
 import { describeSetup, SETUP_METRICS, type Fix, type SetupItem } from "../setup";
 import { Toolbar } from "../Shell";
 import { LivePage } from "./LivePage";
+import { tr } from "../language";
 
 const SEEN_KEY = "pcuc-setup-seen";
 const RECENT_MS = 10_000;
@@ -43,7 +36,7 @@ export function SetupPage() {
     return <LoadError error={(setup.error ?? readings.error)!} retry={() => void queryClient.invalidateQueries()} />;
   }
   if (!setup.data || !readings.data) {
-    return <Message title="正在检查…" />;
+    return <Message title={tr("Checking…", "正在检查…")} />;
   }
   const items = describeSetup(setup.data, readings.data);
   const start = () => {
@@ -52,14 +45,28 @@ export function SetupPage() {
   };
   return (
     <section className="page">
-      <Toolbar title="检查" detail={setup.data.cpu_name}>
+      <Toolbar title={tr("Check", "检查")} detail={setup.data.cpu_name}>
         <button type="button" disabled={action.isPending} onClick={() => action.mutate(recheckHardware)}>
-          重新检查
+          {tr("Check again", "重新检查")}
         </button>
       </Toolbar>
       <div className="page-body">
-        {isPaused && <p className="danger">记录已暂停，点左下角“继续记录”后才能检查。</p>}
-        {!setup.data.is_elevated && <p className="danger">录制器没有以管理员身份运行，读不到完整数据。请重新安装 PCUC。</p>}
+        {isPaused && (
+          <p className="danger">
+            {tr(
+              "Logging is paused. Click “Resume logging” at the bottom left to check.",
+              "记录已暂停，点左下角“继续记录”后才能检查。",
+            )}
+          </p>
+        )}
+        {!setup.data.is_elevated && (
+          <p className="danger">
+            {tr(
+              "The recorder is not running as administrator, so some data can't be read. Please reinstall PCUC.",
+              "录制器没有以管理员身份运行，读不到完整数据。请重新安装 PCUC。",
+            )}
+          </p>
+        )}
         {items.map((item) => (
           <SetupRow
             key={item.name}
@@ -71,7 +78,7 @@ export function SetupPage() {
         {action.isError && <p className="danger">{action.error.message}</p>}
         <p>
           <button type="button" className="primary" onClick={start}>
-            开始使用
+            {tr("Get started", "开始使用")}
           </button>
         </p>
       </div>
@@ -79,7 +86,10 @@ export function SetupPage() {
   );
 }
 
-const FIX_LABELS: Record<Fix, string> = { driver: "安装驱动", sdk: "去 AMD 官网下载" };
+const FIX_LABELS: Record<Fix, string> = {
+  driver: tr("Install driver", "安装驱动"),
+  sdk: tr("Download from AMD", "去 AMD 官网下载"),
+};
 
 function SetupRow({ item, isBusy, fix }: { item: SetupItem; isBusy: boolean; fix: (fix: Fix) => void }) {
   const isOptional = item.fix === "sdk";

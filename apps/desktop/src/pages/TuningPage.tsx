@@ -21,8 +21,16 @@ import { LoadError, Message } from "../components";
 import { formatDateTime, formatNumber, formatShortDate } from "../format";
 import { Toolbar } from "../Shell";
 import { describeLastTest, describeResult, summarizeFailures } from "../stability";
-import { buildAiReport, describeChange, describeCore, describeLimits, describeOffsetSource, summarize } from "../tuning";
+import {
+  buildAiReport,
+  describeChange,
+  describeCore,
+  describeLimits,
+  describeOffsetSource,
+  summarize,
+} from "../tuning";
 import { TestDialog, TestProgress } from "./StabilityTest";
+import { tr } from "../language";
 
 const LIVE = "live";
 const LIVE_HOURS = 24;
@@ -91,24 +99,24 @@ export function TuningPage() {
 
   return (
     <section className="page">
-      <Toolbar title="调校">
+      <Toolbar title={tr("Tuning", "调校")}>
         <select
-          aria-label="分析的数据"
+          aria-label={tr("Data to analyze", "分析的数据")}
           value={sessionId}
           onChange={(event) => {
             setBaseId("");
             setParams(event.target.value === LIVE ? {} : { session: event.target.value });
           }}
         >
-          <option value={LIVE}>最近 {LIVE_HOURS} 小时</option>
+          <option value={LIVE}>{tr(`Last ${LIVE_HOURS} hours`, `最近 ${LIVE_HOURS} 小时`)}</option>
           {options("")}
         </select>
-        <select aria-label="对比" value={baseId} onChange={(event) => setBaseId(event.target.value)}>
-          <option value="">不对比</option>
+        <select aria-label={tr("Compare", "对比")} value={baseId} onChange={(event) => setBaseId(event.target.value)}>
+          <option value="">{tr("No comparison", "不对比")}</option>
           {options(sessionId)}
         </select>
         <button type="button" disabled={analysis.isFetching} onClick={() => analysis.refetch()}>
-          {analysis.isFetching ? "正在分析…" : "重新分析"}
+          {analysis.isFetching ? tr("Analyzing…", "正在分析…") : tr("Analyze again", "重新分析")}
         </button>
         {analysis.data && hasCores && (
           // 数据变化后重新显示“复制给 AI”。
@@ -121,13 +129,18 @@ export function TuningPage() {
         )}
       </Toolbar>
       {analysis.isPending ? (
-        <Message title="正在分析…" />
+        <Message title={tr("Analyzing…", "正在分析…")} />
       ) : analysis.isError ? (
         <LoadError error={analysis.error} retry={() => analysis.refetch()} />
       ) : !hasCores ? (
-        <Message title="没有核心数据">
+        <Message title={tr("No core data", "没有核心数据")}>
           <p className="muted">
-            {sessionId === LIVE ? "需要先记录一段时间，才能分析。" : "这次录制没有记录每个核心的数据，请选别的录制。"}
+            {sessionId === LIVE
+              ? tr("Log for a while first, then analyze.", "需要先记录一段时间，才能分析。")
+              : tr(
+                  "This recording has no per-core data. Please choose another one.",
+                  "这次录制没有记录每个核心的数据，请选别的录制。",
+                )}
           </p>
         </Message>
       ) : (
@@ -135,10 +148,17 @@ export function TuningPage() {
           {tests?.active?.kind === "test" && <TestProgress active={tests.active} />}
           <Conclusion report={report} tests={tests} />
           {sessionId === LIVE && live.data?.is_paused && (
-            <p className="change">现在暂停了记录，测试前先点左下角的“继续记录”。</p>
+            <p className="change">
+              {tr(
+                "Logging is paused. Click “Resume logging” at the bottom left before testing.",
+                "现在暂停了记录，测试前先点左下角的“继续记录”。",
+              )}
+            </p>
           )}
           {baseId && (
-            <p className="change">{base.isError ? "对比失败" : (change ?? "正在对比…")}</p>
+            <p className="change">
+              {base.isError ? tr("Couldn't compare", "对比失败") : (change ?? tr("Comparing…", "正在对比…"))}
+            </p>
           )}
           <Cores
             key={sessionId}
@@ -176,14 +196,21 @@ function CopyForAi({ sessionId, analysis, change }: { sessionId: string; analysi
   });
   return (
     <button type="button" className="primary" disabled={copy.isPending} onClick={() => copy.mutate()}>
-      {copy.isSuccess ? "已复制" : copy.isError ? "复制失败，重试" : "复制给 AI"}
+      {copy.isSuccess
+        ? tr("Copied", "已复制")
+        : copy.isError
+          ? tr("Copy failed, retry", "复制失败，重试")
+          : tr("Copy for AI", "复制给 AI")}
     </button>
   );
 }
 
 function Conclusion({ report, tests }: { report: CoreTuningReport; tests?: StabilityStatus }) {
   const hasPassedTest = (core: CoreTuningEntry) =>
-    describeResult(core, tests?.cores.find((item) => item.core_index === core.core_index)).verdict === "ok";
+    describeResult(
+      core,
+      tests?.cores.find((item) => item.core_index === core.core_index),
+    ).verdict === "ok";
   const summary = (tests && summarizeFailures(report.cores, tests.cores)) ?? summarize(report, hasPassedTest);
   const lastTest = tests && describeLastTest(tests);
   const limits = describeLimits(report);
@@ -193,8 +220,8 @@ function Conclusion({ report, tests }: { report: CoreTuningReport; tests?: Stabi
       {limits && <p>{limits}</p>}
       {tests?.score && (
         <p>
-          R23 多核 {formatNumber(tests.score.value)} 分
-          <span className="muted">（{formatShortDate(Date.parse(tests.score.tested_at_utc))}）</span>
+          {tr("R23 multi-core", "R23 多核")} {formatNumber(tests.score.value)} {tr("points", "分")}
+          <span className="muted"> · {formatShortDate(Date.parse(tests.score.tested_at_utc))}</span>
         </p>
       )}
       {lastTest && <p className="danger">{lastTest}</p>}
@@ -224,12 +251,12 @@ function Cores({
         </span>
         {!isEditing && (
           <button type="button" className="text" onClick={() => setIsEditing(true)}>
-            修改
+            {tr("Edit", "修改")}
           </button>
         )}
         {tests && startTest && !isEditing && (
           <button type="button" className="start-test" disabled={tests.active !== null} onClick={startTest}>
-            测试…
+            {tr("Test…", "测试…")}
           </button>
         )}
       </div>
@@ -240,13 +267,19 @@ function Cores({
           <table>
             <thead>
               <tr>
-                <th>核心</th>
-                <th className="number" title="BIOS 里的 Curve Optimizer。核心从 0 开始编号，BIOS 里的编号可能不同，改之前先核对">
-                  CO 降压
+                <th>{tr("Core", "核心")}</th>
+                <th
+                  className="number"
+                  title={tr(
+                    "Curve Optimizer in the BIOS. Cores are numbered from 0 here; BIOS numbering may differ, so check before changing anything.",
+                    "BIOS 里的 Curve Optimizer。核心从 0 开始编号，BIOS 里的编号可能不同，改之前先核对",
+                  )}
+                >
+                  {tr("CO", "CO 降压")}
                 </th>
-                <th className="number">全核满载频率</th>
-                <th>结果</th>
-                {tests && <th>单核测试</th>}
+                <th className="number">{tr("All-core clock", "全核满载频率")}</th>
+                <th>{tr("Result", "结果")}</th>
+                {tests && <th>{tr("Single-core test", "单核测试")}</th>}
               </tr>
             </thead>
             <tbody>
@@ -258,7 +291,7 @@ function Cores({
                 return (
                   <tr key={core.core_index}>
                     <td>
-                      核心 {core.core_index}
+                      {tr("Core", "核心")} {core.core_index}
                       {core.ccd_index !== null && <small className="muted"> CCD{core.ccd_index}</small>}
                     </td>
                     <td className="number">{core.bios_offset ?? "–"}</td>
@@ -288,31 +321,47 @@ function Cores({
 function Details({ report }: { report: CoreTuningReport }) {
   return (
     <details>
-      <summary>详细数据</summary>
+      <summary>{tr("Details", "详细数据")}</summary>
       <table>
         <thead>
           <tr>
-            <th>核心</th>
-            <th className="number">最高频率 MHz</th>
-            <th className="number">最高温度 °C</th>
-            <th className="number">满载功耗 W</th>
-            <th className="number" title="所有核心共用，单独测试一个核心时才能对比">
-              满载 Vcore V
+            <th>{tr("Core", "核心")}</th>
+            <th className="number">{tr("Max clock MHz", "最高频率 MHz")}</th>
+            <th className="number">{tr("Max temp °C", "最高温度 °C")}</th>
+            <th className="number">{tr("Full-load power W", "满载功耗 W")}</th>
+            <th
+              className="number"
+              title={tr(
+                "Shared by all cores. Only comparable when one core is tested alone.",
+                "所有核心共用，单独测试一个核心时才能对比",
+              )}
+            >
+              {tr("Full-load Vcore V", "满载 Vcore V")}
             </th>
-            <th className="number" title={`核心活跃占比在 ${report.loaded_threshold_percent}% 以上的秒数`}>
-              满载时间
+            <th
+              className="number"
+              title={tr(
+                `Seconds the core was active at least ${report.loaded_threshold_percent}% of the time`,
+                `核心活跃占比在 ${report.loaded_threshold_percent}% 以上的秒数`,
+              )}
+            >
+              {tr("Full-load time", "满载时间")}
             </th>
           </tr>
         </thead>
         <tbody>
           {report.cores.map((core) => (
             <tr key={core.core_index}>
-              <td>核心 {core.core_index}</td>
+              <td>
+                {tr("Core", "核心")} {core.core_index}
+              </td>
               <td className="number">{formatNumber(core.max_effective_clock_mhz)}</td>
               <td className="number">{formatNumber(core.max_temperature_c, 1)}</td>
               <td className="number">{formatNumber(core.loaded_power_watts, 1)}</td>
               <td className="number">{formatNumber(core.loaded_board_vcore_volts, 3)}</td>
-              <td className="number">{core.loaded_sample_count} 秒</td>
+              <td className="number">
+                {core.loaded_sample_count} {tr("s", "秒")}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -321,7 +370,15 @@ function Details({ report }: { report: CoreTuningReport }) {
   );
 }
 
-function OffsetEditor({ sessionId, report, close }: { sessionId: string; report: CoreTuningReport; close: () => void }) {
+function OffsetEditor({
+  sessionId,
+  report,
+  close,
+}: {
+  sessionId: string;
+  report: CoreTuningReport;
+  close: () => void;
+}) {
   const [note, setNote] = useState(report.profile.note);
   const [offsets, setOffsets] = useState<Record<string, string>>(() =>
     Object.fromEntries(Object.entries(report.profile.core_offsets).map(([core, offset]) => [core, String(offset)])),
@@ -361,10 +418,10 @@ function OffsetEditor({ sessionId, report, close }: { sessionId: string; report:
       <div className="offset-grid">
         {report.cores.map((core) => (
           <label key={core.core_index}>
-            核心 {core.core_index}
+            {tr("Core", "核心")} {core.core_index}
             <input
               inputMode="numeric"
-              aria-label={`核心 ${core.core_index} CO 降压`}
+              aria-label={`${tr("Core", "核心")} ${core.core_index} ${tr("CO", "CO 降压")}`}
               value={offsets[core.core_index] ?? ""}
               onChange={(event) => setOffsets({ ...offsets, [core.core_index]: event.target.value })}
             />
@@ -372,21 +429,23 @@ function OffsetEditor({ sessionId, report, close }: { sessionId: string; report:
         ))}
       </div>
       <input
-        aria-label="BIOS 设置备注"
-        placeholder="BIOS 设置备注，例如 PBO +200"
+        aria-label={tr("BIOS notes", "BIOS 设置备注")}
+        placeholder={tr("BIOS notes, for example PBO +200", "BIOS 设置备注，例如 PBO +200")}
         value={note}
         onChange={(event) => setNote(event.target.value)}
       />
       <div className="panel-head">
         <button type="submit" className="primary" disabled={!isValid || save.isPending}>
-          保存
+          {tr("Save", "保存")}
         </button>
         <button type="button" onClick={close}>
-          取消
+          {tr("Cancel", "取消")}
         </button>
-        {!isValid && <span className="danger">CO 只能填整数</span>}
-        {save.isError && <span className="danger">保存失败</span>}
-        <span className="muted hint">这里只改记录，不会改 BIOS。</span>
+        {!isValid && <span className="danger">{tr("CO must be a whole number", "CO 只能填整数")}</span>}
+        {save.isError && <span className="danger">{tr("Couldn't save", "保存失败")}</span>}
+        <span className="muted hint">
+          {tr("This only changes the notes here, not the BIOS.", "这里只改记录，不会改 BIOS。")}
+        </span>
       </div>
     </form>
   );

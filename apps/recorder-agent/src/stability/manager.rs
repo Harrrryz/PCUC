@@ -10,6 +10,7 @@ use chrono::Utc;
 use rusqlite::Connection;
 use serde::Serialize;
 
+use crate::support::language::tr;
 use crate::{
     db::{open_existing_database, open_existing_database_for_write},
     session::{
@@ -114,8 +115,8 @@ impl StabilityManager {
     pub fn set_tool(&self, tool: Tool, path: &Path) -> Result<(), StabilityError> {
         let Some(found) = resolve_tool(tool, path) else {
             return reject(match tool {
-                Tool::Cinebench => "这里没有 Cinebench R23（2024 等其他版本不能用）",
-                Tool::Corecycler => "这里没有 CoreCycler",
+                Tool::Cinebench => tr("Cinebench R23 isn't here (other versions such as 2024 won't work)", "这里没有 Cinebench R23（2024 等其他版本不能用）"),
+                Tool::Corecycler => tr("CoreCycler isn't here", "这里没有 CoreCycler"),
             });
         };
         save_tool_path(&open_existing_database_for_write(&self.db_path)?, tool, &found)?;
@@ -128,24 +129,24 @@ impl StabilityManager {
         }
         let mut state = self.state();
         if state.active.is_some() {
-            return reject("正在测试或下载，请等它结束");
+            return reject(tr("A test or download is running. Please wait for it to finish.", "正在测试或下载，请等它结束"));
         }
         let conn = open_existing_database_for_write(&self.db_path)?;
         let live = load_live_state(&conn)?;
         if live.is_paused {
-            return reject("现在暂停了记录，请先继续记录");
+            return reject(tr("Logging is paused. Resume logging first.", "现在暂停了记录，请先继续记录"));
         }
         let known_cores = load_cpu_cores(&conn, LIVE_SESSION_ID)?;
         if plan.cores.iter().any(|core| !known_cores.iter().any(|known| known.core_index == *core)) {
-            return reject("没有这个核心");
+            return reject(tr("There is no such core", "没有这个核心"));
         }
         let cinebench = locate(&conn, Tool::Cinebench)?;
         let corecycler = locate(&conn, Tool::Corecycler)?;
         if plan.multi_seconds.is_some() && cinebench.is_none() {
-            return reject("没有找到 Cinebench R23，请到设置里下载");
+            return reject(tr("Cinebench R23 not found. Download it in settings.", "没有找到 Cinebench R23，请到设置里下载"));
         }
         if !plan.cores.is_empty() && corecycler.is_none() {
-            return reject("没有找到 CoreCycler，请到设置里下载");
+            return reject(tr("CoreCycler not found. Download it in settings.", "没有找到 CoreCycler，请到设置里下载"));
         }
 
         let now_utc = Utc::now().to_rfc3339();
@@ -159,7 +160,7 @@ impl StabilityManager {
         if let Some(started_at_utc) = &own_recording {
             start_recording(&conn, started_at_utc)?;
         }
-        log_info("stability", &format!("稳定性测试 {test_id} 已开始"));
+        log_info("stability", &format!("stability test {test_id} started"));
 
         let Worker { input, output } = worker;
         state.active = Some(Active {
@@ -172,7 +173,7 @@ impl StabilityManager {
                 apply_event(&conn, test_id, event, &Utc::now().to_rfc3339())
             });
             if let Err(error) = manager.end_test(&conn, test_id, own_recording.as_deref(), &ending) {
-                log_error("stability", &format!("保存测试结果失败: {error:#}"));
+                log_error("stability", &format!("saving the test result failed: {error:#}"));
             }
             manager.state().active = None;
         });
@@ -199,14 +200,14 @@ impl StabilityManager {
             Ending::Failed(message) => ("failed", Some(message.as_str())),
         };
         finish_test(conn, test_id, status, message, session_id.as_deref())?;
-        log_info("stability", &format!("稳定性测试 {test_id} 已结束: {status}"));
+        log_info("stability", &format!("stability test {test_id} ended: {status}"));
         Ok(())
     }
 
     pub fn start_download(&self, tool: Tool) -> Result<(), StabilityError> {
         let mut state = self.state();
         if state.active.is_some() {
-            return reject("正在测试或下载，请等它结束");
+            return reject(tr("A test or download is running. Please wait for it to finish.", "正在测试或下载，请等它结束"));
         }
         let Worker { input, output } = match start_worker(&WorkerJob::Download { tool }) {
             Ok(worker) => worker,
@@ -243,13 +244,13 @@ impl StabilityManager {
         output: Box<dyn std::io::Read + Send>,
         mut handle: impl FnMut(&WorkerEvent) -> anyhow::Result<()>,
     ) -> Ending {
-        let mut ending = Ending::Failed("测试进程意外退出".to_string());
+        let mut ending = Ending::Failed(tr("The test process exited unexpectedly", "测试进程意外退出").to_string());
         for line in BufReader::new(output).lines().map_while(Result::ok) {
             let Ok(event) = serde_json::from_str::<WorkerEvent>(&line) else {
                 continue;
             };
             if let Err(error) = handle(&event) {
-                log_error("stability", &format!("处理进度失败: {error:#}"));
+                log_error("stability", &format!("handling progress failed: {error:#}"));
             }
             match event {
                 WorkerEvent::Finished => ending = Ending::Finished,

@@ -21,7 +21,7 @@ if (-not (Test-Path -LiteralPath $pawnio)) {
 }
 if ((Get-FileHash -LiteralPath $pawnio -Algorithm SHA256).Hash -ne $pawnioHash) {
     Remove-Item -LiteralPath $pawnio
-    throw "PawnIO 安装程序的校验值不对，已删除。"
+    throw "The PawnIO installer has the wrong checksum and was deleted."
 }
 
 Push-Location $desktopDir
@@ -29,7 +29,7 @@ try {
     # 打包工具按安装后的名称找主程序。
     Copy-Item "src-tauri/target/release/pcuc-desktop.exe" "src-tauri/target/release/PCUC.exe" -Force
     & "node_modules/.bin/tauri.exe" bundle --bundles nsis --config (Join-Path $repoRoot "installer/tauri.conf.json")
-    if ($LASTEXITCODE -ne 0) { throw "打包失败" }
+    if ($LASTEXITCODE -ne 0) { throw "Building the installer failed" }
 }
 finally {
     Pop-Location
@@ -37,4 +37,4 @@ finally {
 
 $installer = Get-ChildItem (Join-Path $desktopDir "src-tauri/target/release/bundle/nsis/*-setup.exe") |
     Sort-Object LastWriteTime | Select-Object -Last 1
-Write-Host "安装包：$($installer.FullName)"
+Write-Host "Installer: $($installer.FullName)"

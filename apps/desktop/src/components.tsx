@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { tr } from "./language";
 
 export function Segmented<T extends string>({
   label,
@@ -40,14 +41,19 @@ export function Message({ title, children }: { title: string; children?: ReactNo
 export function LoadError({ error, retry }: { error: Error; retry: () => void }) {
   const isOffline = error instanceof TypeError;
   return (
-    <Message title={isOffline ? "连不上录制器" : "读取失败"}>
+    <Message title={isOffline ? tr("Can't reach the recorder", "连不上录制器") : tr("Couldn't load", "读取失败")}>
       {isOffline ? (
-        <p>录制器没有在运行。请重新启动电脑；还是不行就重新安装 PCUC。</p>
+        <p>
+          {tr(
+            "The recorder isn't running. Restart your PC. If that doesn't help, reinstall PCUC.",
+            "录制器没有在运行。请重新启动电脑；还是不行就重新安装 PCUC。",
+          )}
+        </p>
       ) : (
         <p>{error.message}</p>
       )}
       <button type="button" onClick={retry}>
-        重试
+        {tr("Retry", "重试")}
       </button>
     </Message>
   );

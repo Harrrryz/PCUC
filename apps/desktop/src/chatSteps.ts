@@ -1,5 +1,6 @@
 import type { ChatMessage } from "./api";
 import { formatApp, formatNumber } from "./format";
+import { CLAUSE_SEPARATOR, plural, tr } from "./language";
 
 /** AI 查询数据的一步。 */
 export interface ChatStep {
@@ -20,14 +21,18 @@ interface ToolCall {
 type Fields = Record<string, any>;
 
 const DIMENSIONS: Record<string, string> = {
-  busy_cores: "忙的核心数",
-  power: "功耗",
-  fan_duty: "风扇",
-  highest_clock: "频率",
-  foreground_app: "使用的软件",
-  gpu_power: "显卡功耗",
+  busy_cores: tr("busy cores", "忙的核心数"),
+  power: tr("power", "功耗"),
+  fan_duty: tr("fan speed", "风扇"),
+  highest_clock: tr("clock", "频率"),
+  foreground_app: tr("app in use", "使用的软件"),
+  gpu_power: tr("GPU power", "显卡功耗"),
 };
-const CONTENTS: Record<string, string> = { both: "多核和单核", multi: "多核", single: "单核" };
+const CONTENTS: Record<string, string> = {
+  both: tr("multi-core and single-core", "多核和单核"),
+  multi: tr("multi-core", "多核"),
+  single: tr("single-core", "单核"),
+};
 
 /** 内容由 AI 或旧版本产生，格式不对时当作没有。 */
 function parse(text: string | null): Fields {
@@ -40,46 +45,53 @@ function parse(text: string | null): Fields {
 }
 
 function scope({ recording_id, hours }: Fields): string {
-  return recording_id ? "（一条录制）" : hours ? `（最近 ${formatNumber(hours, hours < 1 ? 1 : 0)} 小时）` : "";
+  if (recording_id) {
+    return tr(" (one recording)", "（一条录制）");
+  }
+  const span = hours && formatNumber(hours, hours < 1 ? 1 : 0);
+  return span ? tr(` (last ${span} h)`, `（最近 ${span} 小时）`) : "";
 }
 
 function describeCall(name: string, input: Fields): string {
   switch (name) {
     case "get_overview":
-      return "查看电脑概况";
+      return tr("Looked at the PC overview", "查看电脑概况");
     case "get_cores":
-      return `查看每个核心${scope(input)}`;
+      return tr("Looked at each core", "查看每个核心") + scope(input);
     case "get_analysis":
-      return `统计频率、电压和温度${scope(input)}`;
+      return tr("Analyzed clocks, voltage and temperature", "统计频率、电压和温度") + scope(input);
     case "get_fans":
-      return `查看风扇和温度的关系${scope(input)}`;
+      return tr("Looked at fans versus temperature", "查看风扇和温度的关系") + scope(input);
     case "get_temperature_rises":
-      return `找突然升温的时刻${scope(input)}`;
+      return tr("Looked for sudden temperature rises", "找突然升温的时刻") + scope(input);
     case "get_usage_profile":
-      return `统计平时的使用情况${scope(input)}`;
+      return tr("Analyzed everyday use", "统计平时的使用情况") + scope(input);
     case "get_derived_signals":
-      return `综合分析频率、功耗和升温${scope(input)}`;
+      return tr("Combined clocks, power and heating", "综合分析频率、功耗和升温") + scope(input);
     case "compare_related": {
       const dimensions = Array.isArray(input.group_by) ? input.group_by : [];
-      const names = dimensions.map((item) => DIMENSIONS[item] ?? item).join("和");
-      return `按${names}对比温度${input.situation === "tests" ? "（测试时）" : scope(input)}`;
+      const names = dimensions.map((item) => DIMENSIONS[item] ?? item).join(tr(" and ", "和"));
+      const range = input.situation === "tests" ? tr(" (during tests)", "（测试时）") : scope(input);
+      return tr(`Compared temperature by ${names}`, `按${names}对比温度`) + range;
     }
     case "show_fan_curve":
-      return `画出风扇曲线${input.name ? `“${input.name}”` : ""}`;
+      return `${tr("Drew the fan curve", "画出风扇曲线")}${input.name ? tr(` “${input.name}”`, `“${input.name}”`) : ""}`;
     case "simulate_fan_curve": {
       const points = Array.isArray(input.points) ? input.points : [];
-      return `模拟风扇曲线 ${points.map((point) => `${point.temperature_c}°C ${point.duty_percent}%`).join("，")}`;
+      return `${tr("Simulated a fan curve:", "模拟风扇曲线")} ${points.map((point) => `${point.temperature_c}°C ${point.duty_percent}%`).join(CLAUSE_SEPARATOR)}`;
     }
     case "get_database_structure":
-      return "查看数据库结构";
+      return tr("Looked at the database structure", "查看数据库结构");
     case "query_database":
-      return "查询数据库";
-    case "start_test":
-      return `开始${CONTENTS[input.content] ?? ""}测试`;
+      return tr("Queried the database", "查询数据库");
+    case "start_test": {
+      const content = CONTENTS[input.content] ?? "";
+      return tr(content ? `Started a ${content} test` : "Started a test", `开始${content}测试`);
+    }
     case "stop_test":
-      return "停止测试";
+      return tr("Stopped the test", "停止测试");
     default:
-      return "查询数据";
+      return tr("Looked up data", "查询数据");
   }
 }
 
@@ -87,30 +99,39 @@ function describeResult(name: string, output: Fields): string | undefined {
   switch (name) {
     case "get_overview": {
       const passed = (output.single_core_tests ?? []).filter((core: Fields) => core.outcome === "passed").length;
-      return passed > 0 ? `${passed} 个核心通过了单核测试` : undefined;
+      return passed > 0
+        ? tr(`${plural(passed, "core")} passed the single-core test`, `${passed} 个核心通过了单核测试`)
+        : undefined;
     }
     case "get_temperature_rises":
-      return output.count === undefined ? undefined : `${output.count} 次`;
+      return output.count === undefined ? undefined : tr(plural(output.count, "time"), `${output.count} 次`);
     case "get_usage_profile": {
       const idle = output.load_bands?.find((band: Fields) => band.load === "idle");
       return [
-        idle && `${formatNumber(idle.share_percent)}% 的时间空闲`,
-        output.temperature_spikes && `每小时突然升温 ${formatNumber(output.temperature_spikes.per_hour)} 次`,
+        idle && `${formatNumber(idle.share_percent)}% ${tr("of the time idle", "的时间空闲")}`,
+        output.temperature_spikes &&
+          tr(
+            `${formatNumber(output.temperature_spikes.per_hour)} sudden rises per hour`,
+            `每小时突然升温 ${formatNumber(output.temperature_spikes.per_hour)} 次`,
+          ),
       ]
         .filter(Boolean)
-        .join("，");
+        .join(CLAUSE_SEPARATOR);
     }
-    case "simulate_fan_curve":
-      return output.simulated
-        ? `突然加速每小时 ${formatNumber(output.actual?.surges_per_hour, 1)} → ${formatNumber(output.simulated.surges_per_hour, 1)} 次`
-        : undefined;
+    case "simulate_fan_curve": {
+      if (!output.simulated) {
+        return undefined;
+      }
+      const change = `${formatNumber(output.actual?.surges_per_hour, 1)} → ${formatNumber(output.simulated.surges_per_hour, 1)}`;
+      return tr(`Sudden speed-ups per hour: ${change}`, `突然加速每小时 ${change} 次`);
+    }
     case "compare_related":
-      return output.groups && `${output.groups.length} 种情况`;
+      return output.groups && tr(plural(output.groups.length, "case"), `${output.groups.length} 种情况`);
     case "query_database":
-      return output.rows && `${output.rows.length} 行`;
+      return output.rows && tr(plural(output.rows.length, "row"), `${output.rows.length} 行`);
     case "get_analysis": {
       const app = output.foreground_apps?.[0]?.app;
-      return app && `用得最久的是 ${formatApp(app)}`;
+      return app && `${tr("Used most:", "用得最久的是")} ${formatApp(app)}`;
     }
     default:
       return undefined;
@@ -177,7 +198,7 @@ export function findFanPlan(messages: ChatMessage[]): FanPlan | null {
       const input = inputs.get(String(message.tool_call_id));
       const output = input && parse(message.content);
       if (Array.isArray(output?.curve) && Array.isArray(output.current_curve)) {
-        plans.set(String(input!.name || "推荐"), output.curve);
+        plans.set(String(input!.name || tr("Recommended", "推荐")), output.curve);
         latest = output;
       }
     }

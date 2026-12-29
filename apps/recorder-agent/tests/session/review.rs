@@ -247,11 +247,11 @@ fn builds_review_window_with_visible_metrics_markers_and_anomaly_spans() {
     assert_eq!(window.bounds.end_at_utc, "2026-04-16T20:01:00Z");
     assert_eq!(window.markers.len(), 3);
     assert_eq!(window.markers[0].kind, "start");
-    assert_eq!(window.markers[0].label, "R23.exe 启动");
+    assert_eq!(window.markers[0].label, "R23.exe started");
     assert_eq!(window.markers[1].kind, "focus");
     assert_eq!(window.markers[1].label, "Cinebench R23");
     assert_eq!(window.anomaly_spans.len(), 1);
-    assert_eq!(window.anomaly_spans[0].label, "CPU 温度 抬升");
+    assert_eq!(window.anomaly_spans[0].label, "CPU temperature rise");
 }
 
 #[test]
@@ -332,12 +332,12 @@ fn builds_review_window_collapses_initial_snapshot_start_bursts_into_existing_ma
 
     assert_eq!(window.markers.len(), 2);
     assert_eq!(window.markers[0].kind, "start");
-    assert_eq!(window.markers[0].label, "Code.exe 已存在 ×2");
+    assert_eq!(window.markers[0].label, "Code.exe already running ×2");
     assert_eq!(window.markers[0].pid, None);
-    assert_eq!(window.markers[0].details, "录制开始时已存在于进程快照中（2 个实例）。");
-    assert_eq!(window.markers[1].label, "Feishu.exe 已存在");
+    assert_eq!(window.markers[0].details, "Already running when the recording started (2 instances).");
+    assert_eq!(window.markers[1].label, "Feishu.exe already running");
     assert_eq!(window.markers[1].pid, Some(3001));
-    assert_eq!(window.markers[1].details, "录制开始时已存在于进程快照中。");
+    assert_eq!(window.markers[1].details, "Already running when the recording started.");
 }
 
 #[test]
@@ -369,8 +369,8 @@ fn builds_review_window_keeps_later_snapshot_starts_as_launch_markers() {
     let window = build_review_window(&session, &timeline, &ReviewTimeRange::default());
 
     assert_eq!(window.markers.len(), 2);
-    assert_eq!(window.markers[0].label, "Code.exe 已存在");
-    assert_eq!(window.markers[1].label, "Code.exe 启动");
+    assert_eq!(window.markers[0].label, "Code.exe already running");
+    assert_eq!(window.markers[1].label, "Code.exe started");
     assert_eq!(window.markers[1].pid, Some(2002));
     assert_eq!(window.markers[1].details, "process appeared in snapshot");
 }
@@ -411,7 +411,7 @@ fn builds_review_window_filters_initial_snapshot_existing_markers_to_focused_pro
     let window = build_review_window(&session, &timeline, &ReviewTimeRange::default());
 
     assert_eq!(window.markers.len(), 2);
-    assert_eq!(window.markers[0].label, "AppleMusic.exe 已存在");
+    assert_eq!(window.markers[0].label, "AppleMusic.exe already running");
     assert_eq!(window.markers[1].label, "AppleMusic.exe");
     assert!(window
         .markers
@@ -462,7 +462,7 @@ fn builds_review_window_keeps_initial_snapshot_existing_markers_when_no_real_foc
         .collect::<Vec<_>>();
     labels.sort_unstable();
 
-    assert_eq!(labels, vec!["AMPLibraryAgent.exe 已存在", "AppleMusic.exe 已存在"]);
+    assert_eq!(labels, vec!["AMPLibraryAgent.exe already running", "AppleMusic.exe already running"]);
 }
 
 #[test]
@@ -533,7 +533,7 @@ fn builds_review_window_filters_unfocused_runtime_snapshot_churn_from_default_tr
         .map(|marker| marker.label.as_str())
         .collect::<Vec<_>>();
 
-    assert_eq!(labels, vec!["Code.exe 已存在", "Code.exe", "Code.exe 退出"]);
+    assert_eq!(labels, vec!["Code.exe already running", "Code.exe", "Code.exe exited"]);
     assert!(window
         .markers
         .iter()
@@ -567,7 +567,7 @@ fn builds_analysis_bundle_from_current_review_projection() {
 
     assert_eq!(bundle.session_summary.session_id, "session-1");
     assert_eq!(bundle.metric_summary.items[0].key, "cpu.package.temp");
-    assert_eq!(bundle.anomaly_candidates[0].label, "CPU 温度 抬升");
+    assert_eq!(bundle.anomaly_candidates[0].label, "CPU temperature rise");
     assert!(bundle
         .anomaly_candidates[0]
         .evidence_ref_ids
@@ -575,7 +575,7 @@ fn builds_analysis_bundle_from_current_review_projection() {
     assert!(bundle
         .evidence_refs
         .iter()
-        .any(|reference| reference.kind == "marker" && reference.label == "R23.exe 启动"));
+        .any(|reference| reference.kind == "marker" && reference.label == "R23.exe started"));
 }
 
 #[test]
@@ -614,7 +614,7 @@ fn builds_review_window_omits_placeholder_focus_markers_from_default_track() {
     let window = build_review_window(&session, &timeline, &ReviewTimeRange::default());
 
     assert_eq!(window.markers.len(), 2);
-    assert_eq!(window.markers[0].label, "chrome.exe 启动");
+    assert_eq!(window.markers[0].label, "chrome.exe started");
     assert_eq!(window.markers[1].kind, "focus");
     assert_eq!(window.markers[1].label, "Chrome");
     assert!(window
@@ -815,7 +815,7 @@ fn builds_review_window_and_app_lanes_filter_explorer_empty_title_focus() {
             .iter()
             .map(|marker| marker.label.as_str())
             .collect::<Vec<_>>(),
-        vec!["Code.exe 已存在", "Code.exe"]
+        vec!["Code.exe already running", "Code.exe"]
     );
     assert!(window
         .markers
@@ -1387,10 +1387,10 @@ fn builds_rankings_with_honest_insufficient_data_states() {
 
     assert_eq!(rankings.groups.len(), 5);
     assert_eq!(rankings.groups[0].id, "cpu");
-    assert_eq!(rankings.groups[0].title, "CPU 当前占用 Top（整机口径）");
+    assert_eq!(rankings.groups[0].title, "Current CPU usage (whole CPU)");
     assert_eq!(rankings.groups[0].status, "insufficient_data");
     assert_eq!(rankings.groups[1].id, "memory");
-    assert_eq!(rankings.groups[1].title, "内存（工作集） Top");
+    assert_eq!(rankings.groups[1].title, "Memory (working set)");
     assert_eq!(rankings.groups[1].status, "insufficient_data");
     assert_eq!(rankings.groups[2].id, "thermal");
     assert_eq!(rankings.groups[2].status, "available");
@@ -1419,7 +1419,7 @@ fn builds_rankings_from_process_samples_when_available() {
     );
     assert_eq!(
         rankings.groups[0].entries[0].reason,
-        "当前窗口末尾最近样本。"
+        "Latest sample at the end of the period."
     );
 
     assert_eq!(rankings.groups[1].id, "memory");
@@ -1428,7 +1428,7 @@ fn builds_rankings_from_process_samples_when_available() {
     assert_eq!(rankings.groups[1].entries[0].value_label, "1.0 GiB");
     assert_eq!(
         rankings.groups[1].entries[0].reason,
-        "当前窗口末尾最近样本。"
+        "Latest sample at the end of the period."
     );
 }
 
@@ -2078,17 +2078,17 @@ fn detects_temperature_rise_spread_over_several_samples() {
 #[test]
 fn describes_known_and_raw_metrics() {
     let keys = [
-        ("cpu.ppt.power", "CPU 功耗", "功耗"),
-        ("gpu.core.temp", "GPU 温度", "温度"),
-        ("raw.power.package", "CPU 功耗", "功耗"),
-        ("cpu.core.0.effective_clock", "CPU 核心 0 有效频率", "频率"),
-        ("cpu.core.11.vid", "CPU 核心 11 VID", "电压"),
-        ("raw.temperature.ccd1_(tdie)", "CCD1 (tdie) 温度", "温度"),
-        ("raw.factor.multiplier", "Multiplier", "其他"),
-        ("raw.load.virtual_memory", "虚拟内存负载", "负载"),
-        ("raw.temperature.dimm_#1", "DIMM #1 温度", "温度"),
-        ("raw.load.d3d_copy#2", "D3D Copy 负载 #2", "负载"),
-        ("gpu.load#2", "GPU 负载 #2", "负载"),
+        ("cpu.ppt.power", "CPU power", "Power"),
+        ("gpu.core.temp", "GPU temperature", "Temperature"),
+        ("raw.power.package", "CPU power", "Power"),
+        ("cpu.core.0.effective_clock", "CPU core 0 effective clock", "Clock"),
+        ("cpu.core.11.vid", "CPU core 11 VID", "Voltage"),
+        ("raw.temperature.ccd1_(tdie)", "CCD1 (tdie) Temperature", "Temperature"),
+        ("raw.factor.multiplier", "Multiplier", "Other"),
+        ("raw.load.virtual_memory", "Virtual memory load", "Load"),
+        ("raw.temperature.dimm_#1", "DIMM #1 Temperature", "Temperature"),
+        ("raw.load.d3d_copy#2", "D3D Copy Load #2", "Load"),
+        ("gpu.load#2", "GPU load #2", "Load"),
     ];
     let samples = keys
         .iter()
@@ -2319,7 +2319,7 @@ fn does_not_blame_apps_whose_usage_barely_changed() {
     assert_eq!((span.start_value, span.peak_core_index), (52.0, Some(3)));
 
     let panel = build_ranking_panel(&sample_session(), &timeline, &samples, &range);
-    assert_eq!(panel.groups[2].entries[0].label, "没有明显的高占用软件");
+    assert_eq!(panel.groups[2].entries[0].label, "No app stands out");
 }
 
 #[test]
@@ -2372,7 +2372,7 @@ fn ranks_gpu_usage_by_recent_average() {
 
     assert_eq!(
         entries,
-        [("game.exe", "70.0 %", "3D 渲染 · 显存 512 MB"), ("chrome.exe", "5.0 %", "视频解码 · 显存 512 MB")]
+        [("game.exe", "70.0 %", "3D rendering · 512 MB video memory"), ("chrome.exe", "5.0 %", "Video decoding · 512 MB video memory")]
     );
 }
 

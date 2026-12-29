@@ -1,6 +1,7 @@
 import type { ReviewWindow, SetupStatus } from "./api";
 import { CPU_TEMPERATURE_KEYS } from "./charts/data";
 import { formatNumber } from "./format";
+import { plural, tr } from "./language";
 
 const CPU_POWER_KEYS = ["cpu.ppt.power", "cpu.package.power", "raw.power.package"];
 
@@ -42,21 +43,41 @@ export function describeSetup(status: SetupStatus, window: ReviewWindow): SetupI
   };
   // AMD 有统一编号；其他 CPU 的名称类似 raw.clock.p-core_#1。
   const coreCount = window.metric_series.filter(
-    ({ key, points }) => /^cpu\.core\.\d+\.clock$|^raw\.clock\..*core_#\d+$/.test(key) && points.some(({ value }) => value > 0),
+    ({ key, points }) =>
+      /^cpu\.core\.\d+\.clock$|^raw\.clock\..*core_#\d+$/.test(key) && points.some(({ value }) => value > 0),
   ).length;
   const driver = status.can_install_pawnio && !status.has_pawnio ? "driver" : undefined;
 
   const items: SetupItem[] = [
-    { name: "CPU 温度", value: read(CPU_TEMPERATURE_KEYS, "°C"), missing: "没有读到", fix: driver },
-    { name: "CPU 功耗", value: read(CPU_POWER_KEYS, "W"), missing: "没有读到", fix: driver },
-    { name: "每个核心", value: coreCount > 0 ? `${coreCount} 个` : null, missing: "没有读到", fix: driver },
-    { name: "显卡温度", value: read(["gpu.core.temp"], "°C"), missing: "没有读到" },
+    {
+      name: tr("CPU temperature", "CPU 温度"),
+      value: read(CPU_TEMPERATURE_KEYS, "°C"),
+      missing: tr("Not available", "没有读到"),
+      fix: driver,
+    },
+    {
+      name: tr("CPU power", "CPU 功耗"),
+      value: read(CPU_POWER_KEYS, "W"),
+      missing: tr("Not available", "没有读到"),
+      fix: driver,
+    },
+    {
+      name: tr("Each core", "每个核心"),
+      value: coreCount > 0 ? tr(plural(coreCount, "core"), `${coreCount} 个`) : null,
+      missing: tr("Not available", "没有读到"),
+      fix: driver,
+    },
+    {
+      name: tr("GPU temperature", "显卡温度"),
+      value: read(["gpu.core.temp"], "°C"),
+      missing: tr("Not available", "没有读到"),
+    },
   ];
   if (status.is_amd) {
     items.push({
-      name: "功耗上限和每个核心的温度",
+      name: tr("Power limits and per-core temperatures", "功耗上限和每个核心的温度"),
       value: read(["cpu.ppt.limit"], "W"),
-      missing: "可选，要装 AMD 官方组件",
+      missing: tr("Optional, needs AMD's official component", "可选，要装 AMD 官方组件"),
       fix: "sdk",
     });
   }

@@ -6,6 +6,7 @@ import { deleteSession, listSessions, loadOverview, useStability, type Session }
 import { LoadError, Message } from "../components";
 import { formatDateTime, formatDuration, formatNumber } from "../format";
 import { Toolbar } from "../Shell";
+import { tr } from "../language";
 
 export function RecordingsPage() {
   const sessions = useQuery({ queryKey: ["sessions"], queryFn: listSessions });
@@ -13,13 +14,15 @@ export function RecordingsPage() {
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
 
   if (sessions.isPending) {
-    return <Message title="正在读取录制…" />;
+    return <Message title={tr("Loading recordings…", "正在读取录制…")} />;
   }
   if (sessions.isError) {
     return <LoadError error={sessions.error} retry={() => sessions.refetch()} />;
   }
   // 正在进行的录制不能删除。
-  const deletable = sessions.data.filter((session) => session.ended_at_utc !== null).map((session) => session.session_id);
+  const deletable = sessions.data
+    .filter((session) => session.ended_at_utc !== null)
+    .map((session) => session.session_id);
   const selected = deletable.filter((id) => checked.has(id));
   const toggle = (id: string) => {
     const next = new Set(checked);
@@ -30,12 +33,17 @@ export function RecordingsPage() {
   };
   return (
     <section className="page">
-      <Toolbar title="录制" detail={`${sessions.data.length} 次`}>
+      <Toolbar title={tr("Recordings", "录制")} detail={tr(String(sessions.data.length), `${sessions.data.length} 次`)}>
         {selected.length > 0 && <BulkDelete sessionIds={selected} />}
       </Toolbar>
       {sessions.data.length === 0 ? (
-        <Message title="还没有录制">
-          <p className="muted">点左下角的“开始录制”，或保存刚才几分钟。</p>
+        <Message title={tr("No recordings yet", "还没有录制")}>
+          <p className="muted">
+            {tr(
+              "Click “Start recording” at the bottom left, or save the last few minutes.",
+              "点左下角的“开始录制”，或保存刚才几分钟。",
+            )}
+          </p>
         </Message>
       ) : (
         <div className="page-body">
@@ -45,7 +53,7 @@ export function RecordingsPage() {
                 <th className="check">
                   <input
                     type="checkbox"
-                    aria-label="全选"
+                    aria-label={tr("Select all", "全选")}
                     disabled={deletable.length === 0}
                     checked={selected.length > 0 && selected.length === deletable.length}
                     ref={(input) => {
@@ -56,12 +64,12 @@ export function RecordingsPage() {
                     onChange={() => setChecked(new Set(selected.length === deletable.length ? [] : deletable))}
                   />
                 </th>
-                <th>开始时间</th>
-                <th>时长</th>
-                <th className="number">CPU 最高温度</th>
-                <th className="number">GPU 最高温度</th>
-                <th>状态</th>
-                <th aria-label="操作" />
+                <th>{tr("Started", "开始时间")}</th>
+                <th>{tr("Duration", "时长")}</th>
+                <th className="number">{tr("CPU max temp", "CPU 最高温度")}</th>
+                <th className="number">{tr("GPU max temp", "GPU 最高温度")}</th>
+                <th>{tr("Status", "状态")}</th>
+                <th aria-label={tr("Actions", "操作")} />
               </tr>
             </thead>
             <tbody>
@@ -99,18 +107,20 @@ function BulkDelete({ sessionIds }: { sessionIds: string[] }) {
   if (!isConfirming) {
     return (
       <button type="button" onClick={() => setIsConfirming(true)}>
-        删除 {sessionIds.length} 个
+        {tr(`Delete ${sessionIds.length}`, `删除 ${sessionIds.length} 个`)}
       </button>
     );
   }
   return (
     <>
-      {remove.isError && <span className="danger">删除失败</span>}
+      {remove.isError && <span className="danger">{tr("Couldn't delete", "删除失败")}</span>}
       <button type="button" className="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
-        {remove.isPending ? "正在删除…" : `确认删除 ${sessionIds.length} 个`}
+        {remove.isPending
+          ? tr("Deleting…", "正在删除…")
+          : tr(`Confirm delete ${sessionIds.length}`, `确认删除 ${sessionIds.length} 个`)}
       </button>
       <button type="button" disabled={remove.isPending} onClick={() => setIsConfirming(false)}>
-        取消
+        {tr("Cancel", "取消")}
       </button>
     </>
   );
@@ -118,9 +128,9 @@ function BulkDelete({ sessionIds }: { sessionIds: string[] }) {
 
 function describeStatus(session: Session): string {
   if (session.ended_at_utc === null) {
-    return "正在录制";
+    return tr("Recording", "正在录制");
   }
-  return session.end_reason === "completed" ? "正常结束" : "异常中断";
+  return session.end_reason === "completed" ? tr("Finished", "正常结束") : tr("Interrupted", "异常中断");
 }
 
 interface RecordingRowProps {
@@ -156,7 +166,7 @@ function RecordingRow({ session, isTest, isChecked, onToggle }: RecordingRowProp
         {session.ended_at_utc !== null && (
           <input
             type="checkbox"
-            aria-label={`选择 ${formatDateTime(startMs)}`}
+            aria-label={`${tr("Select", "选择")} ${formatDateTime(startMs)}`}
             checked={isChecked}
             onChange={onToggle}
           />
@@ -164,30 +174,30 @@ function RecordingRow({ session, isTest, isChecked, onToggle }: RecordingRowProp
       </td>
       <td>
         <Link to={`/sessions/${session.session_id}`}>{formatDateTime(startMs)}</Link>
-        {isTest && <small className="muted"> 测试</small>}
+        {isTest && <small className="muted"> {tr("test", "测试")}</small>}
       </td>
       <td>{formatDuration(endMs - startMs)}</td>
       <td className="number">{highest("cpu.package.temp", "raw.temperature.core_(tctl_tdie)")}</td>
       <td className="number">{highest("gpu.core.temp")}</td>
       <td className="muted">
         {describeStatus(session)}
-        {!hasHardware && " · 无硬件数据"}
+        {!hasHardware && tr(" · no hardware data", " · 无硬件数据")}
       </td>
       <td className="actions">
-        {remove.isError && <span className="danger">删除失败</span>}
+        {remove.isError && <span className="danger">{tr("Couldn't delete", "删除失败")}</span>}
         {isConfirming ? (
           <>
             <button type="button" className="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
-              确认删除
+              {tr("Confirm delete", "确认删除")}
             </button>
             <button type="button" onClick={() => setIsConfirming(false)}>
-              取消
+              {tr("Cancel", "取消")}
             </button>
           </>
         ) : (
           session.ended_at_utc !== null && (
             <button type="button" className="quiet" onClick={() => setIsConfirming(true)}>
-              删除
+              {tr("Delete", "删除")}
             </button>
           )
         )}

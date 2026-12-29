@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use axum::{
     extract::{Path, Query, Request, State},
     http::{
-        header::{CONTENT_TYPE, HOST, ORIGIN},
+        header::{ACCEPT_LANGUAGE, CONTENT_TYPE, HOST, ORIGIN},
         HeaderValue,
         Method,
         StatusCode,
@@ -59,6 +59,7 @@ use crate::{
         },
     },
     stability::manager::StabilityManager,
+    support::language::{set_language, Language},
 };
 
 #[derive(Clone)]
@@ -390,6 +391,14 @@ async fn require_local_host(request: Request, next: Next) -> Result<Response, St
     }
 }
 
+/// 之后返回的文字都用界面当前的语言。
+async fn follow_language(request: Request, next: Next) -> Response {
+    if let Some(Ok(value)) = request.headers().get(ACCEPT_LANGUAGE).map(HeaderValue::to_str) {
+        set_language(Language::from_header(value));
+    }
+    next.run(request).await
+}
+
 pub fn build_router(db_path: PathBuf, runtime_status: SharedRecorderRuntimeStatus) -> Router {
     build_router_with_shutdown(db_path, runtime_status, None)
 }
@@ -445,6 +454,7 @@ pub fn build_router_with_shutdown(
                 .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
                 .allow_headers([CONTENT_TYPE]),
         )
+        .layer(middleware::from_fn(follow_language))
         .layer(middleware::from_fn(require_local_host))
         .with_state(AppState {
             stability: StabilityManager::new(db_path.clone()),

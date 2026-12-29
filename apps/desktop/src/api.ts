@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { LANGUAGE, tr } from "./language";
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:18787";
 /** 由录制器直接提供页面时，接口就在同一个地址。 */
@@ -300,10 +301,16 @@ export interface RecorderStatus {
 }
 
 async function fetchChecked(path: string, init?: RequestInit): Promise<Response> {
-  const response = await fetch(`${BASE_URL}${path}`, init);
+  const response = await fetch(`${BASE_URL}${path}`, {
+    ...init,
+    headers: { ...init?.headers, "Accept-Language": LANGUAGE },
+  });
   if (!response.ok) {
     // 录制器能说明原因时直接显示。
-    throw new Error((await response.text()) || `录制器返回错误 ${response.status}`);
+    throw new Error(
+      (await response.text()) ||
+        tr(`The recorder returned error ${response.status}`, `录制器返回错误 ${response.status}`),
+    );
   }
   return response;
 }
@@ -320,7 +327,7 @@ function query(params: Record<string, string | undefined>): string {
 
 const sessionPath = (sessionId: string) => `/sessions/${encodeURIComponent(sessionId)}`;
 
-const post = <T,>(path: string) => request<T>(path, { method: "POST" });
+const post = <T>(path: string) => request<T>(path, { method: "POST" });
 
 const withBody = (method: "POST" | "PUT", body: unknown): RequestInit => ({
   method,
@@ -357,8 +364,7 @@ export const installDriver = () => post<void>("/setup/driver");
 export const openSdkPage = () => post<void>("/setup/sdk-page");
 export const recheckHardware = () => post<void>("/setup/recheck");
 export const loadLiveStatus = () => request<LiveStatus>("/live");
-export const useLiveStatus = () =>
-  useQuery({ queryKey: ["live"], queryFn: loadLiveStatus, refetchInterval: 2_000 });
+export const useLiveStatus = () => useQuery({ queryKey: ["live"], queryFn: loadLiveStatus, refetchInterval: 2_000 });
 export const loadStability = () => request<StabilityStatus>("/stability");
 export const useStability = () =>
   useQuery({
@@ -375,17 +381,16 @@ export const downloadTestTool = (tool: TestTool) => post<void>(`/stability/tools
 export const loadRecorderStatus = () => request<RecorderStatus>("/status");
 export const startRecording = () => post<void>("/live/recording/start");
 export const stopRecording = () => post<SavedRecording>("/live/recording/stop");
-export const saveRecent = (minutes: number) => post<SavedRecording>(`/live/save-recent${query({ minutes: String(minutes) })}`);
+export const saveRecent = (minutes: number) =>
+  post<SavedRecording>(`/live/save-recent${query({ minutes: String(minutes) })}`);
 export const pauseLive = () => post<void>("/live/pause");
 export const resumeLive = () => post<void>("/live/resume");
 
 export const listSessions = () => request<Session[]>("/sessions");
 
-export const deleteSession = (sessionId: string) =>
-  request<void>(sessionPath(sessionId), { method: "DELETE" });
+export const deleteSession = (sessionId: string) => request<void>(sessionPath(sessionId), { method: "DELETE" });
 
-export const loadOverview = (sessionId: string) =>
-  request<ReviewOverview>(`${sessionPath(sessionId)}/review-overview`);
+export const loadOverview = (sessionId: string) => request<ReviewOverview>(`${sessionPath(sessionId)}/review-overview`);
 
 export const loadWindow = (sessionId: string, range?: TimeRange, metrics?: string) =>
   request<ReviewWindow>(`${sessionPath(sessionId)}/review-window${query({ ...range, metrics })}`);
@@ -399,8 +404,7 @@ export const loadAppUsage = (sessionId: string, range?: TimeRange) =>
 export const loadBandSoftware = (sessionId: string, core: number, band: number) =>
   request<BandSoftware>(`${sessionPath(sessionId)}/band-software${query({ core: String(core), band: String(band) })}`);
 
-export const loadAnalysis = (sessionId: string) =>
-  request<RecordingAnalysis>(`${sessionPath(sessionId)}/analysis`);
+export const loadAnalysis = (sessionId: string) => request<RecordingAnalysis>(`${sessionPath(sessionId)}/analysis`);
 
 export const loadCoreTuning = (sessionId: string, range?: TimeRange) =>
   request<CoreTuningReport>(`${sessionPath(sessionId)}/core-tuning${query({ ...range })}`);

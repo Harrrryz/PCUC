@@ -89,13 +89,13 @@ const CRASH_HARDWARE_ERROR_WINDOW_MINUTES: i64 = 30;
 /// 只提供已有录制的读取接口，不采集也不新增录制。
 pub async fn serve_recordings(config: AppConfig) -> anyhow::Result<()> {
     let db_path = PathBuf::from(&config.db_path);
-    anyhow::ensure!(db_path.is_file(), "找不到数据库 {}", db_path.display());
+    anyhow::ensure!(db_path.is_file(), "database not found: {}", db_path.display());
     let listener = bind_api(config.api_port).await?;
     drop(open_database(&db_path)?);
 
     let (shutdown_tx, mut shutdown_rx) = mpsc::channel(1);
     let router = build_router_with_shutdown(db_path, new_runtime_status(&config), Some(shutdown_tx));
-    log_info("api", &format!("只看不录：http://127.0.0.1:{}", config.api_port));
+    log_info("api", &format!("view only: http://127.0.0.1:{}", config.api_port));
     tokio::select! {
         result = serve(listener, router) => result?,
         _ = tokio::signal::ctrl_c() => {}
@@ -107,13 +107,13 @@ pub async fn serve_recordings(config: AppConfig) -> anyhow::Result<()> {
 async fn bind_api(port: u16) -> anyhow::Result<TcpListener> {
     TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port)))
         .await
-        .with_context(|| format!("端口 {port} 无法使用，可能已被其他程序占用"))
+        .with_context(|| format!("port {port} is not available; another program may be using it"))
 }
 
 pub async fn run(config: AppConfig) -> anyhow::Result<()> {
     // 录制器崩溃后如果探针还在运行，会一直占着端口，导致录制器无法重新启动。
     if let Err(error) = end_children_with_this_process() {
-        log_warn("recorder", &format!("无法让子进程随录制器退出: {error:#}"));
+        log_warn("recorder", &format!("child processes will not exit with the recorder: {error:#}"));
     }
     let db_path = PathBuf::from(&config.db_path);
     let runtime_status = new_runtime_status(&config);
@@ -138,7 +138,7 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
         let cutoff = Utc::now() - chrono::Duration::days(i64::from(retain_days));
         let deleted = delete_sessions_ended_before(&conn, &cutoff.to_rfc3339())?;
         if deleted > 0 {
-            log_info("db", &format!("已清理 {deleted} 次超过 {retain_days} 天的录制"));
+            log_info("db", &format!("deleted {deleted} recordings older than {retain_days} days"));
         }
     }
 
@@ -146,12 +146,12 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
     let started_at = Utc::now();
     let recovered = prepare_live_session(&conn, &started_at.to_rfc3339(), &topology.cores)?;
     if let Some(recovered) = &recovered {
-        log_info("recorder", &format!("已保存上次中断的录制: {recovered}"));
+        log_info("recorder", &format!("saved the interrupted recording: {recovered}"));
     }
     recover_interrupted_test(&conn, recovered.as_deref())?;
     prune_live(&conn)?;
     if config.print_events {
-        log_info("recorder", "实时记录已开始");
+        log_info("recorder", "live logging started");
     }
 
     let mut probe_shutdown_tx = None;
@@ -171,7 +171,7 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
         if expects_cpu_temperature {
             detected_offsets = read_core_offsets(&config.probe_command, &topology.cores)
                 .await
-                .inspect_err(|error| log_warn("tuning", &format!("没有读到核心偏移: {error:#}")))
+                .inspect_err(|error| log_warn("tuning", &format!("core offsets not available: {error:#}")))
                 .ok();
         }
 
@@ -201,7 +201,7 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
 
     let file_profile = config.tuning_profile_path.as_deref().and_then(|path| {
         load_tuning_profile_file(path)
-            .inspect_err(|error| log_warn("tuning", &format!("BIOS 设置备注未载入: {error:#}")))
+            .inspect_err(|error| log_warn("tuning", &format!("BIOS notes not loaded: {error:#}")))
             .ok()
     });
     let profile = TuningProfile::resolve(
@@ -213,7 +213,7 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
     save_tuning_profile(&conn, &session_id, &profile)?;
 
     if cfg!(windows) && !has_interactive_desktop() {
-        log_warn("window", "当前会话无法访问桌面（例如通过 SSH 启动），窗口信息不可用；请加 -Desktop 启动");
+        log_warn("window", "this session has no desktop access (started over SSH?), so window information is unavailable; start with -Desktop");
     }
 
     let mut system = System::new_all();
@@ -256,7 +256,7 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
 
                 let ended_at_utc = Utc::now().to_rfc3339();
                 if let Some(saved) = finish_recording(&conn, Some(&ended_at_utc), "completed")? {
-                    log_info("recorder", &format!("录制已保存: {saved}"));
+                    log_info("recorder", &format!("recording saved: {saved}"));
                 }
                 end_foreground_activity(&conn, &ended_at_utc)?;
                 return Ok(());
@@ -277,7 +277,7 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
                         cpu_temperature_missing =
                             expects_cpu_temperature && !has_valid_cpu_temperature(&envelope.samples);
                         if cpu_temperature_missing && !was_missing {
-                            log_warn("probe", "未读到有效的 CPU 温度，硬件探针标记为 degraded");
+                            log_warn("probe", "no valid CPU temperature; hardware probe marked as degraded");
                         }
 
                         probe_sample_count += envelope.samples.len();
@@ -396,9 +396,9 @@ fn prune_live(conn: &rusqlite::Connection) -> anyhow::Result<()> {
 }
 
 fn load_tuning_profile_file(path: &str) -> anyhow::Result<TuningProfile> {
-    let content = std::fs::read_to_string(path).with_context(|| format!("无法读取 {path}"))?;
+    let content = std::fs::read_to_string(path).with_context(|| format!("cannot read {path}"))?;
     let profile = serde_json::from_str::<TuningProfile>(content.trim_start_matches('\u{feff}'))
-        .with_context(|| format!("{path} 格式不正确"))?;
+        .with_context(|| format!("{path} is not in the right format"))?;
     profile.validate().map_err(anyhow::Error::msg)?;
     Ok(profile)
 }
@@ -418,7 +418,7 @@ fn record_hardware_errors(
 ) -> anyhow::Result<()> {
     let inserted = insert_hardware_errors(conn, session_id, errors)?;
     if inserted > 0 {
-        log_warn("whea", &format!("检测到 {inserted} 条新的硬件错误 (WHEA)"));
+        log_warn("whea", &format!("{inserted} new hardware errors (WHEA)"));
     }
     Ok(())
 }
@@ -444,7 +444,7 @@ fn recover_interrupted_test(conn: &rusqlite::Connection, session_id: Option<&str
     };
     let started_at = DateTime::parse_from_rfc3339(&started_at_utc)?.with_timezone(&Utc);
     let has_crashed = has_unexpected_restart(started_at, Utc::now()).unwrap_or_else(|error| {
-        log_warn("stability", &format!("无法判断上次测试是否死机: {error:#}"));
+        log_warn("stability", &format!("cannot tell whether the last test crashed: {error:#}"));
         false
     });
     recover_test(conn, test_id, has_crashed, session_id)

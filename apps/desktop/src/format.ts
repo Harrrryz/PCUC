@@ -1,3 +1,5 @@
+import { tr } from "./language";
+
 const pad = (value: number) => String(value).padStart(2, "0");
 
 export function formatClock(ms: number): string {
@@ -26,17 +28,24 @@ export function formatDuration(ms: number): string {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   if (hours > 0) {
-    return `${hours} 小时 ${minutes} 分`;
+    return tr(`${hours} h ${minutes} min`, `${hours} 小时 ${minutes} 分`);
   }
-  return minutes > 0 ? `${minutes} 分 ${seconds % 60} 秒` : `${seconds} 秒`;
+  return minutes > 0
+    ? tr(`${minutes} min ${seconds % 60} s`, `${minutes} 分 ${seconds % 60} 秒`)
+    : tr(`${seconds} s`, `${seconds} 秒`);
 }
 
 /** 表格里用的简短时长。 */
 export function formatSeconds(seconds: number): string {
   if (seconds < 59.5) {
-    return `${Math.round(seconds)} 秒`;
+    return tr(`${Math.round(seconds)} s`, `${Math.round(seconds)} 秒`);
   }
-  return seconds < 3_570 ? `${Math.round(seconds / 60)} 分` : `${formatNumber(seconds / 3_600, 1)} 小时`;
+  if (seconds < 3_570) {
+    const minutes = Math.round(seconds / 60);
+    return tr(`${minutes} min`, `${minutes} 分`);
+  }
+  const hours = formatNumber(seconds / 3_600, 1);
+  return tr(`${hours} h`, `${hours} 小时`);
 }
 
 export const formatChange = (value: number | null, digits = 0): string => {
@@ -61,29 +70,34 @@ export function formatUnit(unit: string): string {
 
 /** 常见的系统程序只看进程名很难认出来。 */
 const FRIENDLY_NAMES: Record<string, string> = {
-  msmpeng: "Windows Defender 杀毒",
+  msmpeng: tr("Windows Defender", "Windows Defender 杀毒"),
   mt64agnt: "MacType",
-  svchost: "Windows 系统服务",
-  system: "Windows 内核",
-  dwm: "Windows 桌面显示",
-  explorer: "文件资源管理器",
-  taskmgr: "任务管理器",
-  searchhost: "Windows 搜索",
-  searchindexer: "Windows 搜索索引",
-  wmiprvse: "Windows 管理服务",
-  tiworker: "Windows 更新",
-  trustedinstaller: "Windows 更新",
-  vmmemwsl: "WSL（Linux 子系统）",
-  "microsoft edge webview2": "WebView2 网页组件",
-  "memory compression": "Windows 内存压缩",
+  svchost: tr("Windows services", "Windows 系统服务"),
+  system: tr("Windows kernel", "Windows 内核"),
+  dwm: tr("Windows desktop display", "Windows 桌面显示"),
+  explorer: tr("File Explorer", "文件资源管理器"),
+  taskmgr: tr("Task Manager", "任务管理器"),
+  searchhost: tr("Windows Search", "Windows 搜索"),
+  searchindexer: tr("Windows Search indexer", "Windows 搜索索引"),
+  wmiprvse: tr("Windows management service", "Windows 管理服务"),
+  tiworker: tr("Windows Update", "Windows 更新"),
+  trustedinstaller: tr("Windows Update", "Windows 更新"),
+  vmmemwsl: tr("WSL (Linux)", "WSL（Linux 子系统）"),
+  "microsoft edge webview2": tr("WebView2", "WebView2 网页组件"),
+  "memory compression": tr("Windows memory compression", "Windows 内存压缩"),
   "power shell": "PowerShell",
-  windowsterminal: "Windows 终端",
+  windowsterminal: tr("Windows Terminal", "Windows 终端"),
   steam: "Steam",
   steamwebhelper: "Steam",
   "steam client webhelper": "Steam",
-  "nvidia container": "NVIDIA 后台服务",
-  "recorder-agent": "PCUC 录制器",
-  pcuchardwareprobe: "PCUC 硬件探针",
+  "nvidia container": tr("NVIDIA background service", "NVIDIA 后台服务"),
+  // 旧录制里存的是中文名称。
+  "c++ build tools": tr("C++ build tools", "C++ 编译工具"),
+  "c++ 编译工具": tr("C++ build tools", "C++ 编译工具"),
+  "visual studio updates": tr("Visual Studio updates", "Visual Studio 更新"),
+  "visual studio 更新": tr("Visual Studio updates", "Visual Studio 更新"),
+  "recorder-agent": tr("PCUC recorder", "PCUC 录制器"),
+  pcuchardwareprobe: tr("PCUC hardware probe", "PCUC 硬件探针"),
 };
 
 export function formatApp(name: string): string {

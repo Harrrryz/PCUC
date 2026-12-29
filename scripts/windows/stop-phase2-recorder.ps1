@@ -16,14 +16,14 @@ function Test-RecorderApi {
 }
 
 if (-not (Test-RecorderApi)) {
-    Write-Host "端口 $ApiPort 上没有正在运行的录制器。"
+    Write-Host "No recorder is running on port $ApiPort."
     exit 0
 }
 
 Invoke-RestMethod "$apiBase/shutdown" -Method Post | Out-Null
 $deadline = (Get-Date).AddSeconds(20)
 while (Test-RecorderApi) {
-    if ((Get-Date) -gt $deadline) { throw "录制器没有在 20 秒内停止。" }
+    if ((Get-Date) -gt $deadline) { throw "The recorder did not stop within 20 seconds." }
     Start-Sleep -Milliseconds 300
 }
-Write-Host "录制器已正常停止。"
+Write-Host "The recorder has stopped."

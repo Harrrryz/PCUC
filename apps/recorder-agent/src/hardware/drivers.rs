@@ -1,3 +1,5 @@
+use crate::support::language::tr;
+use crate::tr_format;
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -22,11 +24,11 @@ pub fn bundled_pawnio_setup() -> Option<PathBuf> {
 }
 
 pub fn install_pawnio() -> anyhow::Result<()> {
-    let setup = bundled_pawnio_setup().context("没有找到 PawnIO 安装程序")?;
+    let setup = bundled_pawnio_setup().context(tr("The PawnIO installer wasn't found", "没有找到 PawnIO 安装程序"))?;
     let status = Command::new(setup).args(["-install", "-silent"]).status()?;
     anyhow::ensure!(
         status.code().is_some_and(|code| INSTALLED_EXIT_CODES.contains(&code)),
-        "PawnIO 安装失败（{status}）"
+        tr_format!("PawnIO installation failed ({status})", "PawnIO 安装失败（{status}）")
     );
     Ok(())
 }

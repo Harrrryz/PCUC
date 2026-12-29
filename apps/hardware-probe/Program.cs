@@ -51,7 +51,7 @@ try
 }
 catch (System.ComponentModel.Win32Exception error)
 {
-    Console.Error.WriteLine($"[probe] 无法提高优先级: {error.Message}");
+    Console.Error.WriteLine($"[probe] cannot raise the priority: {error.Message}");
 }
 
 // 按固定节奏采样，读取耗时不会累加到间隔里。

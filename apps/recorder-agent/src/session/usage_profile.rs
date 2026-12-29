@@ -5,6 +5,8 @@ use std::collections::HashSet;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
+use crate::support::language::tr;
+use crate::tr_format;
 use crate::session::{
     metric_series::{load_metric_series, MetricFilter, MetricSeriesSet},
     models::ReviewTimeRange,
@@ -219,12 +221,12 @@ pub fn simulate_fan_curve(
         return Ok(Err(message.to_string()));
     }
     let Some(usage) = load_usage(conn, session_id, range, curve.fan_name.as_deref())? else {
-        return Ok(Err("数据不到 5 分钟，没法模拟".to_string()));
+        return Ok(Err(tr("Less than 5 minutes of data, can't simulate", "数据不到 5 分钟，没法模拟").to_string()));
     };
     let Some(fan_name) = usage.fan_name.clone() else {
         return Ok(Err(match usage.available_fans.as_slice() {
-            [] => "这台电脑读不到风扇转速，没法模拟".to_string(),
-            fans => format!("分不清哪个是 CPU 风扇，请问用户后填写 fan_name，可选：{}", fans.join("、")),
+            [] => tr("This PC's fan speeds can't be read, can't simulate", "这台电脑读不到风扇转速，没法模拟").to_string(),
+            fans => tr_format!("Can't tell which one is the CPU fan. Ask the user, then set fan_name to one of: {}", "分不清哪个是 CPU 风扇，请问用户后填写 fan_name，可选：{}", fans.join("、")),
         }));
     };
     let simulated = curve.follow(&usage.moments);
@@ -232,7 +234,7 @@ pub fn simulate_fan_curve(
         fan_noise(&usage.moments, usage.moments.iter().map(|moment| moment.duty)),
         fan_noise(&usage.moments, simulated.iter().copied().map(Some)),
     ) else {
-        return Ok(Err(format!("{fan_name} 只有转速，没有百分比，没法模拟")));
+        return Ok(Err(tr_format!("{fan_name} reports only RPM, not a percentage, can't simulate", "{fan_name} 只有转速，没有百分比，没法模拟")));
     };
     let by_load = compare_duty(&usage.moments, &simulated);
     let during_tests = compare_duty(&usage.test_moments, &curve.follow(&usage.test_moments));
@@ -309,13 +311,13 @@ impl FanCurve {
             .windows(2)
             .all(|pair| pair[0].temperature_c < pair[1].temperature_c && pair[0].duty_percent <= pair[1].duty_percent);
         if self.points.len() < 2 || !is_rising {
-            return Err("至少要两个点，温度要从低到高，转速不能随温度升高而降低");
+            return Err(tr("At least two points are needed, with temperatures rising and speeds never falling", "至少要两个点，温度要从低到高，转速不能随温度升高而降低"));
         }
         if self.points.iter().any(|point| !(0.0..=100.0).contains(&point.duty_percent)) {
-            return Err("转速百分比要在 0 到 100 之间");
+            return Err(tr("Fan percentages must be between 0 and 100", "转速百分比要在 0 到 100 之间"));
         }
         if ![self.step_up_seconds, self.step_down_seconds].iter().all(|seconds| (0.0..=60.0).contains(seconds)) {
-            return Err("升速和降速时间要在 0 到 60 秒之间");
+            return Err(tr("Step-up and step-down times must be between 0 and 60 seconds", "升速和降速时间要在 0 到 60 秒之间"));
         }
         Ok(())
     }

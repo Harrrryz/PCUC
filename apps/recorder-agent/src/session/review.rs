@@ -2,6 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pcuc_contracts::{EventRecord, EventType, SessionSummary};
 
+use crate::support::language::tr;
+use crate::tr_format;
 use crate::session::models::{
     AnalysisAnomalyCandidate, AnalysisBundle, AnalysisEvidenceRef, AnalysisMetricSummary,
     Device, AppLane, AppLaneCollection, AppUsageIncrease, AppLaneSegment, ForegroundActivity, PersistedProcessSample,
@@ -357,7 +359,7 @@ pub fn build_ranking_panel(
             .into_iter()
             .partition(|group| group.group_label.eq_ignore_ascii_case(COMPRESSED_MEMORY_PROCESS_NAME));
     let compressed_memory_note = compressed_memory.first().map(|group| {
-        format!("另有 {} 是 Windows 压缩存放的其他软件的数据", format_bytes_as_gib(group.total_rss_bytes))
+        tr_format!("Another {} is other apps' data that Windows keeps compressed", "另有 {} 是 Windows 压缩存放的其他软件的数据", format_bytes_as_gib(group.total_rss_bytes))
     });
     let cpu_entries = build_cpu_ranking_entries(&cpu_process_groups, logical_processor_count());
     let memory_entries = build_memory_ranking_entries(&memory_process_groups);
@@ -369,57 +371,57 @@ pub fn build_ranking_panel(
         groups: vec![
             RankingGroup {
                 id: "cpu".to_string(),
-                title: "CPU 当前占用 Top（整机口径）".to_string(),
+                title: tr("Current CPU usage (whole CPU)", "CPU 当前占用 Top（整机口径）").to_string(),
                 status: if cpu_entries.is_empty() {
                     "insufficient_data".to_string()
                 } else {
                     "available".to_string()
                 },
-                empty_state: "当前后端还没有提供进程级 CPU 连续样本。".to_string(),
+                empty_state: tr("No per-process CPU samples yet.", "当前后端还没有提供进程级 CPU 连续样本。").to_string(),
                 entries: cpu_entries,
                 note: None,
             },
             RankingGroup {
                 id: "memory".to_string(),
-                title: "内存（工作集） Top".to_string(),
+                title: tr("Memory (working set)", "内存（工作集） Top").to_string(),
                 status: if memory_entries.is_empty() {
                     "insufficient_data".to_string()
                 } else {
                     "available".to_string()
                 },
-                empty_state: "当前后端还没有提供进程级内存连续样本。".to_string(),
+                empty_state: tr("No per-process memory samples yet.", "当前后端还没有提供进程级内存连续样本。").to_string(),
                 entries: memory_entries,
                 note: compressed_memory_note,
             },
             RankingGroup {
                 id: "thermal".to_string(),
-                title: "温度关联候选".to_string(),
+                title: tr("Possible causes of heat", "温度关联候选").to_string(),
                 status: if !thermal_entries.is_empty() {
                     "available".to_string()
                 } else {
                     "insufficient_data".to_string()
                 },
-                empty_state: "当前窗口内没有足够的温度异常证据。".to_string(),
+                empty_state: tr("No clear temperature rises in this period.", "当前窗口内没有足够的温度异常证据。").to_string(),
                 entries: thermal_entries,
                 note: None,
             },
             RankingGroup {
                 id: "frequency".to_string(),
-                title: "频率下滑候选".to_string(),
+                title: tr("Possible causes of clock drops", "频率下滑候选").to_string(),
                 status: "insufficient_data".to_string(),
-                empty_state: "当前窗口内没有频率下滑关联样本。".to_string(),
+                empty_state: tr("No clock drop samples in this period.", "当前窗口内没有频率下滑关联样本。").to_string(),
                 entries: vec![],
                 note: None,
             },
             RankingGroup {
                 id: "gpu".to_string(),
-                title: "显卡占用 Top".to_string(),
+                title: tr("GPU usage", "显卡占用 Top").to_string(),
                 status: if gpu_entries.is_empty() {
                     "insufficient_data".to_string()
                 } else {
                     "available".to_string()
                 },
-                empty_state: "没有软件在明显使用显卡，或者这次录制没有显卡数据。".to_string(),
+                empty_state: tr("No app is using the GPU much, or this recording has no GPU data.", "没有软件在明显使用显卡，或者这次录制没有显卡数据。").to_string(),
                 entries: gpu_entries,
                 note: None,
             },
@@ -706,8 +708,8 @@ fn build_review_markers(timeline: &SessionTimeline, bounds: &ReviewTimeBounds) -
             }
 
             let (kind, label) = match event.event_type {
-                EventType::ProcessStarted => ("start", format!("{} 启动", event.process_name)),
-                EventType::ProcessExited => ("stop", format!("{} 退出", event.process_name)),
+                EventType::ProcessStarted => ("start", tr_format!("{} started", "{} 启动", event.process_name)),
+                EventType::ProcessExited => ("stop", tr_format!("{} exited", "{} 退出", event.process_name)),
                 EventType::ForegroundWindowChanged => {
                     if visible_focus.binary_search(&index).is_err() {
                         return None;
@@ -918,18 +920,18 @@ fn should_hide_runtime_snapshot_transition_marker(
 
 fn initial_snapshot_start_label(process_name: &str, count: usize) -> String {
     if count > 1 {
-        return format!("{process_name} 已存在 ×{count}");
+        return tr_format!("{process_name} already running ×{count}", "{process_name} 已存在 ×{count}");
     }
 
-    format!("{process_name} 已存在")
+    tr_format!("{process_name} already running", "{process_name} 已存在")
 }
 
 fn initial_snapshot_start_details(count: usize) -> String {
     if count > 1 {
-        return format!("录制开始时已存在于进程快照中（{count} 个实例）。");
+        return tr_format!("Already running when the recording started ({count} instances).", "录制开始时已存在于进程快照中（{count} 个实例）。");
     }
 
-    "录制开始时已存在于进程快照中。".to_string()
+    tr("Already running when the recording started.", "录制开始时已存在于进程快照中。").to_string()
 }
 
 fn build_anomaly_spans(
@@ -958,7 +960,7 @@ fn build_anomaly_spans(
                     (device == Device::Cpu).then(|| find_peak_core(core_clocks, start, peak)).flatten();
                 ReviewAnomalySpan {
                     id: format!("{}-{}", summary.key, start.timestamp_utc),
-                    label: format!("{} 抬升", summary.display_label),
+                    label: tr_format!("{} rise", "{} 抬升", summary.display_label),
                     start_at_utc: start.timestamp_utc.clone(),
                     end_at_utc: peak.timestamp_utc.clone(),
                     severity: "warning".to_string(),
@@ -1149,9 +1151,9 @@ fn build_usage_increase_entry(
 ) -> Option<RankingEntry> {
     let increases = find_usage_increases(anomaly, process_samples)?;
     let foreground = match (&anomaly.foreground_app, &anomaly.foreground_title) {
-        (Some(app), Some(title)) if !title.is_empty() && title != app => format!("当时正在使用 {app}：{title}"),
-        (Some(app), _) => format!("当时正在使用 {app}"),
-        _ => "当时没有前台窗口信息".to_string(),
+        (Some(app), Some(title)) if !title.is_empty() && title != app => tr_format!("App in use: {app}: {title}", "当时正在使用 {app}：{title}"),
+        (Some(app), _) => tr_format!("App in use: {app}", "当时正在使用 {app}"),
+        _ => tr("No information about the app in use", "当时没有前台窗口信息").to_string(),
     };
     let suspects = increases
         .iter()
@@ -1159,12 +1161,12 @@ fn build_usage_increase_entry(
         .collect::<Vec<_>>()
         .join("、");
     let basis = match anomaly.device {
-        Device::Cpu => "CPU（按单个核心计算）",
-        Device::Gpu => "显卡",
+        Device::Cpu => tr("CPU usage (100% = one core)", "CPU（按单个核心计算）"),
+        Device::Gpu => tr("GPU usage", "显卡"),
     };
     let (label, cause) = match increases.first() {
-        Some(top) => (top.app.clone(), format!("{basis}占用上涨最多：{suspects}")),
-        None => ("没有明显的高占用软件".to_string(), "各软件占用都没有明显上涨".to_string()),
+        Some(top) => (top.app.clone(), tr_format!("{basis} rose most: {suspects}", "{basis}占用上涨最多：{suspects}")),
+        None => (tr("No app stands out", "没有明显的高占用软件").to_string(), tr("No app's usage rose noticeably", "各软件占用都没有明显上涨").to_string()),
     };
     Some(RankingEntry {
         id: format!("thermal-{}", anomaly.id),
@@ -1188,7 +1190,7 @@ fn build_thermal_ranking_entry(
         id: format!("thermal-{}-{}", candidate.id, anomaly.start_at_utc),
         label: candidate.process_name.clone(),
         value_label: anomaly.label.clone(),
-        reason: "该进程事件最接近当前窗口内的温度抬升区间。".to_string(),
+        reason: tr("This process event is closest to the temperature rise.", "该进程事件最接近当前窗口内的温度抬升区间。").to_string(),
     })
 }
 
@@ -1484,7 +1486,7 @@ fn build_gpu_ranking_entries(
                 .max_by(|left, right| left.1.total_cmp(right.1))
                 .map(|(engine, _)| describe_gpu_engine(engine));
             let memory = (total.memory_bytes > 0)
-                .then(|| format!("显存 {} MB", total.memory_bytes / 1024 / 1024));
+                .then(|| tr_format!("{} MB video memory", "显存 {} MB", total.memory_bytes / 1024 / 1024));
             RankingEntry {
                 id: format!("gpu-{key}"),
                 label: total.label,
@@ -1498,15 +1500,15 @@ fn build_gpu_ranking_entries(
 fn describe_gpu_engine(engine: &str) -> String {
     let normalized = engine.to_ascii_lowercase();
     let label = if normalized.starts_with("3d") {
-        "3D 渲染"
+        tr("3D rendering", "3D 渲染")
     } else if normalized.contains("decode") {
-        "视频解码"
+        tr("Video decoding", "视频解码")
     } else if normalized.contains("encode") {
-        "视频编码"
+        tr("Video encoding", "视频编码")
     } else if normalized.starts_with("copy") {
-        "数据复制"
+        tr("Copying data", "数据复制")
     } else if normalized.starts_with("compute") || normalized.starts_with("cuda") {
-        "计算"
+        tr("Compute", "计算")
     } else {
         engine
     };
@@ -1523,10 +1525,10 @@ fn ranking_process_label(group: &RankingProcessGroup) -> String {
 
 fn ranking_process_reason(group: &RankingProcessGroup) -> String {
     if group.instance_count > 1 {
-        return "当前窗口末尾最近样本聚合。".to_string();
+        return tr("Combined latest samples at the end of the period.", "当前窗口末尾最近样本聚合。").to_string();
     }
 
-    "当前窗口末尾最近样本。".to_string()
+    tr("Latest sample at the end of the period.", "当前窗口末尾最近样本。").to_string()
 }
 
 pub fn logical_processor_count() -> usize {
@@ -1819,40 +1821,40 @@ fn describe_metric(metric_key: &str) -> (String, String) {
 
     if let Some((core_index, metric)) = parse_core_key(metric_key) {
         let (name, category) = match metric {
-            "effective_clock" => ("有效频率", "频率"),
-            "clock" => ("当前频率", "频率"),
-            "c0_residency" => ("活跃占比", "负载"),
-            "temp" => ("温度", "温度"),
-            "power" => ("功耗", "功耗"),
-            "vid" => ("VID", "电压"),
-            "multiplier" => ("倍频", "频率"),
-            "thread.0.load" => ("线程 0 负载", "负载"),
-            "thread.1.load" => ("线程 1 负载", "负载"),
-            other => (other, "其他"),
+            "effective_clock" => (tr("effective clock", "有效频率"), tr("Clock", "频率")),
+            "clock" => (tr("clock", "当前频率"), tr("Clock", "频率")),
+            "c0_residency" => (tr("active time", "活跃占比"), tr("Load", "负载")),
+            "temp" => (tr("Temperature", "温度"), tr("Temperature", "温度")),
+            "power" => (tr("Power", "功耗"), tr("Power", "功耗")),
+            "vid" => ("VID", tr("Voltage", "电压")),
+            "multiplier" => (tr("multiplier", "倍频"), tr("Clock", "频率")),
+            "thread.0.load" => (tr("thread 0 load", "线程 0 负载"), tr("Load", "负载")),
+            "thread.1.load" => (tr("thread 1 load", "线程 1 负载"), tr("Load", "负载")),
+            other => (other, tr("Other", "其他")),
         };
-        return (format!("CPU 核心 {core_index} {name}"), category.to_string());
+        return (tr_format!("CPU core {core_index} {name}", "CPU 核心 {core_index} {name}"), category.to_string());
     }
 
     let (label, category) = match metric_key {
-        "cpu.package.temp" | "raw.temperature.core_(tctl_tdie)" => ("CPU 温度", "温度"),
-        "cpu.ppt.power" | "cpu.package.power" | "raw.power.package" => ("CPU 功耗", "功耗"),
-        "cpu.effective_clock" => ("CPU 频率", "频率"),
-        "cpu.vcore" => ("CPU 核心电压", "电压"),
-        "gpu.core.temp" => ("GPU 温度", "温度"),
-        "gpu.package.power" => ("GPU 功耗", "功耗"),
-        "gpu.board.power" => ("GPU 整卡功耗", "功耗"),
-        "gpu.core.power" => ("GPU 核心功耗", "功耗"),
-        "gpu.core.clock" => ("GPU 频率", "频率"),
-        "gpu.load" => ("GPU 负载", "负载"),
-        "memory.used" | "raw.data.memory_used" => ("已用内存", "内存"),
-        "raw.data.memory_available" => ("可用内存", "内存"),
-        "raw.load.memory" => ("内存负载", "负载"),
-        "raw.data.virtual_memory_used" => ("已用虚拟内存", "内存"),
-        "raw.data.virtual_memory_available" => ("可用虚拟内存", "内存"),
-        "raw.load.virtual_memory" => ("虚拟内存负载", "负载"),
-        "raw.load.cpu_total" => ("CPU 总负载", "负载"),
-        "raw.load.cpu_core_max" => ("CPU 单核峰值负载", "负载"),
-        "raw.temperature.gpu_memory_junction" => ("GPU 显存结温", "温度"),
+        "cpu.package.temp" | "raw.temperature.core_(tctl_tdie)" => (tr("CPU temperature", "CPU 温度"), tr("Temperature", "温度")),
+        "cpu.ppt.power" | "cpu.package.power" | "raw.power.package" => (tr("CPU power", "CPU 功耗"), tr("Power", "功耗")),
+        "cpu.effective_clock" => (tr("CPU clock", "CPU 频率"), tr("Clock", "频率")),
+        "cpu.vcore" => (tr("CPU core voltage", "CPU 核心电压"), tr("Voltage", "电压")),
+        "gpu.core.temp" => (tr("GPU temperature", "GPU 温度"), tr("Temperature", "温度")),
+        "gpu.package.power" => (tr("GPU power", "GPU 功耗"), tr("Power", "功耗")),
+        "gpu.board.power" => (tr("GPU board power", "GPU 整卡功耗"), tr("Power", "功耗")),
+        "gpu.core.power" => (tr("GPU core power", "GPU 核心功耗"), tr("Power", "功耗")),
+        "gpu.core.clock" => (tr("GPU clock", "GPU 频率"), tr("Clock", "频率")),
+        "gpu.load" => (tr("GPU load", "GPU 负载"), tr("Load", "负载")),
+        "memory.used" | "raw.data.memory_used" => (tr("Memory used", "已用内存"), tr("Memory", "内存")),
+        "raw.data.memory_available" => (tr("Memory available", "可用内存"), tr("Memory", "内存")),
+        "raw.load.memory" => (tr("Memory load", "内存负载"), tr("Load", "负载")),
+        "raw.data.virtual_memory_used" => (tr("Virtual memory used", "已用虚拟内存"), tr("Memory", "内存")),
+        "raw.data.virtual_memory_available" => (tr("Virtual memory available", "可用虚拟内存"), tr("Memory", "内存")),
+        "raw.load.virtual_memory" => (tr("Virtual memory load", "虚拟内存负载"), tr("Load", "负载")),
+        "raw.load.cpu_total" => (tr("Total CPU load", "CPU 总负载"), tr("Load", "负载")),
+        "raw.load.cpu_core_max" => (tr("Busiest CPU core load", "CPU 单核峰值负载"), tr("Load", "负载")),
+        "raw.temperature.gpu_memory_junction" => (tr("GPU memory junction temperature", "GPU 显存结温"), tr("Temperature", "温度")),
         _ => return describe_raw_metric(metric_key),
     };
 
@@ -1864,18 +1866,18 @@ fn describe_raw_metric(metric_key: &str) -> (String, String) {
     let sensor_type = segments.next().unwrap_or_default();
     let sensor_name = segments.next().unwrap_or(sensor_type);
     let category = match sensor_type {
-        "temperature" => "温度",
-        "power" => "功耗",
-        "clock" | "frequency" => "频率",
-        "load" => "负载",
-        "voltage" => "电压",
-        "current" => "电流",
-        "fan" => "风扇转速",
-        "control" => "风扇控制",
-        "timing" => "内存时序",
-        "throughput" => "吞吐量",
-        "data" | "smalldata" => "数据量",
-        _ => "其他",
+        "temperature" => tr("Temperature", "温度"),
+        "power" => tr("Power", "功耗"),
+        "clock" | "frequency" => tr("Clock", "频率"),
+        "load" => tr("Load", "负载"),
+        "voltage" => tr("Voltage", "电压"),
+        "current" => tr("Current", "电流"),
+        "fan" => tr("Fan speed", "风扇转速"),
+        "control" => tr("Fan control", "风扇控制"),
+        "timing" => tr("Memory timing", "内存时序"),
+        "throughput" => tr("Throughput", "吞吐量"),
+        "data" | "smalldata" => tr("Data", "数据量"),
+        _ => tr("Other", "其他"),
     };
     let name = sensor_name
         .split('_')
@@ -1884,7 +1886,7 @@ fn describe_raw_metric(metric_key: &str) -> (String, String) {
         .collect::<Vec<_>>()
         .join(" ");
 
-    let label = if category == "其他" {
+    let label = if category == tr("Other", "其他") {
         name
     } else {
         format!("{name} {category}")

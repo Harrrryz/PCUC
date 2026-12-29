@@ -15,8 +15,14 @@ import { formatSeconds } from "../format";
 import { Toolbar } from "../Shell";
 import { useTheme } from "../theme";
 import { TestProgress } from "./StabilityTest";
+import { plural, tr } from "../language";
 
-const EXAMPLES = ["平时风扇忽快忽慢，怎么调？", "满载时能更凉或更安静吗？", "我的 CPU 还能怎么调？", "对比最近两次录制"];
+const EXAMPLES = [
+  tr("My fans keep speeding up and slowing down. How do I fix that?", "平时风扇忽快忽慢，怎么调？"),
+  tr("Can it run cooler or quieter under full load?", "满载时能更凉或更安静吗？"),
+  tr("What else can I tune on my CPU?", "我的 CPU 还能怎么调？"),
+  tr("Compare my last two recordings", "对比最近两次录制"),
+];
 
 /** 链接和图片都不加载：内容由 AI 生成，不应该让它打开网页或向外发请求。 */
 const COMPONENTS: Components = {
@@ -52,7 +58,7 @@ function Waiting({ since, children }: { since: number; children?: ReactNode }) {
 
 function StepList({ steps, since }: { steps: ChatStep[]; since?: number }) {
   return (
-    <ul className="steps" aria-label="查询步骤">
+    <ul className="steps" aria-label={tr("Lookup steps", "查询步骤")}>
       {steps.map((step, index) => (
         <li key={index} data-state={step.state} title={step.state === "failed" ? step.result : step.detail}>
           <span>
@@ -60,7 +66,7 @@ function StepList({ steps, since }: { steps: ChatStep[]; since?: number }) {
             {step.state === "running" && since !== undefined && <Waiting since={since} />}
           </span>
           {step.result && (
-            <span className="muted">{step.state === "failed" ? "没查到" : step.result}</span>
+            <span className="muted">{step.state === "failed" ? tr("Nothing found", "没查到") : step.result}</span>
           )}
         </li>
       ))}
@@ -72,7 +78,7 @@ function StepList({ steps, since }: { steps: ChatStep[]; since?: number }) {
 const FinishedSteps = ({ steps }: { steps: ChatStep[] }) =>
   steps.length === 0 ? null : (
     <details className="finished-steps">
-      <summary>查了 {steps.length} 项数据</summary>
+      <summary>{tr(`Looked up ${plural(steps.length, "item")}`, `查了 ${steps.length} 项数据`)}</summary>
       <StepList steps={steps} />
     </details>
   );
@@ -94,10 +100,10 @@ function FanCurve({ plan }: { plan: FanPlan }) {
         ))}
         <span>
           <i style={{ background: palette.inkMuted }} />
-          现在（虚线）
+          {tr("Now (dashed)", "现在（虚线）")}
         </span>
       </div>
-      <Chart label="风扇曲线" option={option} height={220} />
+      <Chart label={tr("Fan curve", "风扇曲线")} option={option} height={220} />
     </figure>
   );
 }
@@ -116,7 +122,7 @@ export function AiPage() {
   const isEmpty = messages.length === 0 && !pending;
 
   if (settings.isPending) {
-    return <Message title="正在读取…" />;
+    return <Message title={tr("Loading…", "正在读取…")} />;
   }
   if (settings.isError) {
     return <LoadError error={settings.error} retry={() => settings.refetch()} />;
@@ -129,21 +135,26 @@ export function AiPage() {
       <Toolbar title="AI" detail={isReady ? model : undefined}>
         {!isEmpty && (
           <button type="button" onClick={clearChat}>
-            新对话
+            {tr("New chat", "新对话")}
           </button>
         )}
       </Toolbar>
       {!isReady ? (
-        <Message title="还没有填写 API key">
-          <p className="muted">可以用 DeepSeek，或其他兼容 OpenAI 格式的服务。</p>
+        <Message title={tr("No API key yet", "还没有填写 API key")}>
+          <p className="muted">
+            {tr(
+              "You can use DeepSeek or any other service with an OpenAI-compatible API.",
+              "可以用 DeepSeek，或其他兼容 OpenAI 格式的服务。",
+            )}
+          </p>
           <Link className="button" to="/settings">
-            去设置
+            {tr("Open settings", "去设置")}
           </Link>
         </Message>
       ) : (
         <div className="chat">
           {isEmpty ? (
-            <Message title="想调什么？">
+            <Message title={tr("What would you like to tune?", "想调什么？")}>
               <div className="examples">
                 {EXAMPLES.map((example) => (
                   <button key={example} type="button" onClick={() => void ask(example)}>
@@ -152,7 +163,7 @@ export function AiPage() {
                 ))}
               </div>
               <p className="muted hint">
-                数据会发给 {hostname}，不含窗口标题
+                {tr(`Data is sent to ${hostname}, without window titles`, `数据会发给 ${hostname}，不含窗口标题`)}
               </p>
             </Message>
           ) : (
@@ -206,7 +217,9 @@ function Conversation({ messages, pending }: { messages: ReturnType<typeof toDis
           {pending.messages.length > 0 && (
             <StepList
               // 停止或出错后，没做完的步骤不再显示为进行中。
-              steps={listSteps(pending.messages).filter((step) => pending.state === "running" || step.state !== "running")}
+              steps={listSteps(pending.messages).filter(
+                (step) => pending.state === "running" || step.state !== "running",
+              )}
               since={pending.state === "running" ? pending.waitingSince : undefined}
             />
           )}
@@ -220,9 +233,9 @@ function Conversation({ messages, pending }: { messages: ReturnType<typeof toDis
           )}
           {pending.state !== "running" && (
             <p className={pending.state === "failed" ? "danger" : "muted"}>
-              {pending.state === "failed" ? pending.error : "已停止"}
+              {pending.state === "failed" ? pending.error : tr("Stopped", "已停止")}{" "}
               <button type="button" className="text" onClick={() => void ask(pending.question)}>
-                重新回答
+                {tr("Answer again", "重新回答")}
               </button>
             </p>
           )}
@@ -257,8 +270,8 @@ function Composer({ isRunning }: { isRunning: boolean }) {
       }}
     >
       <textarea
-        aria-label="问题"
-        placeholder="问点什么，按回车发送"
+        aria-label={tr("Question", "问题")}
+        placeholder={tr("Ask something, press Enter to send", "问点什么，按回车发送")}
         rows={2}
         autoFocus
         value={text}
@@ -267,11 +280,11 @@ function Composer({ isRunning }: { isRunning: boolean }) {
       />
       {isRunning ? (
         <button type="button" onClick={stopAnswer}>
-          停止
+          {tr("Stop", "停止")}
         </button>
       ) : (
         <button type="submit" className="primary" disabled={text.trim() === ""}>
-          发送
+          {tr("Send", "发送")}
         </button>
       )}
     </form>

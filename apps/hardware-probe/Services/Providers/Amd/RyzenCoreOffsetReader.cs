@@ -45,7 +45,7 @@ public static class RyzenCoreOffsetReader
             Marshal.ThrowExceptionForHR(Execute(handle, "ioctl_get_code_name", [], codeName));
             if (codeName[0] != GraniteRidgeCodeName)
             {
-                throw new NotSupportedException("只支持读取 Ryzen 9000 桌面处理器的核心偏移");
+                throw new NotSupportedException("core offsets can only be read on Ryzen 9000 desktop processors");
             }
 
             using var pciMutex = new Mutex(false, PciMutexName);
@@ -97,7 +97,7 @@ public static class RyzenCoreOffsetReader
         {
             if (!pciMutex.WaitOne(PciMutexTimeout))
             {
-                throw new TimeoutException("其他监控软件正在占用硬件接口");
+                throw new TimeoutException("another monitoring app is using the hardware interface");
             }
         }
         catch (AbandonedMutexException)
@@ -109,7 +109,7 @@ public static class RyzenCoreOffsetReader
     private static byte[] LoadSmuModule()
     {
         using var stream = typeof(Computer).Assembly.GetManifestResourceStream(SmuModuleResource)
-            ?? throw new FileNotFoundException("缺少 RyzenSMU 模块");
+            ?? throw new FileNotFoundException("the RyzenSMU module is missing");
         using var buffer = new MemoryStream();
         stream.CopyTo(buffer);
         return buffer.ToArray();

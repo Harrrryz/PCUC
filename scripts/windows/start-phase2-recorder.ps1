@@ -23,7 +23,7 @@ function Test-RecorderApi {
 }
 
 if ($Desktop) {
-    if (Test-RecorderApi) { throw "端口 $ApiPort 上已有录制器在运行。" }
+    if (Test-RecorderApi) { throw "A recorder is already running on port $ApiPort." }
 
     $taskName = "PCUC Recorder $ApiPort"
     $taskArgs = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Minimized -File `"$PSCommandPath`" -DbPath `"$DbPath`" -ApiPort $ApiPort -TuningProfile `"$TuningProfile`" -RetainDays $RetainDays"
@@ -39,7 +39,7 @@ if ($Desktop) {
         Start-ScheduledTask -TaskName $taskName
         $deadline = (Get-Date).AddMinutes(3)
         while (-not (Test-RecorderApi)) {
-            if ((Get-Date) -gt $deadline) { throw "录制器没有启动，请确认电脑已登录桌面。" }
+            if ((Get-Date) -gt $deadline) { throw "The recorder did not start. Make sure someone is signed in to the desktop." }
             Start-Sleep -Milliseconds 500
         }
     }
@@ -48,8 +48,8 @@ if ($Desktop) {
         Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
     }
 
-    Write-Host "录制器已在桌面会话中启动：http://127.0.0.1:$ApiPort"
-    Write-Host "停止：.\scripts\windows\stop-phase2-recorder.ps1 -ApiPort $ApiPort"
+    Write-Host "The recorder is running in the desktop session: http://127.0.0.1:$ApiPort"
+    Write-Host "To stop it: .\scripts\windows\stop-phase2-recorder.ps1 -ApiPort $ApiPort"
     exit 0
 }
 
@@ -61,13 +61,13 @@ if (-not $isAdmin -and -not $NoProbe -and -not $Serve) {
     $shellPath = (Get-Process -Id $PID).Path
     $shellArgs = "-NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" -DbPath `"$DbPath`" -ApiPort $ApiPort -TuningProfile `"$TuningProfile`" -RetainDays $RetainDays"
 
-    Write-Host "采集 CPU 温度需要管理员权限，正在打开管理员窗口。"
+    Write-Host "Reading the CPU temperature needs administrator rights. Opening an administrator window."
     try {
         Start-Process -FilePath $shellPath -Verb RunAs -ArgumentList $shellArgs
     }
     catch {
-        Write-Host "未能获得管理员权限，录制没有启动：$($_.Exception.Message)"
-        Write-Host "如果不需要硬件数据，可以加 -NoProbe 运行。"
+        Write-Host "Administrator rights were not granted, so recording did not start: $($_.Exception.Message)"
+        Write-Host "Add -NoProbe if you do not need hardware data."
         exit 1
     }
     exit 0
@@ -110,14 +110,14 @@ Write-Host "RepoRoot : $repoRoot"
 Write-Host "DbPath   : $DbPath"
 Write-Host "ApiPort  : $ApiPort"
 Write-Host "NoProbe  : $($NoProbe.IsPresent)"
-Write-Host "BIOS 备注: $(if ($hasTuningProfile) { $TuningProfile } else { "未提供（可创建 $TuningProfile）" })"
+Write-Host "BIOS notes: $(if ($hasTuningProfile) { $TuningProfile } else { "none (you can create $TuningProfile)" })"
 Write-Host ""
 if ($Serve) {
-    Write-Host "只查看已有录制，不会新增数据。按 Ctrl+C 退出。"
+    Write-Host "Viewing existing recordings only. Press Ctrl+C to exit."
 }
 else {
-    Write-Host "正在记录，只保留最近 24 小时。需要长期保存时，在界面里点“开始录制”。"
-    Write-Host "按 Ctrl+C 停止。"
+    Write-Host "Logging, keeping only the last 24 hours. To keep data longer, click Start recording in the app."
+    Write-Host "Press Ctrl+C to stop."
 }
 Write-Host ""
 

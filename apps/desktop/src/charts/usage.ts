@@ -5,6 +5,7 @@ import { formatApp, formatClock, formatNumber, formatShortDate } from "../format
 import type { VisibleRange } from "./Chart";
 import type { Palette } from "./palette";
 import { escapeHtml, PLOT_LEFT, PLOT_RIGHT, ZOOM_INSIDE, zoomSlider } from "./timeline";
+import { tr } from "../language";
 
 export interface AppLoad {
   app: string;
@@ -69,10 +70,15 @@ export function assignUsageColors(
   for (const [app, value] of waiting) {
     if (slots.size < colorCount) {
       const used = new Set(slots.values());
-      slots.set(app, Array.from({ length: colorCount }, (_, slot) => slot).find((slot) => !used.has(slot))!);
+      slots.set(
+        app,
+        Array.from({ length: colorCount }, (_, slot) => slot).find((slot) => !used.has(slot))!,
+      );
       continue;
     }
-    const [lowest, slot] = [...slots].reduce((left, right) => (scores.get(left[0])! <= scores.get(right[0])! ? left : right));
+    const [lowest, slot] = [...slots].reduce((left, right) =>
+      scores.get(left[0])! <= scores.get(right[0])! ? left : right,
+    );
     if (scores.get(lowest)! * 2 >= value) {
       return;
     }
@@ -81,7 +87,7 @@ export function assignUsageColors(
   }
 }
 
-const OTHERS = "其他";
+const OTHERS = tr("Other", "其他");
 
 /** 从下往上堆叠：最下面是没有单独上色的软件合计。 */
 export function buildLayers(
@@ -90,8 +96,12 @@ export function buildLayers(
   slots: Map<string, number>,
   palette: Palette,
 ): UsageLayer[] {
-  const colored = apps.filter((app) => slots.has(app.app)).sort((left, right) => slots.get(left.app)! - slots.get(right.app)!);
-  const others = apps.filter((app) => !slots.has(app.app)).reduce((total, app) => sum(total, app.values), report.others);
+  const colored = apps
+    .filter((app) => slots.has(app.app))
+    .sort((left, right) => slots.get(left.app)! - slots.get(right.app)!);
+  const others = apps
+    .filter((app) => !slots.has(app.app))
+    .reduce((total, app) => sum(total, app.values), report.others);
   return [
     { name: OTHERS, color: palette.otherApp, values: others },
     ...colored.map((app) => ({ name: app.app, color: palette.apps[slots.get(app.app)!].fill, values: app.values })),
@@ -141,7 +151,7 @@ export function buildUsageChart(
           `<div class="tip-row"><i style="background:${colors.get(app) ?? palette.otherApp}"></i>${escapeHtml(app)}<b>${formatNumber(percent, 1)}%</b></div>`,
       )
       .join("");
-    return `<div class="tip"><strong>${formatTime(middleOf(bucket))}</strong><div class="tip-group">合计 ${formatNumber(total, 1)}%</div>${rows}</div>`;
+    return `<div class="tip"><strong>${formatTime(middleOf(bucket))}</strong><div class="tip-group">${tr("Total", "合计")} ${formatNumber(total, 1)}%</div>${rows}</div>`;
   };
 
   return {
@@ -173,7 +183,11 @@ export function buildUsageChart(
       backgroundColor: palette.raised,
       textStyle: { color: palette.ink, fontSize: 12 },
       extraCssText: "border-radius:12px;box-shadow:0 6px 28px rgba(0,0,0,.18)",
-      axisPointer: { type: "line", lineStyle: { color: palette.inkMuted, width: 1, type: "solid" }, label: { show: false } },
+      axisPointer: {
+        type: "line",
+        lineStyle: { color: palette.inkMuted, width: 1, type: "solid" },
+        label: { show: false },
+      },
       formatter: (params: Array<{ axisValue: number }>) => (params[0] ? describe(Number(params[0].axisValue)) : ""),
     },
     series: layers.map((layer) => ({

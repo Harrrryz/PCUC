@@ -1,5 +1,6 @@
 import type { AppSwitch, ForegroundApp, RecordingAnalysis } from "./api";
 import { formatApp } from "./format";
+import { CLAUSE_SEPARATOR, tr } from "./language";
 
 /** 切换次数太少时，中间值容易被一次偶然的后台活动带偏。 */
 export const MIN_SWITCHES = 5;
@@ -77,11 +78,13 @@ export function describeOffsets({ cores }: RecordingAnalysis): string {
     }
   }
   if (groups.size === 0) {
-    return "没有记录 CO 值";
+    return tr("No CO values recorded", "没有记录 CO 值");
   }
   return [...groups.values()].every((offsets) => offsets.size === 1)
-    ? [...groups].map(([ccd, offsets]) => `${ccd === null ? "" : `CCD${ccd} `}CO ${[...offsets][0]}`).join("，")
-    : "各核心 CO 值见下表";
+    ? [...groups]
+        .map(([ccd, offsets]) => `${ccd === null ? "" : `CCD${ccd} `}CO ${[...offsets][0]}`)
+        .join(CLAUSE_SEPARATOR)
+    : tr("CO values are in the table below", "各核心 CO 值见下表");
 }
 
 /** 例如 4600、4800 变成“4.6G 以下”“4.6–4.8”“4.8G 以上”。 */
@@ -90,8 +93,8 @@ export function describeBands(edges: number[]): string[] {
   return edges.length === 0
     ? []
     : [
-        `${text(edges[0])}G 以下`,
+        tr(`Below ${text(edges[0])}G`, `${text(edges[0])}G 以下`),
         ...edges.slice(1).map((edge, index) => `${text(edges[index])}–${text(edge)}`),
-        `${text(edges[edges.length - 1])}G 以上`,
+        tr(`Above ${text(edges[edges.length - 1])}G`, `${text(edges[edges.length - 1])}G 以上`),
       ];
 }

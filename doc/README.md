@@ -36,6 +36,7 @@
 
 | 路径 | 内容说明 |
 | --- | --- |
+| [doc/api.md](./api.md) | 录制器的本机接口、启动脚本和逐核调校数据说明。 |
 | [doc/setup/dependency-tracker.md](./setup/dependency-tracker.md) | 依赖与外部软件追踪。区分“仓库已落代码依赖”和“运行时外部软件/SDK/驱动”，并记录当前机器的已安装状态。看“需要装什么、哪些只是规划”，读这里。 |
 | [doc/setup/superpowers-setup.md](./setup/superpowers-setup.md) | `superpowers` skills 接入说明。记录当前机器如何把 `obra/superpowers` 接到 Codex，以及后续如何更新和排障。 |
 

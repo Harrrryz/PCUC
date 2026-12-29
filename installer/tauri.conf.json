@@ -13,7 +13,8 @@
     "windows": {
       "nsis": {
         "installMode": "perMachine",
-        "languages": ["SimpChinese"],
+        "languages": ["English", "SimpChinese"],
+        "displayLanguageSelector": true,
         "installerIcon": "icons/icon.ico",
         "installerHooks": "../../../installer/hooks.nsh"
       }

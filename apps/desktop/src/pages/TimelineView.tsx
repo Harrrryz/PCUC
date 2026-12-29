@@ -22,19 +22,14 @@ import {
 } from "../charts/data";
 import { buildHeatmap, CORE_METRICS } from "../charts/heatmap";
 import { PALETTES, type Palette } from "../charts/palette";
-import {
-  assignUsageColors,
-  buildLayers,
-  buildUsageChart,
-  hideApps,
-  mergeApps,
-} from "../charts/usage";
+import { assignUsageColors, buildLayers, buildUsageChart, hideApps, mergeApps } from "../charts/usage";
 import { buildPanels, buildTimeline, type ChartMetric, type Panel } from "../charts/timeline";
 import { Segmented } from "../components";
 import { formatApp, formatClock, formatDuration, formatNumber, formatRange } from "../format";
 import { useTheme } from "../theme";
 import { UsageLegend, useHiddenApps } from "./AnalysisView";
 import { RiseList } from "./Rises";
+import { tr } from "../language";
 
 /** 超过这个时长时，放大后重新读取所选时间段以显示更多细节。 */
 const REFETCH_DETAIL_AFTER_MS = 10 * 60_000;
@@ -121,10 +116,7 @@ export function TimelineView({
   });
 
   const data = needsDetail && detail.data ? detail.data : full;
-  const apps = useMemo(
-    () => summarizeApps(full.foreground_activity, settled.startMs, settled.endMs),
-    [full, settled],
-  );
+  const apps = useMemo(() => summarizeApps(full.foreground_activity, settled.startMs, settled.endMs), [full, settled]);
   const usageRange = needsDetail ? settled : bounds;
   const usage = useQuery({
     queryKey: ["app-usage", sessionId, usageRange.startMs, usageRange.endMs, bounds.startMs],
@@ -183,18 +175,18 @@ export function TimelineView({
           <div className="panel-head">
             <Legend items={panels[chartMetric].lines.filter((line) => line.points.length > 0)} />
             <span className="muted">
-              {follow?.isPaused && "已停住，移开鼠标继续 · "}
+              {follow?.isPaused && tr("Paused, move the mouse away to continue · ", "已停住，移开鼠标继续 · ")}
               {formatRange(visible.startMs, visible.endMs)}
             </span>
             {isZoomed && (
               <button type="button" className="text" onClick={() => onZoom(null)}>
-                显示全程
+                {tr("Show all", "显示全程")}
               </button>
             )}
           </div>
           <div className="chart-fill">
             <Chart
-              label={`${panels[chartMetric].title}和正在使用的软件`}
+              label={tr(`${panels[chartMetric].title} and app in use`, `${panels[chartMetric].title}和正在使用的软件`)}
               option={option}
               visible={visible}
               onZoom={(range) => onZoom(coversAll(range, bounds) ? null : range)}
@@ -204,25 +196,29 @@ export function TimelineView({
             />
           </div>
           {apps.length > 0 && (
-            <ul className="apps" aria-label="软件使用时长">
+            <ul className="apps" aria-label={tr("Time used by app", "软件使用时长")}>
               {apps.slice(0, MAX_LISTED_APPS).map((item) => (
                 <li key={item.app}>
                   {item.app}
                   <span className="muted">{formatDuration(item.durationMs)}</span>
                 </li>
               ))}
-              {apps.length > MAX_LISTED_APPS && <li className="muted">另外 {apps.length - MAX_LISTED_APPS} 个</li>}
+              {apps.length > MAX_LISTED_APPS && (
+                <li className="muted">
+                  {tr(`${apps.length - MAX_LISTED_APPS} more`, `另外 ${apps.length - MAX_LISTED_APPS} 个`)}
+                </li>
+              )}
             </ul>
           )}
         </section>
         {usageChart && (
           <section className="panel cores">
             <div className="panel-head">
-              <h2>CPU 软件占用</h2>
+              <h2>{tr("CPU usage by app", "CPU 软件占用")}</h2>
               <UsageLegend layers={usageChart.layers} hidden={hiddenApps} onToggle={toggleApp} />
             </div>
             <Chart
-              label="CPU 软件占用"
+              label={tr("CPU usage by app", "CPU 软件占用")}
               option={usageChart.option}
               height={USAGE_HEIGHT}
               visible={visible}
@@ -235,9 +231,9 @@ export function TimelineView({
         {grid.cores.length > 0 && (
           <section className="panel cores">
             <div className="panel-head">
-              <h2>核心</h2>
+              <h2>{tr("Cores", "核心")}</h2>
               <Segmented
-                label="核心指标"
+                label={tr("Core metric", "核心指标")}
                 options={(Object.keys(CORE_METRICS) as CoreMetric[]).map((value) => ({
                   value,
                   label: CORE_METRICS[value].label,
@@ -252,7 +248,7 @@ export function TimelineView({
               </div>
             </div>
             <Chart
-              label="每个核心随时间的变化"
+              label={tr("Each core over time", "每个核心随时间的变化")}
               option={heatmap.option}
               height={heatmap.height}
               onHover={onHover}
@@ -304,7 +300,7 @@ function MetricTabs({
   onChange: (metric: ChartMetric) => void;
 }) {
   return (
-    <div className="metrics" role="radiogroup" aria-label="图表指标">
+    <div className="metrics" role="radiogroup" aria-label={tr("Chart metric", "图表指标")}>
       {(Object.keys(panels) as ChartMetric[]).map((metric) => {
         const { title, unit, lines } = panels[metric];
         const [main, second] = lines;
@@ -345,20 +341,20 @@ function Usage({ groups, endMs }: { groups: RankingGroup[]; endMs: number }) {
   return (
     <section>
       <div className="spread">
-        <h2>占用最高</h2>
+        <h2>{tr("Top usage", "占用最高")}</h2>
         <Segmented
-          label="占用类型"
+          label={tr("Usage type", "占用类型")}
           options={[
             { value: "cpu", label: "CPU" },
-            { value: "memory", label: "内存" },
-            { value: "gpu", label: "显卡" },
+            { value: "memory", label: tr("Memory", "内存") },
+            { value: "gpu", label: tr("GPU", "显卡") },
           ]}
           value={groupId}
           onChange={setGroupId}
         />
       </div>
       <p className="muted hint">{formatClock(endMs)}</p>
-      {entries.length === 0 && <p className="muted">没有数据</p>}
+      {entries.length === 0 && <p className="muted">{tr("No data", "没有数据")}</p>}
       <ol className="ranking">
         {entries.map((entry) => (
           <li key={entry.id}>

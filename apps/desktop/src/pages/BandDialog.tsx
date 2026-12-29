@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 
 import { loadBandSoftware } from "../api";
 import { formatApp, formatNumber, formatSeconds } from "../format";
+import { tr } from "../language";
 
 export interface SelectedBand {
   core: number;
@@ -44,34 +45,38 @@ export function BandDialog({
   return (
     <dialog
       ref={dialog}
-      aria-label="当时的软件"
+      aria-label={tr("Apps at that time", "当时的软件")}
       onClose={onClose}
       onClick={(event) => event.target === dialog.current && dialog.current.close()}
     >
       <div className="dialog-body">
         <header>
           <div>
-            <p className="muted">核心 {selected.core}</p>
+            <p className="muted">
+              {tr("Core", "核心")} {selected.core}
+            </p>
             <h1>{selected.label}</h1>
-            <p className="muted">活跃 {formatSeconds(selected.seconds)}</p>
+            <p className="muted">
+              {tr("Active for", "活跃")} {formatSeconds(selected.seconds)}
+            </p>
           </div>
-          <button type="button" aria-label="关闭" onClick={() => dialog.current?.close()}>
+          <button type="button" aria-label={tr("Close", "关闭")} onClick={() => dialog.current?.close()}>
             ✕
           </button>
         </header>
-        {software.isPending && <p className="muted">正在读取…</p>}
-        {software.isError && <p className="danger">读取失败</p>}
+        {software.isPending && <p className="muted">{tr("Loading…", "正在读取…")}</p>}
+        {software.isError && <p className="danger">{tr("Couldn't load", "读取失败")}</p>}
         {software.data && (
           <>
             <section>
-              <h2>CPU 占用最高</h2>
+              <h2>{tr("Highest CPU usage", "CPU 占用最高")}</h2>
               <Ranking
                 items={mergeByName(software.data.apps, (item) => item.average_percent)}
                 format={(percent) => `${formatNumber(percent, 1)}%`}
               />
             </section>
             <section>
-              <h2>前台软件</h2>
+              <h2>{tr("Apps in use", "前台软件")}</h2>
               <Ranking items={mergeByName(software.data.foreground, (item) => item.seconds)} format={formatSeconds} />
             </section>
           </>
@@ -86,7 +91,7 @@ const MAX_ITEMS = 5;
 function Ranking({ items, format }: { items: Array<[string, number]>; format: (value: number) => string }) {
   const largest = items[0]?.[1] ?? 0;
   if (largest <= 0) {
-    return <p className="muted">没有数据</p>;
+    return <p className="muted">{tr("No data", "没有数据")}</p>;
   }
   return (
     <ol className="ranking">

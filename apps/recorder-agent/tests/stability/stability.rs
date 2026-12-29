@@ -103,7 +103,7 @@ FATAL ERROR: Could not find Prime95!"#;
                 message: "The Prime95 process doesn't use enough CPU power anymore".into(),
             },
             WorkerEvent::CoreLowLoad { core: 11 },
-            WorkerEvent::Failed { message: "CoreCycler 出错：Could not find Prime95!".into() },
+            WorkerEvent::Failed { message: "CoreCycler error: Could not find Prime95!".into() },
         ]
     );
 }
@@ -252,11 +252,11 @@ async fn explains_why_a_test_cannot_start() {
     };
     let start = |core: u32| json!({ "multi_seconds": null, "core_seconds": 120, "cores": [core] });
 
-    assert_eq!(request("POST", "/stability/start", start(3)).await, (409, "没有这个核心".into()));
+    assert_eq!(request("POST", "/stability/start", start(3)).await, (409, "There is no such core".into()));
     set_paused(&conn, true).unwrap();
-    assert_eq!(request("POST", "/stability/start", start(6)).await, (409, "现在暂停了记录，请先继续记录".into()));
+    assert_eq!(request("POST", "/stability/start", start(6)).await, (409, "Logging is paused. Resume logging first.".into()));
     let missing = json!({ "path": file.path() });
-    assert_eq!(request("PUT", "/stability/tools/corecycler", missing).await, (409, "这里没有 CoreCycler".into()));
+    assert_eq!(request("PUT", "/stability/tools/corecycler", missing).await, (409, "CoreCycler isn't here".into()));
     let (status, body) = request("GET", "/stability", Value::Null).await;
     let body = serde_json::from_str::<Value>(&body).unwrap();
     assert_eq!((status, &body["active"], &body["last_test"]), (200, &Value::Null, &Value::Null));

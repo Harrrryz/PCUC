@@ -25,9 +25,9 @@ pub async fn read_core_offsets(
         .args(build_probe_args(probe_command, &["--read-core-offsets"]))
         .kill_on_drop(true)
         .output();
-    let output = timeout(READ_TIMEOUT, output).await.context("读取超时")??;
+    let output = timeout(READ_TIMEOUT, output).await.context("timed out")??;
     ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr).trim());
-    let slots = serde_json::from_slice::<Vec<CoreOffsetSlot>>(&output.stdout).context("探针输出格式不正确")?;
+    let slots = serde_json::from_slice::<Vec<CoreOffsetSlot>>(&output.stdout).context("unexpected probe output")?;
     assign_offsets_to_cores(&slots, cores)
 }
 
@@ -44,7 +44,7 @@ pub fn assign_offsets_to_cores(
     let is_matching = !slots.is_empty()
         && slots.len() == cores.len()
         && slots.iter().zip(&cores).all(|(slot, core)| core.ccd_index == Some(slot.ccd));
-    ensure!(is_matching, "读到 {} 个偏移，与 {} 个核心对不上", slots.len(), cores.len());
+    ensure!(is_matching, "read {} offsets, which does not match {} cores", slots.len(), cores.len());
     Ok(slots
         .iter()
         .zip(cores)

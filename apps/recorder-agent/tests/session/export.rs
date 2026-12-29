@@ -87,7 +87,7 @@ fn exports_session_json_with_summary_events_and_telemetry() {
     assert_eq!(payload["analysis_bundle"]["metric_summary"]["items"][0]["key"], "cpu.package.temp");
     assert_eq!(
         payload["analysis_bundle"]["anomaly_candidates"][0]["label"],
-        "CPU 温度 抬升"
+        "CPU temperature rise"
     );
     assert_eq!(
         payload["analysis_bundle"]["evidence_refs"][0]["kind"],

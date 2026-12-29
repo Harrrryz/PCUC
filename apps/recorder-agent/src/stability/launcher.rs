@@ -5,7 +5,8 @@ use std::{
 
 use anyhow::Context;
 
-use crate::stability::{WorkerJob, WORKER_ARGUMENT};
+use crate::support::language::{current_language, tr};
+use crate::stability::{WorkerJob, WorkerRequest, WORKER_ARGUMENT};
 
 /// 关闭 `input` 就会停止工作进程；`output` 读完表示它已经退出。
 pub struct Worker {
@@ -15,7 +16,8 @@ pub struct Worker {
 
 pub fn start_worker(job: &WorkerJob) -> anyhow::Result<Worker> {
     let mut worker = if is_elevated() { start_as_desktop_user()? } else { start_directly()? };
-    writeln!(worker.input, "{}", serde_json::to_string(job)?)?;
+    let request = WorkerRequest { language: current_language(), job: job.clone() };
+    writeln!(worker.input, "{}", serde_json::to_string(&request)?)?;
     worker.input.flush()?;
     Ok(worker)
 }
@@ -26,7 +28,7 @@ fn start_directly() -> anyhow::Result<Worker> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .context("无法启动测试进程")?;
+        .context(tr("Couldn't start the test process", "无法启动测试进程"))?;
     Ok(Worker {
         input: Box::new(child.stdin.take().context("worker has no input")?),
         output: Box::new(child.stdout.take().context("worker has no output")?),
@@ -79,7 +81,7 @@ mod windows_impl {
     };
 
     use super::Worker;
-    use crate::stability::WORKER_ARGUMENT;
+    use crate::{stability::WORKER_ARGUMENT, support::language::tr};
 
     /// 接管句柄，离开作用域时自动关闭。
     fn own(handle: HANDLE) -> OwnedHandle {
@@ -122,10 +124,10 @@ mod windows_impl {
     fn desktop_user_token() -> anyhow::Result<OwnedHandle> {
         let mut process_id = 0;
         unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut process_id)) };
-        anyhow::ensure!(process_id != 0, "没有登录桌面，无法开始测试");
+        anyhow::ensure!(process_id != 0, tr("Can't start the test: nobody is signed in to the desktop", "没有登录桌面，无法开始测试"));
         let process = own(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id)? });
         let token = open_token(raw(&process), TOKEN_DUPLICATE | TOKEN_QUERY)?;
-        anyhow::ensure!(!is_token_elevated(&token)?, "桌面以管理员权限运行，无法用普通权限开始测试");
+        anyhow::ensure!(!is_token_elevated(&token)?, tr("Can't start the test without administrator rights, because the desktop itself runs as administrator", "桌面以管理员权限运行，无法用普通权限开始测试"));
 
         let mut primary = HANDLE::default();
         unsafe {
@@ -185,7 +187,7 @@ mod windows_impl {
                 &startup,
                 &mut process,
             )
-            .context("无法用普通权限启动测试进程")?;
+            .context(tr("Couldn't start the test process without administrator rights", "无法用普通权限启动测试进程"))?;
         }
         drop((own(process.hProcess), own(process.hThread)));
         Ok(Worker { input: Box::new(File::from(input)), output: Box::new(File::from(output)) })

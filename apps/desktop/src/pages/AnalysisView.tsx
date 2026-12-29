@@ -18,27 +18,38 @@ import {
   type RecordingAnalysis,
 } from "../api";
 import { Chart, type VisibleRange } from "../charts/Chart";
-import {
-  buildCurveChart,
-  MIN_CURVE_POINTS,
-  TEMPERATURE_CURVE,
-  VOLTAGE_CURVE,
-  type CurveStyle,
-} from "../charts/curve";
+import { buildCurveChart, MIN_CURVE_POINTS, TEMPERATURE_CURVE, VOLTAGE_CURVE, type CurveStyle } from "../charts/curve";
 import { heatStep, PALETTES, readableInk, type Palette } from "../charts/palette";
-import { assignUsageColors, buildLayers, buildUsageChart, hideApps, mergeApps, type AppLoad, type UsageLayer } from "../charts/usage";
+import {
+  assignUsageColors,
+  buildLayers,
+  buildUsageChart,
+  hideApps,
+  mergeApps,
+  type AppLoad,
+  type UsageLayer,
+} from "../charts/usage";
 import { LoadError, Message, Segmented } from "../components";
 import { formatApp, formatChange, formatNumber, formatSeconds, formatShortDate } from "../format";
 import { useTheme } from "../theme";
-import { LIMITS } from "../tuning";
+import { describeExtraCores, LIMITS } from "../tuning";
 import { BandDialog, type SelectedBand } from "./BandDialog";
+import { CLAUSE_SEPARATOR, plural, tr } from "../language";
 
 const CHART_HEIGHT = 210;
 const MAX_LISTED_APPS = 8;
 const REACHED_RATIO = 0.98;
 
 /** 整段录制的统计；随时间的变化在“时间轴”里看。 */
-export function AnalysisView({ sessionId, baseId, bounds }: { sessionId: string; baseId: string; bounds: VisibleRange }) {
+export function AnalysisView({
+  sessionId,
+  baseId,
+  bounds,
+}: {
+  sessionId: string;
+  baseId: string;
+  bounds: VisibleRange;
+}) {
   const palette = PALETTES[useTheme().mode];
   const analysis = useQuery({ queryKey: ["analysis", sessionId], queryFn: () => loadAnalysis(sessionId) });
   const base = useQuery({
@@ -48,7 +59,7 @@ export function AnalysisView({ sessionId, baseId, bounds }: { sessionId: string;
   });
 
   if (analysis.isPending) {
-    return <Message title="正在分析…" />;
+    return <Message title={tr("Analyzing…", "正在分析…")} />;
   }
   if (analysis.isError) {
     return <LoadError error={analysis.error} retry={() => analysis.refetch()} />;
@@ -57,23 +68,25 @@ export function AnalysisView({ sessionId, baseId, bounds }: { sessionId: string;
   const compared = baseId === "" ? undefined : base.data;
   return (
     <div className="analysis">
-      {baseId !== "" && base.isError && <p className="analysis-note danger">读取对比的录制失败</p>}
+      {baseId !== "" && base.isError && (
+        <p className="analysis-note danger">{tr("Couldn't load the recording to compare", "读取对比的录制失败")}</p>
+      )}
       {data.cores.length > 0 && <Facts data={data} />}
       <div className="cards">
         {data.cores.length > 0 ? (
           <>
-            <Card title="核心频率分布">
+            <Card title={tr("Clock distribution by core", "核心频率分布")}>
               <CoreBands sessionId={sessionId} data={data} palette={palette} />
             </Card>
-            <Card title="功耗、电流、温度上限">
+            <Card title={tr("Power, current and temperature limits", "功耗、电流、温度上限")}>
               <Limits data={data} />
             </Card>
             <Card
-              title="频率–电压曲线"
+              title={tr("Clock–voltage curve", "频率–电压曲线")}
               legend={compared && <CompareLegend palette={palette} />}
             >
               <Curve
-                label="频率和电压的关系"
+                label={tr("How voltage changes with clock", "频率和电压的关系")}
                 points={data.voltage_by_clock}
                 base={compared?.voltage_by_clock}
                 style={VOLTAGE_CURVE}
@@ -81,11 +94,11 @@ export function AnalysisView({ sessionId, baseId, bounds }: { sessionId: string;
               />
             </Card>
             <Card
-              title="功耗–温度曲线"
+              title={tr("Power–temperature curve", "功耗–温度曲线")}
               legend={compared && <CompareLegend palette={palette} />}
             >
               <Curve
-                label="功耗和温度的关系"
+                label={tr("How temperature changes with power", "功耗和温度的关系")}
                 points={data.temperature_by_power}
                 base={compared?.temperature_by_power}
                 style={TEMPERATURE_CURVE}
@@ -94,7 +107,9 @@ export function AnalysisView({ sessionId, baseId, bounds }: { sessionId: string;
             </Card>
           </>
         ) : (
-          <p className="analysis-note muted">这条录制没有硬件数据，只能看软件占用。</p>
+          <p className="analysis-note muted">
+            {tr("This recording has no hardware data, only app usage.", "这条录制没有硬件数据，只能看软件占用。")}
+          </p>
         )}
         <Software sessionId={sessionId} data={data} bounds={bounds} palette={palette} />
       </div>
@@ -102,15 +117,7 @@ export function AnalysisView({ sessionId, baseId, bounds }: { sessionId: string;
   );
 }
 
-function Card({
-  title,
-  legend,
-  children,
-}: {
-  title: ReactNode;
-  legend?: ReactNode;
-  children: ReactNode;
-}) {
+function Card({ title, legend, children }: { title: ReactNode; legend?: ReactNode; children: ReactNode }) {
   return (
     <section className="card">
       <div className="spread">
@@ -124,10 +131,13 @@ function Card({
 
 function Facts({ data }: { data: RecordingAnalysis }) {
   const facts: Array<{ title: string; value: string; note?: string }> = [
-    { title: "硬件错误", value: `${data.hardware_error_count} 次` },
-    { title: "活跃过的核心", value: `${countTestedCores(data)} / ${data.cores.length}` },
-    { title: "全核满载", value: formatSeconds(data.all_core_seconds) },
-    { title: "数据时长", value: formatSeconds(data.sampled_seconds), note: describeOffsets(data) },
+    {
+      title: tr("Hardware errors", "硬件错误"),
+      value: tr(String(data.hardware_error_count), `${data.hardware_error_count} 次`),
+    },
+    { title: tr("Cores used", "活跃过的核心"), value: `${countTestedCores(data)} / ${data.cores.length}` },
+    { title: tr("All cores loaded", "全核满载"), value: formatSeconds(data.all_core_seconds) },
+    { title: tr("Data length", "数据时长"), value: formatSeconds(data.sampled_seconds), note: describeOffsets(data) },
   ];
   return (
     <dl className="facts">
@@ -147,38 +157,57 @@ function Facts({ data }: { data: RecordingAnalysis }) {
 function CoreBands({ sessionId, data, palette }: { sessionId: string; data: RecordingAnalysis; palette: Palette }) {
   const [selected, setSelected] = useState<SelectedBand | null>(null);
   const bands = describeBands(data.band_edges_mhz);
-  const isNewCcd = (core: CoreActivity, index: number) => index > 0 && core.ccd_index !== data.cores[index - 1].ccd_index;
+  const isNewCcd = (core: CoreActivity, index: number) =>
+    index > 0 && core.ccd_index !== data.cores[index - 1].ccd_index;
   return (
     <>
       <table className="bands">
         <thead>
           <tr>
-            <th>核心</th>
-            <th className="number">CO 降压</th>
+            <th>{tr("Core", "核心")}</th>
+            <th className="number">{tr("CO", "CO 降压")}</th>
             {bands.map((band) => (
               <th key={band}>{band}</th>
             ))}
-            <th title="从空闲直接冲到高频的次数。每秒只记录一次，实际会更多">升频次数</th>
+            <th
+              title={tr(
+                "How often the core jumped straight from idle to a high clock. Sampled once a second, so the real number is higher.",
+                "从空闲直接冲到高频的次数。每秒只记录一次，实际会更多",
+              )}
+            >
+              {tr("Boosts", "升频次数")}
+            </th>
           </tr>
         </thead>
         <tbody>
           {data.cores.map((core, index) => (
             <tr key={core.core_index} className={isNewCcd(core, index) ? "new-ccd" : undefined}>
-              <td title={core.max_clock_mhz === null ? undefined : `最高 ${formatNumber(core.max_clock_mhz)} MHz`}>
-                核心 {core.core_index}
-                {core.hardware_error_count > 0 && <b className="danger"> 报错 {core.hardware_error_count} 次</b>}
+              <td
+                title={
+                  core.max_clock_mhz === null
+                    ? undefined
+                    : `${tr("Highest", "最高")} ${formatNumber(core.max_clock_mhz)} MHz`
+                }
+              >
+                {tr("Core", "核心")} {core.core_index}
+                {core.hardware_error_count > 0 && (
+                  <b className="danger">
+                    {" "}
+                    {tr(plural(core.hardware_error_count, "error"), `报错 ${core.hardware_error_count} 次`)}
+                  </b>
+                )}
               </td>
               <td className="number muted">{core.bios_offset ?? "–"}</td>
               {core.band_seconds.map((seconds, band) => (
                 <BandCell
                   key={bands[band]}
-                  label={`核心 ${core.core_index}，${bands[band]}`}
+                  label={`${tr("Core", "核心")} ${core.core_index}${CLAUSE_SEPARATOR}${bands[band]}`}
                   seconds={seconds}
                   palette={palette}
                   onClick={() => setSelected({ core: core.core_index, band, label: bands[band], seconds })}
                 />
               ))}
-              <td>{core.jump_count} 次</td>
+              <td>{tr(String(core.jump_count), `${core.jump_count} 次`)}</td>
             </tr>
           ))}
         </tbody>
@@ -211,7 +240,7 @@ function BandCell({
     <td>
       <button
         type="button"
-        aria-label={`${label}，${formatSeconds(seconds)}`}
+        aria-label={`${label}${CLAUSE_SEPARATOR}${formatSeconds(seconds)}`}
         style={{ background, color: readableInk(background) }}
         onClick={onClick}
       >
@@ -224,9 +253,7 @@ function BandCell({
 function Limits({ data }: { data: RecordingAnalysis }) {
   const highest = [...new Set(data.cores.map((core) => core.ccd_index))].flatMap((ccd) => {
     const clocks = data.cores.filter((core) => core.ccd_index === ccd).flatMap((core) => core.max_clock_mhz ?? []);
-    return clocks.length > 0
-      ? [`${ccd === null ? "" : `CCD${ccd} `}${formatNumber(Math.max(...clocks))} MHz`]
-      : [];
+    return clocks.length > 0 ? [`${ccd === null ? "" : `CCD${ccd} `}${formatNumber(Math.max(...clocks))} MHz`] : [];
   });
   return (
     <div className="limits">
@@ -234,8 +261,12 @@ function Limits({ data }: { data: RecordingAnalysis }) {
         <Limit key={item.kind} item={item} />
       ))}
       <p className="muted hint">
-        最高频率 {highest.join("，")}
-        {data.max_clock_limit_mhz !== null && `（上限 ${formatNumber(data.max_clock_limit_mhz)} MHz）`}
+        {tr("Highest clock", "最高频率")} {highest.join(CLAUSE_SEPARATOR)}
+        {data.max_clock_limit_mhz !== null &&
+          tr(
+            ` (limit ${formatNumber(data.max_clock_limit_mhz)} MHz)`,
+            `（上限 ${formatNumber(data.max_clock_limit_mhz)} MHz）`,
+          )}
       </p>
     </div>
   );
@@ -250,9 +281,16 @@ function Limit({ item }: { item: LimitPeak }) {
       <div className="spread">
         <span>{name}</span>
         <span>
-          最高 {formatNumber(item.max)}
-          {item.limit === null ? ` ${unit} · 没有记录上限` : ` / ${formatNumber(item.limit)} ${unit}`}
-          {isReached && <b className="danger"> · 碰到约 {formatSeconds(Math.max(1, item.reached_seconds))}</b>}
+          {tr("Highest", "最高")} {formatNumber(item.max)}
+          {item.limit === null
+            ? ` ${unit} · ${tr("limit not recorded", "没有记录上限")}`
+            : ` / ${formatNumber(item.limit)} ${unit}`}
+          {isReached && (
+            <b className="danger">
+              {" "}
+              · {tr("at limit for about", "碰到约")} {formatSeconds(Math.max(1, item.reached_seconds))}
+            </b>
+          )}
         </span>
       </div>
       {item.limit !== null && (
@@ -269,11 +307,11 @@ function CompareLegend({ palette }: { palette: Palette }) {
     <div className="legend compare">
       <span>
         <i style={{ background: palette.cpu }} />
-        这次
+        {tr("This one", "这次")}
       </span>
       <span>
         <i style={{ background: palette.inkMuted }} />
-        对比（虚线）
+        {tr("Compared (dashed)", "对比（虚线）")}
       </span>
     </div>
   );
@@ -294,7 +332,7 @@ function Curve({
 }) {
   const option = useMemo(() => buildCurveChart(points, base, style, palette), [points, base, style, palette]);
   return points.length < MIN_CURVE_POINTS ? (
-    <NotEnough>数据不够，建议录 20 分钟以上。</NotEnough>
+    <NotEnough>{tr("Not enough data. Record for 20 minutes or more.", "数据不够，建议录 20 分钟以上。")}</NotEnough>
   ) : (
     <Chart label={label} option={option} height={CHART_HEIGHT} />
   );
@@ -339,32 +377,36 @@ function Software({
   return (
     <>
       <Card
-        title="CPU 软件占用"
+        title={tr("CPU usage by app", "CPU 软件占用")}
         legend={<UsageLegend layers={layers} hidden={hidden} onToggle={toggle} />}
       >
         {usage.isError ? (
-          <NotEnough>读取失败</NotEnough>
+          <NotEnough>{tr("Couldn't load", "读取失败")}</NotEnough>
         ) : !option || apps.length === 0 ? (
-          <NotEnough>{usage.isPending ? "正在读取…" : "没有软件数据"}</NotEnough>
+          <NotEnough>{usage.isPending ? tr("Loading…", "正在读取…") : tr("No app data", "没有软件数据")}</NotEnough>
         ) : (
-          <Chart label="CPU 软件占用" option={option} height={CHART_HEIGHT} />
+          <Chart label={tr("CPU usage by app", "CPU 软件占用")} option={option} height={CHART_HEIGHT} />
         )}
       </Card>
       <Card
-        title={tab === "switches" ? "软件切换影响" : "平均占用"}
+        title={tab === "switches" ? tr("Effect of switching apps", "软件切换影响") : tr("Average usage", "平均占用")}
         legend={
           <Segmented
-            label="软件统计"
+            label={tr("App statistics", "软件统计")}
             options={[
-              { value: "switches", label: "切换" },
-              { value: "average", label: "平均占用" },
+              { value: "switches", label: tr("Switching", "切换") },
+              { value: "average", label: tr("Average usage", "平均占用") },
             ]}
             value={tab}
             onChange={setChosen}
           />
         }
       >
-        {tab === "switches" ? <Switches items={switches} /> : <Averages apps={apps} layers={layers} palette={palette} />}
+        {tab === "switches" ? (
+          <Switches items={switches} />
+        ) : (
+          <Averages apps={apps} layers={layers} palette={palette} />
+        )}
       </Card>
     </>
   );
@@ -402,7 +444,7 @@ export function UsageLegend({
             key={layer.name}
             type="button"
             aria-pressed={isShown}
-            title={isShown ? "点击隐藏" : "点击显示"}
+            title={isShown ? tr("Click to hide", "点击隐藏") : tr("Click to show", "点击显示")}
             onClick={() => onToggle(layer.name)}
           >
             <i style={{ background: layer.color }} />
@@ -418,7 +460,7 @@ function Averages({ apps, layers, palette }: { apps: AppLoad[]; layers: UsageLay
   const shown = apps.slice(0, MAX_LISTED_APPS);
   const colorOf = (app: string) => layers.find((layer) => layer.name === app)?.color ?? palette.otherApp;
   if (shown.length === 0) {
-    return <p className="muted">没有数据</p>;
+    return <p className="muted">{tr("No data", "没有数据")}</p>;
   }
   return (
     <ol className="ranking">
@@ -443,23 +485,35 @@ function Averages({ apps, layers, palette }: { apps: AppLoad[]; layers: UsageLay
 function Switches({ items }: { items: SwitchSummary[] }) {
   const [opened, setOpened] = useState<string | null>(null);
   if (items.length === 0) {
-    return <p className="muted">这段时间没有切换过软件。</p>;
+    return <p className="muted">{tr("No app switches during this time.", "这段时间没有切换过软件。")}</p>;
   }
   return (
     <div className="switches">
       <table>
         <thead>
           <tr>
-            <th>软件</th>
-            <th className="number">使用时长</th>
-            <th className="number">切换</th>
-            <th className="number" title="切换前后各 5 秒的最高值之差">
-              功耗变化
+            <th>{tr("App", "软件")}</th>
+            <th className="number">{tr("Time used", "使用时长")}</th>
+            <th className="number">{tr("Switches", "切换")}</th>
+            <th
+              className="number"
+              title={tr(
+                "Difference between the highest values in the 5 seconds before and after the switch",
+                "切换前后各 5 秒的最高值之差",
+              )}
+            >
+              {tr("Power change", "功耗变化")}
             </th>
-            <th className="number" title="切换前后各 5 秒的最高值之差">
-              温度变化
+            <th
+              className="number"
+              title={tr(
+                "Difference between the highest values in the 5 seconds before and after the switch",
+                "切换前后各 5 秒的最高值之差",
+              )}
+            >
+              {tr("Temp change", "温度变化")}
             </th>
-            <th className="number">平均</th>
+            <th className="number">{tr("Average", "平均")}</th>
           </tr>
         </thead>
         <tbody>
@@ -488,8 +542,8 @@ function SwitchRows({ item, isOpen, toggle }: { item: SwitchSummary; isOpen: boo
           </button>
         </td>
         <td className="number">{formatSeconds(item.foregroundSeconds)}</td>
-        <td className="number">{item.switches.length} 次</td>
-        <td className={className} title={`频率 ${formatChange(item.clock)} MHz`}>
+        <td className="number">{tr(String(item.switches.length), `${item.switches.length} 次`)}</td>
+        <td className={className} title={`${tr("Clock", "频率")} ${formatChange(item.clock)} MHz`}>
           {formatChange(item.power)} W
         </td>
         <td className={className}>{formatChange(item.temperature, 1)} °C</td>
@@ -508,8 +562,11 @@ function SwitchRows({ item, isOpen, toggle }: { item: SwitchSummary; isOpen: boo
             <td className="number">{formatChange(change.temperature_change_c, 1)} °C</td>
             <td className="muted others">
               {change.other_increases.length === 0
-                ? "后台没有明显变化"
-                : `同时变忙：${change.other_increases.map((other) => `${formatApp(other.app)} 多用 ${formatNumber(other.increase_percent / 100, 1)} 个核心`).join("，")}`}
+                ? tr("No clear change in the background", "后台没有明显变化")
+                : tr("Also got busier: ", "同时变忙：") +
+                  change.other_increases
+                    .map((other) => `${formatApp(other.app)} ${describeExtraCores(other.increase_percent)}`)
+                    .join(CLAUSE_SEPARATOR)}
             </td>
           </tr>
         ))}

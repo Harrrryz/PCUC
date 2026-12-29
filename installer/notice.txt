@@ -1,4 +1,16 @@
-﻿PCUC 会记录这台电脑的温度、功耗和软件占用，帮你找出升温的原因。
+﻿PCUC records this PC's temperatures, power draw and app usage to help you find out why it gets hot.
+
+The installer will:
+· Install the PawnIO driver, used to read CPU temperature and power. It is skipped if you already have it.
+· Record in the background after you sign in to Windows, keeping at most the last 24 hours.
+
+Data stays on this PC. Only if you add an AI API key and ask a question is related data sent to that AI service.
+
+Uninstalling PCUC keeps the PawnIO driver (other apps may use it) and your recordings.
+
+----------------------------------------
+
+PCUC 会记录这台电脑的温度、功耗和软件占用，帮你找出升温的原因。
 
 安装时会：
 · 安装 PawnIO 驱动，用来读取 CPU 温度和功耗。已经有的话不会重复安装。

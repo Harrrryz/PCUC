@@ -4,6 +4,7 @@ import type { CurvePoint, FanPlan } from "../chatSteps";
 import { formatNumber } from "../format";
 import type { Palette } from "./palette";
 import { escapeHtml } from "./timeline";
+import { tr } from "../language";
 
 const MARGIN = 5;
 
@@ -13,7 +14,11 @@ export const fanCurveColors = (palette: Palette) => [palette.cpu, palette.apps[1
 function extend(points: CurvePoint[], from: number, to: number): Array<[number, number]> {
   const inner = points.map((point): [number, number] => [point.temperature_c, point.duty_percent]);
   const [first, last] = [inner[0], inner[inner.length - 1]];
-  return [...(first[0] > from ? [[from, first[1]] as [number, number]] : []), ...inner, ...(last[0] < to ? [[to, last[1]] as [number, number]] : [])];
+  return [
+    ...(first[0] > from ? [[from, first[1]] as [number, number]] : []),
+    ...inner,
+    ...(last[0] < to ? [[to, last[1]] as [number, number]] : []),
+  ];
 }
 
 /** 横轴温度，纵轴风扇百分比；虚线是现在的实际情况，底色是平时的温度范围。 */
@@ -57,7 +62,7 @@ export function buildFanCurveChart({ plans, current, usual }: FanPlan, palette: 
     series: [
       {
         type: "line",
-        name: "现在",
+        name: tr("Now", "现在"),
         data: current.map((point) => [point.temperature_c, point.duty_percent]),
         symbol: "circle",
         symbolSize: 5,
@@ -69,7 +74,10 @@ export function buildFanCurveChart({ plans, current, usual }: FanPlan, palette: 
           // 温度很集中时也要看得见。
           data: [
             [
-              { xAxis: Math.min(usual[0], (usual[0] + usual[1]) / 2 - 0.5), label: { ...label("平时", palette.inkMuted), position: "top" } },
+              {
+                xAxis: Math.min(usual[0], (usual[0] + usual[1]) / 2 - 0.5),
+                label: { ...label(tr("Usual", "平时"), palette.inkMuted), position: "top" },
+              },
               { xAxis: Math.max(usual[1], (usual[0] + usual[1]) / 2 + 0.5) },
             ],
           ],

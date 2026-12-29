@@ -112,7 +112,7 @@ mod windows_impl {
                 },
                 Err(error) => error,
             };
-            log_warn("gpu", &format!("读不到各软件的显卡占用，稍后重试: {error:#}"));
+            log_warn("gpu", &format!("per-app GPU usage not available, will retry: {error:#}"));
             thread::sleep(RETRY_INTERVAL);
         });
     }
@@ -197,11 +197,11 @@ mod windows_impl {
             }
             buffer = Vec::with_capacity(byte_count as usize / item_size + 1);
         }
-        anyhow::bail!("进程变化太快，没有读到完整数据")
+        anyhow::bail!("processes changed too quickly to read complete data")
     }
 
     fn check(operation: &str, status: u32) -> anyhow::Result<()> {
-        ensure!(status == 0, "{operation} 返回 0x{status:08X}");
+        ensure!(status == 0, "{operation} returned 0x{status:08X}");
         Ok(())
     }
 }

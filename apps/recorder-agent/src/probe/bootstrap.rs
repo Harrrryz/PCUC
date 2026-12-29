@@ -7,7 +7,7 @@ const AMD_SDK_BOOTSTRAP_REQUIRED_EXIT_CODE: i32 = 10;
 const AMD_SDK_BUNDLED_ASSETS_MISSING_EXIT_CODE: i32 = 11;
 const AMD_SDK_ADMINISTRATOR_REQUIRED_EXIT_CODE: i32 = 12;
 const ADMINISTRATOR_REQUIRED_MESSAGE: &str =
-    "需要管理员权限，CPU 温度不可用；请用管理员终端重新启动录制器";
+    "administrator rights are needed for CPU temperature; restart the recorder from an administrator terminal";
 
 const PROBE_PROJECT_ARGS: [&str; 4] =
     ["run", "--project", "apps/hardware-probe/PCUCHardwareProbe.csproj", "--"];

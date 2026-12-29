@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from "react";
 
 import { loadWindow, toRange, type TemperatureRise } from "../api";
 import { CPU_TEMPERATURE_KEYS, GPU_TEMPERATURE_KEY } from "../charts/data";
-import { describeIncrease, DEVICE_NAMES } from "../charts/timeline";
+import { describeIncrease, describeRiseRange, describeRiseSize, DEVICE_NAMES } from "../charts/timeline";
 import { formatApp, formatClock, formatNumber, formatShortDate } from "../format";
+import { tr } from "../language";
 
 const HISTORY_MS = 24 * 3_600_000;
 const MAX_HISTORY = 5;
@@ -14,7 +15,9 @@ const newestFirst = (left: TemperatureRise, right: TemperatureRise) => startOf(r
 
 function describeCause(rise: TemperatureRise): string {
   const [top] = rise.usage_increases ?? [];
-  return top ? `可能是 ${formatApp(top.app)}` : "没有找到明显原因";
+  return top
+    ? tr(`Probably ${formatApp(top.app)}`, `可能是 ${formatApp(top.app)}`)
+    : tr("No clear cause found", "没有找到明显原因");
 }
 
 function Degrees({ rise }: { rise: TemperatureRise }) {
@@ -47,16 +50,18 @@ export function RiseList({
   return (
     <section>
       <div className="spread">
-        <h2>快速升温</h2>
+        <h2>{tr("Rapid rises", "快速升温")}</h2>
         {ordered.length > 1 && (
           <button type="button" className="text" aria-expanded={isExpanded} onClick={() => setIsExpanded(!isExpanded)}>
-            {isExpanded ? "收起" : `展开全部 ${ordered.length} 次`}
+            {isExpanded ? tr("Show less", "收起") : tr(`Show all ${ordered.length}`, `展开全部 ${ordered.length} 次`)}
           </button>
         )}
       </div>
       {ordered.length === 0 && (
         <p className="muted">
-          {hasCpuTemperature ? "这段时间没有快速升温。" : "没有 CPU 温度数据，无法判断。"}
+          {hasCpuTemperature
+            ? tr("No rapid rises in this period.", "这段时间没有快速升温。")
+            : tr("No CPU temperature data, so this can't be checked.", "没有 CPU 温度数据，无法判断。")}
         </p>
       )}
       {shown.map((rise) => (
@@ -121,7 +126,6 @@ function RiseDialog({
     .filter((item) => startOf(item) < startOf(rise))
     .sort(newestFirst)
     .slice(0, MAX_HISTORY);
-  const seconds = Math.max(1, Math.round((Date.parse(rise.end_at_utc) - startOf(rise)) / 1000));
 
   useEffect(() => {
     dialog.current?.showModal();
@@ -130,7 +134,7 @@ function RiseDialog({
   return (
     <dialog
       ref={dialog}
-      aria-label="升温详情"
+      aria-label={tr("Temperature rise details", "升温详情")}
       onClose={onClose}
       onClick={(event) => event.target === dialog.current && dialog.current.close()}
     >
@@ -138,33 +142,36 @@ function RiseDialog({
         <header>
           <div>
             <p className="muted">{formatShortDate(startOf(rise))}</p>
-            <h1>
-              {DEVICE_NAMES[rise.device]} {seconds} 秒升了 {formatNumber(rise.peak_value - rise.start_value)}°C
-            </h1>
-            <p className="muted">
-              从 {formatNumber(rise.start_value)}°C 到 {formatNumber(rise.peak_value)}°C
-            </p>
+            <h1>{describeRiseSize(rise)}</h1>
+            <p className="muted">{describeRiseRange(rise)}</p>
           </div>
-          <button type="button" aria-label="关闭" onClick={() => dialog.current?.close()}>
+          <button type="button" aria-label={tr("Close", "关闭")} onClick={() => dialog.current?.close()}>
             ✕
           </button>
         </header>
         <section>
-          <h2>可能的原因</h2>
+          <h2>{tr("Possible causes", "可能的原因")}</h2>
           <Causes rise={rise} />
         </section>
         <section>
-          <h2>之前几次</h2>
-          {history.isPending && <p className="muted">正在读取…</p>}
-          {history.isError && <p className="danger">读取失败</p>}
-          {history.isSuccess && earlier.length === 0 && <p className="muted">之前没有剧烈升温。</p>}
+          <h2>{tr("Earlier rises", "之前几次")}</h2>
+          {history.isPending && <p className="muted">{tr("Loading…", "正在读取…")}</p>}
+          {history.isError && <p className="danger">{tr("Couldn't load", "读取失败")}</p>}
+          {history.isSuccess && earlier.length === 0 && (
+            <p className="muted">{tr("No sharp rises before this one.", "之前没有剧烈升温。")}</p>
+          )}
           {earlier.map((item) => (
-            <RiseButton key={item.id} rise={item} time={formatShortDate(startOf(item))} onClick={() => onSelect(item)} />
+            <RiseButton
+              key={item.id}
+              rise={item}
+              time={formatShortDate(startOf(item))}
+              onClick={() => onSelect(item)}
+            />
           ))}
         </section>
         {onShowOnChart && (
           <button type="button" className="primary" onClick={onShowOnChart}>
-            在图上查看
+            {tr("Show on chart", "在图上查看")}
           </button>
         )}
       </div>
@@ -175,10 +182,14 @@ function RiseDialog({
 function Causes({ rise }: { rise: TemperatureRise }) {
   const increases = rise.usage_increases;
   if (increases === null) {
-    return <p className="muted">没有可以对比的软件数据。</p>;
+    return <p className="muted">{tr("No app data to compare with.", "没有可以对比的软件数据。")}</p>;
   }
   if (increases.length === 0) {
-    return <p className="muted">升温时没有哪个软件的占用明显变高。</p>;
+    return (
+      <p className="muted">
+        {tr("No app got noticeably busier during the rise.", "升温时没有哪个软件的占用明显变高。")}
+      </p>
+    );
   }
   const largest = increases[0].increase_percent;
   return (

@@ -43,10 +43,10 @@ fn convert(
 
 #[cfg(not(windows))]
 pub fn protect(_text: &str) -> anyhow::Result<Vec<u8>> {
-    anyhow::bail!("只有 Windows 支持加密保存")
+    anyhow::bail!("encrypted storage is only supported on Windows")
 }
 
 #[cfg(not(windows))]
 pub fn unprotect(_data: &[u8]) -> anyhow::Result<String> {
-    anyhow::bail!("只有 Windows 支持加密保存")
+    anyhow::bail!("encrypted storage is only supported on Windows")
 }

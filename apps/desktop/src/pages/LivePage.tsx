@@ -8,16 +8,17 @@ import { CPU_TEMPERATURE_KEYS, type CoreMetric } from "../charts/data";
 import { LoadError, Message, Segmented } from "../components";
 import { Toolbar } from "../Shell";
 import { TimelineView } from "./TimelineView";
+import { tr } from "../language";
 
 const LIVE_SESSION = "live";
 const MINUTE = 60_000;
 
 /** 时间段越长，刷新越慢，避免反复读取大量数据。 */
 const SPANS = [
-  { value: "5", label: "5 分钟", ms: 5 * MINUTE, refreshMs: 2_000 },
-  { value: "30", label: "30 分钟", ms: 30 * MINUTE, refreshMs: 5_000 },
-  { value: "120", label: "2 小时", ms: 120 * MINUTE, refreshMs: 15_000 },
-  { value: "1440", label: "24 小时", ms: 1440 * MINUTE, refreshMs: 60_000 },
+  { value: "5", label: tr("5 min", "5 分钟"), ms: 5 * MINUTE, refreshMs: 2_000 },
+  { value: "30", label: tr("30 min", "30 分钟"), ms: 30 * MINUTE, refreshMs: 5_000 },
+  { value: "120", label: tr("2 h", "2 小时"), ms: 120 * MINUTE, refreshMs: 15_000 },
+  { value: "1440", label: tr("24 h", "24 小时"), ms: 1440 * MINUTE, refreshMs: 60_000 },
 ];
 
 /** 正在看时连续滚动；在用别的软件，或很久没有操作时放慢，避免窗口一直开着白白占用 CPU。 */
@@ -72,16 +73,16 @@ export function LivePage() {
   const status = useLiveStatus();
 
   if (status.isPending) {
-    return <Message title="正在连接录制器…" />;
+    return <Message title={tr("Connecting to the recorder…", "正在连接录制器…")} />;
   }
   if (status.isError) {
     return <LoadError error={status.error} retry={() => status.refetch()} />;
   }
   if (!status.data.is_running && status.data.end_at_utc === null) {
     return (
-      <Message title="现在是只看不录模式">
+      <Message title={tr("View-only mode", "现在是只看不录模式")}>
         <p>
-          <Link to="/recordings">查看已有录制</Link>
+          <Link to="/recordings">{tr("See saved recordings", "查看已有录制")}</Link>
         </p>
       </Message>
     );
@@ -124,7 +125,7 @@ function LiveView({ status }: { status: LiveStatus }) {
 
   return (
     <section className="page">
-      <Toolbar title="实时">
+      <Toolbar title={tr("Live", "实时")}>
         {!isFollowing && status.is_running && !status.is_paused && (
           <button
             type="button"
@@ -134,17 +135,29 @@ function LiveView({ status }: { status: LiveStatus }) {
               setAnchorMs(null);
             }}
           >
-            回到现在
+            {tr("Back to now", "回到现在")}
           </button>
         )}
-        <button type="button" disabled={!hasOlder} aria-label="更早" title="更早" onClick={() => move(-1)}>
+        <button
+          type="button"
+          disabled={!hasOlder}
+          aria-label={tr("Earlier", "更早")}
+          title={tr("Earlier", "更早")}
+          onClick={() => move(-1)}
+        >
           ‹
         </button>
-        <button type="button" disabled={anchorMs === null} aria-label="更晚" title="更晚" onClick={() => move(1)}>
+        <button
+          type="button"
+          disabled={anchorMs === null}
+          aria-label={tr("Later", "更晚")}
+          title={tr("Later", "更晚")}
+          onClick={() => move(1)}
+        >
           ›
         </button>
         <Segmented
-          label="时间段"
+          label={tr("Time range", "时间段")}
           options={SPANS}
           value={spanValue}
           onChange={(value) => {
@@ -153,7 +166,7 @@ function LiveView({ status }: { status: LiveStatus }) {
           }}
         />
       </Toolbar>
-      {window.isPending && <Message title="正在读取…" />}
+      {window.isPending && <Message title={tr("Loading…", "正在读取…")} />}
       {window.isError && !window.data && <LoadError error={window.error} retry={() => window.refetch()} />}
       {window.data && (
         <TimelineView

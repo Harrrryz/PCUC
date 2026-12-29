@@ -7,6 +7,7 @@ use axum::{
 };
 use serde::Deserialize;
 
+use crate::support::language::tr;
 use crate::{
     api::AppState,
     stability::{
@@ -24,7 +25,7 @@ impl From<StabilityError> for Failure {
         match error {
             StabilityError::Rejected(message) => (StatusCode::CONFLICT, message),
             StabilityError::Internal(error) => {
-                log_error("api", &format!("稳定性测试操作失败: {error:#}"));
+                log_error("api", &format!("stability test action failed: {error:#}"));
                 (StatusCode::INTERNAL_SERVER_ERROR, String::new())
             }
         }
@@ -84,7 +85,7 @@ pub async fn download_tool(Path(tool): Path<Tool>, State(state): State<AppState>
 /// 只看不录时没有采集，测试了也没有数据。
 async fn require_recorder(state: &AppState) -> Result<(), Failure> {
     if state.runtime_status.read().await.is_read_only() {
-        return Err((StatusCode::CONFLICT, "现在是只看不录模式，不能测试".to_string()));
+        return Err((StatusCode::CONFLICT, tr("Tests can't run in view-only mode", "现在是只看不录模式，不能测试").to_string()));
     }
     Ok(())
 }

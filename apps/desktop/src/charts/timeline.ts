@@ -15,6 +15,7 @@ import {
   type Point,
 } from "./data";
 import type { Palette } from "./palette";
+import { tr } from "../language";
 
 export const PLOT_LEFT = 44;
 export const PLOT_RIGHT = 8;
@@ -81,14 +82,14 @@ export function buildPanels(window: ReviewWindow, palette: Palette): Record<Char
   });
   return {
     temperature: {
-      title: "温度",
+      title: tr("Temperature", "温度"),
       unit: "°C",
       digits: 1,
       fromZero: false,
       lines: [line("CPU", palette.cpu, ...CPU_TEMPERATURE_KEYS), line("GPU", palette.gpu, GPU_TEMPERATURE_KEY)],
     },
     power: {
-      title: "功耗",
+      title: tr("Power", "功耗"),
       unit: "W",
       digits: 1,
       fromZero: true,
@@ -98,17 +99,17 @@ export function buildPanels(window: ReviewWindow, palette: Palette): Record<Char
       ],
     },
     clock: {
-      title: "CPU 频率",
+      title: tr("CPU clock", "CPU 频率"),
       unit: "MHz",
       digits: 0,
       fromZero: true,
       lines: [
-        { name: "最快核心", color: palette.peakCore, points: buildPeakCorePoints(window) },
-        line("平均", palette.cpu, "cpu.effective_clock"),
+        { name: tr("Fastest core", "最快核心"), color: palette.peakCore, points: buildPeakCorePoints(window) },
+        line(tr("Average", "平均"), palette.cpu, "cpu.effective_clock"),
       ],
     },
     load: {
-      title: "负载",
+      title: tr("Load", "负载"),
       unit: "%",
       digits: 0,
       fromZero: true,
@@ -117,19 +118,32 @@ export function buildPanels(window: ReviewWindow, palette: Palette): Record<Char
   };
 }
 
-export const escapeHtml = (text: string) =>
-  text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
+export const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 
-export const DEVICE_NAMES = { cpu: "CPU", gpu: "显卡" };
+export const DEVICE_NAMES = { cpu: "CPU", gpu: tr("GPU", "显卡") };
 
 /** CPU 按核心数说明，显卡按整张卡的百分比说明。 */
 export function describeIncrease(device: TemperatureRise["device"], percent: number): string {
-  return device === "cpu" ? `多用了 ${formatNumber(percent / 100, 1)} 个核心` : `占用高了 ${formatNumber(percent)}%`;
+  const cores = formatNumber(percent / 100, 1);
+  return device === "cpu"
+    ? tr(`+${cores} cores`, `多用了 ${cores} 个核心`)
+    : tr(`+${formatNumber(percent)}% usage`, `占用高了 ${formatNumber(percent)}%`);
 }
+
+export function describeRiseSize(rise: TemperatureRise): string {
+  const seconds = Math.max(1, Math.round((Date.parse(rise.end_at_utc) - Date.parse(rise.start_at_utc)) / 1000));
+  const degrees = formatNumber(rise.peak_value - rise.start_value);
+  return `${DEVICE_NAMES[rise.device]} ${tr(`rose ${degrees}°C in ${seconds} s`, `${seconds} 秒升了 ${degrees}°C`)}`;
+}
+
+export const describeRiseRange = (rise: TemperatureRise) =>
+  tr(
+    `From ${formatNumber(rise.start_value)}°C to ${formatNumber(rise.peak_value)}°C`,
+    `从 ${formatNumber(rise.start_value)}°C 到 ${formatNumber(rise.peak_value)}°C`,
+  );
 
 /** 鼠标指到升温标记时，只显示这次升温的情况和最可能的原因。 */
 export function describeRise(rise: TemperatureRise): string {
-  const seconds = Math.max(1, Math.round((Date.parse(rise.end_at_utc) - Date.parse(rise.start_at_utc)) / 1000));
   const causes = rise.usage_increases ?? [];
   const list = causes
     .map(
@@ -137,9 +151,9 @@ export function describeRise(rise: TemperatureRise): string {
         `<div class="tip-row">${escapeHtml(formatApp(cause.app))}<b>${describeIncrease(rise.device, cause.increase_percent)}</b></div>`,
     )
     .join("");
-  return `<div class="tip"><strong>${DEVICE_NAMES[rise.device]} ${seconds} 秒升了 ${formatNumber(rise.peak_value - rise.start_value)}°C</strong>
-    <div class="tip-group">${formatClock(Date.parse(rise.start_at_utc))} · 从 ${formatNumber(rise.start_value)}°C 到 ${formatNumber(rise.peak_value)}°C</div>
-    <div class="tip-group">可能的原因</div>${list || "没有找到占用明显变高的软件"}</div>`;
+  return `<div class="tip"><strong>${describeRiseSize(rise)}</strong>
+    <div class="tip-group">${formatClock(Date.parse(rise.start_at_utc))} · ${describeRiseRange(rise)}</div>
+    <div class="tip-group">${tr("Possible causes", "可能的原因")}</div>${list || tr("No app got noticeably busier", "没有找到占用明显变高的软件")}</div>`;
 }
 
 const LABEL_CHARACTER_WIDTH = 7;
@@ -197,8 +211,7 @@ export function buildTimeline(
   const riseMarginMs = Math.max(1_000, (bounds.endMs - bounds.startMs) * 0.003);
   const riseAt = (ms: number) =>
     rises.find(
-      (rise) =>
-        ms >= Date.parse(rise.start_at_utc) - riseMarginMs && ms <= Date.parse(rise.end_at_utc) + riseMarginMs,
+      (rise) => ms >= Date.parse(rise.start_at_utc) - riseMarginMs && ms <= Date.parse(rise.end_at_utc) + riseMarginMs,
     );
 
   const describe = (ms: number) => {
@@ -217,9 +230,7 @@ export function buildTimeline(
         .join("");
       return values && `<div class="tip-group">${item.title}</div>${values}`;
     });
-    const activity = activities.find(
-      (item) => Date.parse(item.start_at_utc) <= ms && ms < Date.parse(item.end_at_utc),
-    );
+    const activity = activities.find((item) => Date.parse(item.start_at_utc) <= ms && ms < Date.parse(item.end_at_utc));
     const app = activity
       ? `<div class="tip-app">${escapeHtml(formatApp(activity.app))}<span>${escapeHtml(activity.title)}</span></div>`
       : "";
@@ -255,7 +266,11 @@ export function buildTimeline(
       backgroundColor: palette.raised,
       textStyle: { color: palette.ink, fontSize: 12 },
       extraCssText: "border-radius:12px;box-shadow:0 6px 28px rgba(0,0,0,.18)",
-      axisPointer: { type: "line", lineStyle: { color: palette.inkMuted, width: 1, type: "solid" }, label: { show: false } },
+      axisPointer: {
+        type: "line",
+        lineStyle: { color: palette.inkMuted, width: 1, type: "solid" },
+        label: { show: false },
+      },
       formatter: (params: { axisValue: number } | Array<{ axisValue: number }>) => {
         const first = Array.isArray(params) ? params[0] : params;
         return first ? describe(Number(first.axisValue)) : "";

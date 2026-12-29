@@ -8,6 +8,8 @@ use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::support::language::tr;
+use crate::tr_format;
 use crate::{
     ai::database::{describe_database, query_database},
     db::open_existing_database,
@@ -188,7 +190,7 @@ fn query(context: &ToolContext, name: &str, arguments: &str) -> anyhow::Result<V
         "get_database_structure" => return describe_database(&conn),
         "query_database" => {
             let arguments = serde_json::from_str::<Value>(arguments)?;
-            let sql = arguments["sql"].as_str().context("缺少 sql")?;
+            let sql = arguments["sql"].as_str().context(tr("sql is missing", "缺少 sql"))?;
             return query_database(&context.db_path, sql);
         }
         "start_test" => return start_test(&conn, context, serde_json::from_str(arguments)?),
@@ -203,7 +205,7 @@ fn query(context: &ToolContext, name: &str, arguments: &str) -> anyhow::Result<V
         None | Some("") => LIVE_SESSION_ID,
         Some(id) => id,
     };
-    anyhow::ensure!(load_session_summary(&conn, session_id)?.is_some(), "没有这条录制，请先用 get_overview 查看编号");
+    anyhow::ensure!(load_session_summary(&conn, session_id)?.is_some(), tr("No such recording. Use get_overview to look up the ID.", "没有这条录制，请先用 get_overview 查看编号"));
     let default_hours = if name == "get_derived_signals" { DEFAULT_DERIVED_HOURS } else { MAX_LIVE_HOURS };
     let hours = arguments["hours"].as_f64().unwrap_or(default_hours).clamp(0.1, MAX_LIVE_HOURS);
     // 使用习惯和偏移无关，不用避开偏移的变化。
@@ -218,7 +220,7 @@ fn query(context: &ToolContext, name: &str, arguments: &str) -> anyhow::Result<V
         "get_derived_signals" => serde_json::to_value(load_derived_signals(&conn, session_id, &range)?)?,
         "compare_related" => {
             let request = serde_json::from_value::<RelationRequest>(arguments.clone())?;
-            anyhow::ensure!((1..=2).contains(&request.group_by.len()), "group_by 要选一到两项");
+            anyhow::ensure!((1..=2).contains(&request.group_by.len()), tr("group_by needs one or two items", "group_by 要选一到两项"));
             json!({
                 "groups": compare_related(&conn, session_id, &range, &request.group_by, request.situation)?,
                 "note": "只统计情况稳定几秒以上的时刻。is_reliable 为 false 的组数据太少，不要据此下结论。",
@@ -231,7 +233,7 @@ fn query(context: &ToolContext, name: &str, arguments: &str) -> anyhow::Result<V
                 Err(message) => anyhow::bail!(message),
             }
         }
-        _ => anyhow::bail!("没有这个查询：{name}"),
+        _ => anyhow::bail!(tr_format!("No such query: {name}", "没有这个查询：{name}")),
     };
     Ok(shorten_numbers(result))
 }
@@ -268,7 +270,7 @@ struct TestRequest {
 
 /// 时长和界面上的“快速”“完整”一致。
 fn start_test(conn: &Connection, context: &ToolContext, request: TestRequest) -> anyhow::Result<Value> {
-    anyhow::ensure!(!context.is_read_only, "现在是只看不录模式，不能测试");
+    anyhow::ensure!(!context.is_read_only, tr("Tests can't run in view-only mode", "现在是只看不录模式，不能测试"));
     let (multi_seconds, core_seconds) = match request.duration {
         TestDuration::Quick => (300, 120),
         TestDuration::Full => (600, 360),
@@ -317,7 +319,7 @@ fn to_local(utc: &str) -> String {
 
 fn usage_profile(conn: &Connection, session_id: &str, range: &ReviewTimeRange) -> anyhow::Result<Value> {
     let Some(profile) = load_usage_profile(conn, session_id, range)? else {
-        anyhow::bail!("数据不到 5 分钟，看不出平时的使用情况");
+        anyhow::bail!(tr("Less than 5 minutes of data, not enough to see everyday use", "数据不到 5 分钟，看不出平时的使用情况"));
     };
     // 有的软件显示的是产品名，例如 PRIME95 Application。
     let is_everyday = |app: &str| {

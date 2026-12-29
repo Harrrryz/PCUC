@@ -4,6 +4,7 @@ import { loadAnalysis, loadAppUsage, loadRecorderStatus, loadStability } from ".
 import type { VisibleRange } from "../charts/Chart";
 import { renderSvg } from "../charts/renderSvg";
 import { buildReport, renderHtml, renderText, type Report } from "../report";
+import { tr } from "../language";
 
 function download(fileName: string, content: string) {
   const url = URL.createObjectURL(new Blob([content], { type: "text/html" }));
@@ -36,11 +37,29 @@ export function ExportButtons({ sessionId, bounds }: { sessionId: string; bounds
   const copy = useMutation({ mutationFn: async () => navigator.clipboard.writeText(renderText(await load())) });
   return (
     <>
-      <button type="button" title="保存成一个网页文件" disabled={save.isPending} onClick={() => save.mutate()}>
-        {save.isPending ? "正在导出…" : save.isError ? "导出失败，重试" : "导出"}
+      <button
+        type="button"
+        title={tr("Save as a web page", "保存成一个网页文件")}
+        disabled={save.isPending}
+        onClick={() => save.mutate()}
+      >
+        {save.isPending
+          ? tr("Exporting…", "正在导出…")
+          : save.isError
+            ? tr("Export failed, retry", "导出失败，重试")
+            : tr("Export", "导出")}
       </button>
-      <button type="button" title="可以贴给 AI 或发到论坛" disabled={copy.isPending} onClick={() => copy.mutate()}>
-        {copy.isSuccess ? "已复制" : copy.isError ? "复制失败，重试" : "复制文字"}
+      <button
+        type="button"
+        title={tr("For pasting into an AI chat or a forum post", "可以贴给 AI 或发到论坛")}
+        disabled={copy.isPending}
+        onClick={() => copy.mutate()}
+      >
+        {copy.isSuccess
+          ? tr("Copied", "已复制")
+          : copy.isError
+            ? tr("Copy failed, retry", "复制失败，重试")
+            : tr("Copy text", "复制文字")}
       </button>
     </>
   );

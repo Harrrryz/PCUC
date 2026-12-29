@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 
 import { streamChat, type ChatMessage } from "./api";
 import { findFanPlan, listSteps, type ChatStep, type FanPlan } from "./chatSteps";
+import { tr } from "./language";
 
 const STORAGE_KEY = "pcuc-chat";
 
@@ -104,7 +105,16 @@ export async function ask(question: string): Promise<void> {
   controller = current;
   const isCurrent = () => controller === current;
   const sent: ChatMessage[] = [...state.history, { role: "user", content: question }];
-  update({ pending: { question, text: "", messages: [], activity: "正在连接", waitingSince: Date.now(), state: "running" } });
+  update({
+    pending: {
+      question,
+      text: "",
+      messages: [],
+      activity: tr("Connecting", "正在连接"),
+      waitingSince: Date.now(),
+      state: "running",
+    },
+  });
   try {
     let isFinished = false;
     await streamChat(sent, current.signal, (event) => {
@@ -115,14 +125,14 @@ export async function ask(question: string): Promise<void> {
         case "text":
           return void patch({ text: state.pending!.text + event.text, activity: "" });
         case "thinking":
-          return void patch({ activity: "正在思考", waitingSince: Date.now() });
+          return void patch({ activity: tr("Thinking", "正在思考"), waitingSince: Date.now() });
         case "message": {
           const messages = [...state.pending!.messages, event.message];
           const isLookingUp = listSteps(messages).some((step) => step.state === "running");
           return void patch({
             messages,
             text: state.pending!.text && `${state.pending!.text.trimEnd()}\n\n`,
-            activity: isLookingUp ? "" : "正在看查到的数据",
+            activity: isLookingUp ? "" : tr("Reading the data", "正在看查到的数据"),
             waitingSince: event.message.role === "assistant" || !isLookingUp ? Date.now() : state.pending!.waitingSince,
           });
         }
@@ -134,11 +144,14 @@ export async function ask(question: string): Promise<void> {
       }
     });
     if (!isFinished && isCurrent()) {
-      throw new Error("和录制器的连接中断了，请重试");
+      throw new Error(tr("Lost the connection to the recorder. Please try again.", "和录制器的连接中断了，请重试"));
     }
   } catch (error) {
     if (isCurrent()) {
-      const message = error instanceof TypeError ? "连不上录制器，请重试" : (error as Error).message;
+      const message =
+        error instanceof TypeError
+          ? tr("Can't reach the recorder. Please try again.", "连不上录制器，请重试")
+          : (error as Error).message;
       patch({ state: "failed", activity: "", error: message });
     }
   }

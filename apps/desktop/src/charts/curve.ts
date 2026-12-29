@@ -5,6 +5,7 @@ import type { CurvePoint } from "../api";
 import { formatNumber } from "../format";
 import { PLOT_LEFT, PLOT_RIGHT } from "./timeline";
 import type { Palette } from "./palette";
+import { tr } from "../language";
 
 export interface CurveStyle {
   formatX: (value: number) => string;
@@ -56,10 +57,10 @@ export function buildCurveChart(
     const row = (name: string, color: string, list: CurvePoint[]) => {
       const point = list.find((item) => item.x === x);
       return point
-        ? `<div class="tip-row"><i style="background:${color}"></i>${name}<b>${format(point.median)}</b></div><div class="tip-group">多数时候 ${format(point.low)} – ${format(point.high)}</div>`
+        ? `<div class="tip-row"><i style="background:${color}"></i>${name}<b>${format(point.median)}</b></div><div class="tip-group">${tr("Mostly", "多数时候")} ${format(point.low)} – ${format(point.high)}</div>`
         : "";
     };
-    return `<div class="tip"><strong>${formatX(x)}</strong>${row("这次", palette.cpu, points)}${row("对比", palette.inkMuted, base)}</div>`;
+    return `<div class="tip"><strong>${formatX(x)}</strong>${row(tr("This one", "这次"), palette.cpu, points)}${row(tr("Compared", "对比"), palette.inkMuted, base)}</div>`;
   };
 
   return {
@@ -91,7 +92,11 @@ export function buildCurveChart(
       backgroundColor: palette.raised,
       textStyle: { color: palette.ink, fontSize: 12 },
       extraCssText: "border-radius:12px;box-shadow:0 6px 28px rgba(0,0,0,.18)",
-      axisPointer: { type: "line", lineStyle: { color: palette.inkMuted, width: 1, type: "solid" }, label: { show: false } },
+      axisPointer: {
+        type: "line",
+        lineStyle: { color: palette.inkMuted, width: 1, type: "solid" },
+        label: { show: false },
+      },
       formatter: (params: Array<{ axisValue: number }>) => (params[0] ? describe(Number(params[0].axisValue)) : ""),
     },
     series: [
@@ -107,7 +112,7 @@ export function buildCurveChart(
       },
       {
         type: "line",
-        name: "对比",
+        name: tr("Compared", "对比"),
         symbol: "none",
         data: base.map((point) => [point.x, point.median]),
         lineStyle: { color: palette.inkMuted, width: 2, type: "dashed" },
@@ -115,7 +120,7 @@ export function buildCurveChart(
       },
       {
         type: "line",
-        name: "这次",
+        name: tr("This one", "这次"),
         symbol: "circle",
         symbolSize: 9,
         data: points.map((point) => [point.x, point.median]),

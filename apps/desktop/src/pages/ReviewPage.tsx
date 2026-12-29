@@ -11,6 +11,7 @@ import { Toolbar } from "../Shell";
 import { AnalysisView } from "./AnalysisView";
 import { ExportButtons } from "./ExportButtons";
 import { TimelineView } from "./TimelineView";
+import { plural, tr } from "../language";
 
 /** 切换录制时重新创建页面，避免沿用上一个录制的缩放。 */
 export function ReviewPage() {
@@ -27,7 +28,7 @@ function Review({ sessionId }: { sessionId: string }) {
   const full = useQuery({ queryKey: ["window", sessionId], queryFn: () => loadWindow(sessionId) });
 
   if (full.isPending) {
-    return <Message title="正在读取录制…" />;
+    return <Message title={tr("Loading recordings…", "正在读取录制…")} />;
   }
   if (full.isError) {
     return <LoadError error={full.error} retry={() => full.refetch()} />;
@@ -39,11 +40,14 @@ function Review({ sessionId }: { sessionId: string }) {
     <section className="page">
       <Toolbar
         title={formatDateTime(startMs)}
-        detail={`${formatDuration(endMs - startMs)} · ${window.anomaly_spans.length} 次快速升温`}
+        detail={`${formatDuration(endMs - startMs)} · ${tr(
+          plural(window.anomaly_spans.length, "rapid rise"),
+          `${window.anomaly_spans.length} 次快速升温`,
+        )}`}
       >
         {tab === "analysis" && (
-          <select aria-label="对比" value={baseId} onChange={(event) => setBaseId(event.target.value)}>
-            <option value="">不对比</option>
+          <select aria-label={tr("Compare", "对比")} value={baseId} onChange={(event) => setBaseId(event.target.value)}>
+            <option value="">{tr("No comparison", "不对比")}</option>
             {(sessions.data ?? [])
               .filter((session) => session.session_id !== sessionId && session.probe_status !== "disabled")
               .map((session) => (
@@ -55,17 +59,17 @@ function Review({ sessionId }: { sessionId: string }) {
         )}
         {tab === "analysis" && <ExportButtons sessionId={sessionId} bounds={{ startMs, endMs }} />}
         <Segmented
-          label="页面"
+          label={tr("Page", "页面")}
           options={[
-            { value: "analysis", label: "分析" },
-            { value: "timeline", label: "时间轴" },
-            { value: "metrics", label: "全部指标" },
+            { value: "analysis", label: tr("Analysis", "分析") },
+            { value: "timeline", label: tr("Timeline", "时间轴") },
+            { value: "metrics", label: tr("All metrics", "全部指标") },
           ]}
           value={tab}
           onChange={setTab}
         />
         <Link className="button" to={`/tuning?session=${sessionId}`}>
-          分析核心
+          {tr("Analyze cores", "分析核心")}
         </Link>
       </Toolbar>
       {tab === "analysis" && <AnalysisView sessionId={sessionId} baseId={baseId} bounds={{ startMs, endMs }} />}
@@ -98,20 +102,20 @@ function MetricTable({ summaries }: { summaries: MetricSummary[] }) {
     <>
       <input
         type="search"
-        placeholder={`搜索 ${summaries.length} 项指标`}
-        aria-label="搜索指标"
+        placeholder={tr(`Search ${summaries.length} metrics`, `搜索 ${summaries.length} 项指标`)}
+        aria-label={tr("Search metrics", "搜索指标")}
         value={filter}
         onChange={(event) => setFilter(event.target.value)}
       />
       <table>
         <thead>
           <tr>
-            <th>指标</th>
-            <th>类别</th>
-            <th className="number">最低</th>
-            <th className="number">最高</th>
-            <th className="number">最后</th>
-            <th>单位</th>
+            <th>{tr("Metric", "指标")}</th>
+            <th>{tr("Category", "类别")}</th>
+            <th className="number">{tr("Min", "最低")}</th>
+            <th className="number">{tr("Max", "最高")}</th>
+            <th className="number">{tr("Last", "最后")}</th>
+            <th>{tr("Unit", "单位")}</th>
           </tr>
         </thead>
         <tbody>

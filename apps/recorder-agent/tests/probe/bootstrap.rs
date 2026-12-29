@@ -121,7 +121,7 @@ fn reports_administrator_requirement_without_running_bootstrap() {
 
     let error = ensure_amd_sdk_ready("AMD Ryzen 9 9900X", "dotnet", &mut runner).unwrap_err();
 
-    assert!(error.to_string().contains("需要管理员权限"));
+    assert!(error.to_string().contains("administrator rights are needed"));
     assert_eq!(runner.calls.len(), 1);
 }
 
@@ -131,7 +131,7 @@ fn reports_administrator_requirement_after_bootstrap() {
 
     let error = ensure_amd_sdk_ready("AMD Ryzen 9 9900X", "dotnet", &mut runner).unwrap_err();
 
-    assert!(error.to_string().contains("需要管理员权限"));
+    assert!(error.to_string().contains("administrator rights are needed"));
 }
 
 #[test]

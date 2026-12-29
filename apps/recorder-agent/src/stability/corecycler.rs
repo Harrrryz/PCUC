@@ -1,3 +1,4 @@
+use crate::tr_format;
 use crate::stability::WorkerEvent;
 
 /// 两个核心之间的停顿。
@@ -71,7 +72,7 @@ impl LogParser {
             return self.failing.map(|core| WorkerEvent::CoreLowLoad { core });
         }
         line.strip_prefix("FATAL ERROR:")
-            .map(|message| WorkerEvent::Failed { message: format!("CoreCycler 出错：{}", message.trim()) })
+            .map(|message| WorkerEvent::Failed { message: tr_format!("CoreCycler error: {}", "CoreCycler 出错：{}", message.trim()) })
     }
 }
 

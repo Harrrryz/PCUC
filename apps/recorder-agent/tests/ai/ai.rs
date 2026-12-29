@@ -119,11 +119,11 @@ fn explains_why_a_requested_test_did_not_start() {
         run_tool(context, "start_test", &arguments)["error"].as_str().unwrap().to_string()
     };
 
-    assert_eq!(start(&context, "[7]"), "没有这个核心");
-    assert_eq!(start(&context, "[0,0]"), "核心重复");
+    assert_eq!(start(&context, "[7]"), "There is no such core");
+    assert_eq!(start(&context, "[0,0]"), "The same core is listed twice");
     set_paused(&conn, true).unwrap();
-    assert_eq!(start(&context, "[]"), "现在暂停了记录，请先继续记录");
-    assert!(start(&ToolContext { is_read_only: true, ..context.clone() }, "[0]").contains("只看不录"));
+    assert_eq!(start(&context, "[]"), "Logging is paused. Resume logging first.");
+    assert!(start(&ToolContext { is_read_only: true, ..context.clone() }, "[0]").contains("view-only"));
     assert!(run_tool(&context, "start_test", r#"{"content":"everything"}"#)["error"].is_string());
     assert_eq!(run_tool(&context, "stop_test", "{}")["stopped"], true);
 }
@@ -164,7 +164,7 @@ fn tools_leave_out_window_titles_and_explain_mistakes() {
     let overview = run("get_overview", "");
     assert_eq!(overview["cpu"], "Ryzen");
     let unreadable = overview["cannot_read"].as_array().unwrap();
-    assert!(unreadable.contains(&json!("风扇百分比")) && !unreadable.contains(&json!("风扇转速")));
+    assert!(unreadable.contains(&json!("风扇百分比")) && !unreadable.contains(&json!("Fan speed")));
     assert_eq!(overview["current_readings"]["cpu.package.temp"], "50.1 C");
     assert_eq!(run("get_fans", "{}")["fans"][0]["by_temperature"][0]["rpm"], 950.0);
     for name in ["get_cores", "get_analysis", "get_temperature_rises"] {
@@ -172,7 +172,7 @@ fn tools_leave_out_window_titles_and_explain_mistakes() {
         assert!(result["error"].is_null(), "{name}: {result}");
         assert!(!result.to_string().contains("私人标题"));
     }
-    assert!(run("get_cores", r#"{"recording_id":"missing"}"#)["error"].as_str().unwrap().contains("没有这条录制"));
+    assert!(run("get_cores", r#"{"recording_id":"missing"}"#)["error"].as_str().unwrap().contains("No such recording"));
     assert!(run("delete_everything", "{}")["error"].is_string());
     drop(conn);
 }
@@ -272,7 +272,7 @@ async fn explains_failures_in_plain_words() {
     assert_eq!(ask(&file, question.clone()).await.0, 409);
 
     let (address, _) = start_fake_ai().await;
-    for (model, message) in [("broke", "余额不足"), ("cut", "连接中断")] {
+    for (model, message) in [("broke", "out of credit"), ("cut", "Lost the connection")] {
         save_settings(&conn, AiSettingsUpdate { model: model.into(), ..update(&address, None) }).unwrap().unwrap();
         let (_, events, _) = ask(&file, question.clone()).await;
         let last = events.last().unwrap();

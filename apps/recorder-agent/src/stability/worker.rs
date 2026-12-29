@@ -14,10 +14,12 @@ use std::{
 use anyhow::Context;
 use sysinfo::{ProcessRefreshKind, System};
 
+use crate::support::language::{set_language, tr};
+use crate::tr_format;
 use crate::stability::{
     corecycler::{build_config, LogParser, DELAY_BETWEEN_CORES_SECONDS},
     tools::{resolve_tool, tools_directory},
-    TestPlan, Tool, WorkerEvent, WorkerJob,
+    TestPlan, Tool, WorkerEvent, WorkerJob, WorkerRequest,
 };
 use crate::support::child_processes::end_children_with_this_process;
 
@@ -67,7 +69,8 @@ fn emit(event: &WorkerEvent) -> anyhow::Result<()> {
 pub fn run() -> anyhow::Result<()> {
     let mut line = String::new();
     std::io::stdin().read_line(&mut line)?;
-    let job = serde_json::from_str::<WorkerJob>(&line).context("invalid worker job")?;
+    let WorkerRequest { language, job } = serde_json::from_str(&line).context("invalid worker job")?;
+    set_language(language);
     end_children_with_this_process()?;
     // 录制器停止测试或退出时会关闭标准输入。
     std::thread::spawn(|| {
@@ -88,13 +91,13 @@ pub fn run() -> anyhow::Result<()> {
 fn run_test(plan: &TestPlan, cinebench: Option<PathBuf>, corecycler: Option<PathBuf>) -> anyhow::Result<()> {
     keep_awake();
     for (process, name) in [("Cinebench.exe", "Cinebench"), ("prime95.exe", "Prime95")] {
-        anyhow::ensure!(!is_running(process), "{name} 正在运行，请先关掉它");
+        anyhow::ensure!(!is_running(process), tr_format!("{name} is running. Close it first.", "{name} 正在运行，请先关掉它"));
     }
     if let Some(seconds) = plan.multi_seconds {
-        run_cinebench(&cinebench.context("没有找到 Cinebench R23")?, seconds)?;
+        run_cinebench(&cinebench.context(tr("Cinebench R23 not found", "没有找到 Cinebench R23"))?, seconds)?;
     }
     if !plan.cores.is_empty() {
-        run_corecycler(&corecycler.context("没有找到 CoreCycler")?, plan)?;
+        run_corecycler(&corecycler.context(tr("CoreCycler not found", "没有找到 CoreCycler"))?, plan)?;
     }
     Ok(())
 }
@@ -115,7 +118,7 @@ fn run_cinebench(program: &Path, seconds: u32) -> anyhow::Result<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .context("无法启动 Cinebench")?;
+        .context(tr("Couldn't start Cinebench", "无法启动 Cinebench"))?;
     let output = child.stdout.take().context("Cinebench has no output")?;
     let (lines_tx, lines) = mpsc::channel();
     std::thread::spawn(move || {
@@ -134,12 +137,12 @@ fn run_cinebench(program: &Path, seconds: u32) -> anyhow::Result<()> {
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 let _ = child.kill();
-                anyhow::bail!("Cinebench 太久没有结束");
+                anyhow::bail!(tr("Cinebench took too long to finish", "Cinebench 太久没有结束"));
             }
         }
     }
     child.wait()?;
-    let value = score.context("Cinebench 没有跑完，没有分数")?;
+    let value = score.context(tr("Cinebench didn't finish, so there is no score", "Cinebench 没有跑完，没有分数"))?;
     emit(&WorkerEvent::Score { value })
 }
 
@@ -153,7 +156,7 @@ fn run_corecycler(script: &Path, plan: &TestPlan) -> anyhow::Result<()> {
     let script = prepare_corecycler(script)?;
     let directory = script.parent().context("CoreCycler has no directory")?;
     let default_config = fs::read_to_string(directory.join(CORECYCLER_DEFAULT_CONFIG))
-        .context("读不到 CoreCycler 的默认配置")?;
+        .context(tr("Couldn't read CoreCycler's default settings", "读不到 CoreCycler 的默认配置"))?;
     fs::write(
         directory.join(CORECYCLER_CONFIG),
         build_config(&default_config, &plan.cores, plan.core_seconds),
@@ -164,7 +167,7 @@ fn run_corecycler(script: &Path, plan: &TestPlan) -> anyhow::Result<()> {
         .args([OsStr::new("-File"), script.as_os_str()])
         .current_dir(directory)
         .spawn()
-        .context("无法启动 CoreCycler")?;
+        .context(tr("Couldn't start CoreCycler", "无法启动 CoreCycler"))?;
     let seconds_per_core = plan.core_seconds + DELAY_BETWEEN_CORES_SECONDS + EXTRA_SECONDS_PER_CORE;
     let seconds = plan.cores.len() as u32 * seconds_per_core + EXTRA_SECONDS;
     let deadline = Instant::now() + Duration::from_secs(u64::from(seconds));
@@ -197,17 +200,17 @@ fn run_corecycler(script: &Path, plan: &TestPlan) -> anyhow::Result<()> {
         }
         if Instant::now() > deadline {
             let _ = child.kill();
-            anyhow::bail!("CoreCycler 太久没有结束");
+            anyhow::bail!(tr("CoreCycler took too long to finish", "CoreCycler 太久没有结束"));
         }
         std::thread::sleep(POLL_INTERVAL);
     }
-    anyhow::ensure!(plan.cores.iter().all(|core| finished.contains(core)), "CoreCycler 提前结束了");
+    anyhow::ensure!(plan.cores.iter().all(|core| finished.contains(core)), tr("CoreCycler ended early", "CoreCycler 提前结束了"));
     Ok(())
 }
 
 /// 用户自己的 CoreCycler 不直接用，复制一份再改配置。
 fn prepare_corecycler(script: &Path) -> anyhow::Result<PathBuf> {
-    let own_directory = tools_directory().context("找不到用户目录")?;
+    let own_directory = tools_directory().context(tr("The user folder wasn't found", "找不到用户目录"))?;
     if script.starts_with(&own_directory) {
         return Ok(script.to_path_buf());
     }
@@ -219,7 +222,7 @@ fn prepare_corecycler(script: &Path) -> anyhow::Result<PathBuf> {
     }
     for part in CORECYCLER_PARTS {
         copy_recursively(&source.join(part), &partial.join(part))
-            .with_context(|| format!("复制 CoreCycler 的 {part} 失败"))?;
+            .with_context(|| tr_format!("Couldn't copy {part} from CoreCycler", "复制 CoreCycler 的 {part} 失败"))?;
     }
     fs::create_dir_all(partial.join("logs"))?;
     replace_directory(&partial, &target)?;
@@ -288,7 +291,7 @@ impl LogTail {
 
 fn download(tool: Tool) -> anyhow::Result<()> {
     let Download { url, bytes, sha256 } = tool.download();
-    let root = tools_directory().context("找不到用户目录")?;
+    let root = tools_directory().context(tr("The user folder wasn't found", "找不到用户目录"))?;
     let target = root.join(tool.id());
     let partial = root.join(format!("{}.partial", tool.id()));
     let archive = root.join(format!("{}.download", tool.id()));
@@ -303,7 +306,7 @@ fn download(tool: Tool) -> anyhow::Result<()> {
         .arg(&archive)
         .arg(url)
         .spawn()
-        .context("无法开始下载")?;
+        .context(tr("Couldn't start the download", "无法开始下载"))?;
     let mut reported = 0;
     let status = loop {
         if let Some(status) = child.try_wait()? {
@@ -317,23 +320,23 @@ fn download(tool: Tool) -> anyhow::Result<()> {
         }
         std::thread::sleep(POLL_INTERVAL);
     };
-    anyhow::ensure!(status.success(), "下载失败，请检查网络后重试");
+    anyhow::ensure!(status.success(), tr("Download failed. Check your network and try again.", "下载失败，请检查网络后重试"));
 
     if let Some(expected) = sha256 {
         let actual = powershell_output("(Get-FileHash -LiteralPath $env:PCUC_FILE -Algorithm SHA256).Hash", &archive)?;
-        anyhow::ensure!(actual.eq_ignore_ascii_case(expected), "下载的文件和官方的不一致，已停止");
+        anyhow::ensure!(actual.eq_ignore_ascii_case(expected), tr("Stopped: the downloaded file doesn't match the official one", "下载的文件和官方的不一致，已停止"));
     }
     fs::create_dir_all(&partial)?;
     // 有的压缩包带没有名字的条目，解压会报错但文件完整，所以看文件是否齐全。
     let extracted = system_command("tar.exe").arg("-xf").arg(&archive).arg("-C").arg(&partial).status()?;
     let program = resolve_tool(tool, &partial)
-        .with_context(|| format!("解压后没有找到需要的程序（{extracted}）"))?;
+        .with_context(|| tr_format!("The program wasn't found after extracting ({extracted})", "解压后没有找到需要的程序（{extracted}）"))?;
     if sha256.is_none() {
         let signer = powershell_output(
             "$s = Get-AuthenticodeSignature -LiteralPath $env:PCUC_FILE; if ($s.Status -eq 'Valid') { $s.SignerCertificate.Subject }",
             &program,
         )?;
-        anyhow::ensure!(signer.contains("O=MAXON Computer GmbH"), "下载的程序没有 Maxon 的数字签名，已停止");
+        anyhow::ensure!(signer.contains("O=MAXON Computer GmbH"), tr("Stopped: the downloaded program isn't signed by Maxon", "下载的程序没有 Maxon 的数字签名，已停止"));
     }
 
     let program = target.join(program.strip_prefix(&partial)?);

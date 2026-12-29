@@ -10,6 +10,7 @@ pub mod storage;
 pub mod tools;
 pub mod worker;
 
+use crate::support::language::{tr, Language};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -39,13 +40,13 @@ impl TestPlan {
         unique.sort_unstable();
         unique.dedup();
         if self.multi_seconds.is_none() && self.cores.is_empty() {
-            return Err("没有选择要测试的内容");
+            return Err(tr("Nothing was selected to test", "没有选择要测试的内容"));
         }
         if unique.len() != self.cores.len() {
-            return Err("核心重复");
+            return Err(tr("The same core is listed twice", "核心重复"));
         }
         if !SECONDS.contains(&self.core_seconds) || self.multi_seconds.is_some_and(|value| !SECONDS.contains(&value)) {
-            return Err("测试时长要在 1 分钟到 1 小时之间");
+            return Err(tr("Test length must be between 1 minute and 1 hour", "测试时长要在 1 分钟到 1 小时之间"));
         }
         Ok(())
     }
@@ -57,6 +58,13 @@ impl TestPlan {
 pub enum WorkerJob {
     Test { plan: TestPlan, cinebench: Option<PathBuf>, corecycler: Option<PathBuf> },
     Download { tool: Tool },
+}
+
+/// 工作进程和录制器是两个程序，出错时要用同一种语言说明。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkerRequest {
+    pub language: Language,
+    pub job: WorkerJob,
 }
 
 /// 工作进程通过标准输出报告的进度，每行一条。

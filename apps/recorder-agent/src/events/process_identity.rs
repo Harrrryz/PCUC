@@ -10,8 +10,8 @@ fn resolve_developer_tool(exe_path: Option<&str>, process_name: &str) -> Option<
         return None;
     }
     let (group_key, group_label) = match process_name.trim().to_ascii_lowercase().as_str() {
-        "cl.exe" | "link.exe" | "lib.exe" | "ml64.exe" | "mspdbsrv.exe" | "vctip.exe" => ("tool:msvc", "C++ 编译工具"),
-        "backgrounddownload.exe" => ("tool:visual-studio-update", "Visual Studio 更新"),
+        "cl.exe" | "link.exe" | "lib.exe" | "ml64.exe" | "mspdbsrv.exe" | "vctip.exe" => ("tool:msvc", "C++ build tools"),
+        "backgrounddownload.exe" => ("tool:visual-studio-update", "Visual Studio updates"),
         _ => return None,
     };
     Some(ResolvedProcessAppIdentity { group_key: group_key.into(), group_label: group_label.into() })
@@ -330,8 +330,8 @@ mod tests {
     fn names_compilers_apart_from_the_visual_studio_editor() {
         let label = |path: &str, name: &str| resolve_developer_tool(Some(path), name).map(|identity| identity.group_label);
         let directory = r"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\bin";
-        assert_eq!(label(directory, "link.exe").as_deref(), Some("C++ 编译工具"));
-        assert_eq!(label(directory, "BackgroundDownload.exe").as_deref(), Some("Visual Studio 更新"));
+        assert_eq!(label(directory, "link.exe").as_deref(), Some("C++ build tools"));
+        assert_eq!(label(directory, "BackgroundDownload.exe").as_deref(), Some("Visual Studio updates"));
         assert_eq!(label(directory, "devenv.exe"), None);
         // Git 自带的 link.exe 是另一个程序。
         assert_eq!(label(r"C:\Program Files\Git\usr\bin", "link.exe"), None);

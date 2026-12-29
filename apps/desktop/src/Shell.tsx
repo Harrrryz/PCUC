@@ -13,6 +13,7 @@ import {
   type SavedRecording,
 } from "./api";
 import { formatBytes, formatDuration, formatShortDate } from "./format";
+import { tr } from "./language";
 
 const RECENT_MINUTES = 5;
 
@@ -41,15 +42,15 @@ export function Shell({ children }: { children: ReactNode }) {
         <nav>
           <NavLink to="/" end>
             <Icon path={ICONS.live} />
-            实时
+            {tr("Live", "实时")}
           </NavLink>
           <NavLink to="/recordings">
             <Icon path={ICONS.recordings} />
-            录制
+            {tr("Recordings", "录制")}
           </NavLink>
           <NavLink to="/tuning">
             <Icon path={ICONS.tuning} />
-            调校
+            {tr("Tuning", "调校")}
           </NavLink>
           <NavLink to="/ai">
             <Icon path={ICONS.ai} />
@@ -57,7 +58,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </NavLink>
           <NavLink to="/settings">
             <Icon path={ICONS.settings} />
-            设置
+            {tr("Settings", "设置")}
           </NavLink>
         </nav>
         {status.data?.is_running && <RecordControls status={status.data} />}
@@ -84,15 +85,16 @@ function RecordControls({ status }: { status: LiveStatus }) {
 
   return (
     <div className="record">
-      {action.isError && <p className="danger">操作失败，请重试。</p>}
+      {action.isError && <p className="danger">{tr("That didn't work. Please try again.", "操作失败，请重试。")}</p>}
       {saved && (
         <p role="status">
           {saved.session_id ? (
             <>
-              录制已保存。<Link to={`/sessions/${saved.session_id}`}>查看</Link>
+              {tr("Recording saved.", "录制已保存。")}{" "}
+              <Link to={`/sessions/${saved.session_id}`}>{tr("Open", "查看")}</Link>
             </>
           ) : (
-            "这段时间没有数据，没有保存。"
+            tr("Nothing was saved because there was no data for that period.", "这段时间没有数据，没有保存。")
           )}
         </p>
       )}
@@ -103,14 +105,18 @@ function RecordControls({ status }: { status: LiveStatus }) {
         onClick={() => action.mutate(isRecording ? stopRecording : startRecording)}
       >
         {isRecording
-          ? `■ 停止录制 ${formatDuration(Date.now() - Date.parse(status.recording_since_utc!))}`
-          : "● 开始录制"}
+          ? `■ ${tr("Stop recording", "停止录制")} ${formatDuration(Date.now() - Date.parse(status.recording_since_utc!))}`
+          : tr("● Start recording", "● 开始录制")}
       </button>
       <button type="button" disabled={action.isPending} onClick={() => action.mutate(() => saveRecent(RECENT_MINUTES))}>
-        保存刚才 {RECENT_MINUTES} 分钟
+        {tr(`Save last ${RECENT_MINUTES} min`, `保存刚才 ${RECENT_MINUTES} 分钟`)}
       </button>
-      <button type="button" disabled={action.isPending} onClick={() => action.mutate(status.is_paused ? resumeLive : pauseLive)}>
-        {status.is_paused ? "继续记录" : "暂停记录"}
+      <button
+        type="button"
+        disabled={action.isPending}
+        onClick={() => action.mutate(status.is_paused ? resumeLive : pauseLive)}
+      >
+        {status.is_paused ? tr("Resume logging", "继续记录") : tr("Pause logging", "暂停记录")}
       </button>
     </div>
   );
@@ -119,14 +125,14 @@ function RecordControls({ status }: { status: LiveStatus }) {
 function StatusBar({ status, isOffline }: { status: LiveStatus | undefined; isOffline: boolean }) {
   const isActive = !isOffline && status?.is_running === true && !status.is_paused;
   const state = isOffline
-    ? "连不上录制器"
+    ? tr("Can't reach the recorder", "连不上录制器")
     : !status
-      ? "正在连接…"
+      ? tr("Connecting…", "正在连接…")
       : !status.is_running
-        ? "只看不录"
+        ? tr("View only", "只看不录")
         : status.is_paused
-          ? "已暂停记录"
-          : "正在记录";
+          ? tr("Logging paused", "已暂停记录")
+          : tr("Logging", "正在记录");
   return (
     <footer className="statusbar">
       <span>
@@ -134,13 +140,20 @@ function StatusBar({ status, isOffline }: { status: LiveStatus | undefined; isOf
         {state}
       </span>
       {isActive && status.probe_status === "degraded" && (
-        <span className="danger">⚠ 读不到 CPU 温度，录制器可能没有以管理员身份运行</span>
+        <span className="danger">
+          {tr(
+            "⚠ Can't read the CPU temperature. The recorder may not be running as administrator.",
+            "⚠ 读不到 CPU 温度，录制器可能没有以管理员身份运行",
+          )}
+        </span>
       )}
       {!isOffline && status?.start_at_utc && (
         <>
-          <span>最早 {formatShortDate(Date.parse(status.start_at_utc))}</span>
           <span>
-            约 {formatBytes(status.used_bytes)} / {formatBytes(status.max_bytes)}
+            {tr("Oldest", "最早")} {formatShortDate(Date.parse(status.start_at_utc))}
+          </span>
+          <span>
+            {tr("About", "约")} {formatBytes(status.used_bytes)} / {formatBytes(status.max_bytes)}
           </span>
         </>
       )}

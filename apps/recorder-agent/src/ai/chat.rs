@@ -7,6 +7,8 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
+use crate::support::language::tr;
+use crate::tr_format;
 use crate::ai::{
     data::{run_tool, tool_definitions, ToolContext},
     guide::build_guide,
@@ -78,7 +80,7 @@ async fn answer(
         let reply = request_reply(&client, connector, &body, events).await?;
         messages.push(reply.to_message());
         if reply.tool_calls.is_empty() {
-            anyhow::ensure!(!reply.content.trim().is_empty(), "AI 没有给出回答，请重试");
+            anyhow::ensure!(!reply.content.trim().is_empty(), tr("The AI gave no answer. Please try again.", "AI 没有给出回答，请重试"));
             return Ok(messages.split_off(known_count));
         }
         let _ = events.send(ChatEvent::Message { message: reply.to_message() }).await;
@@ -96,7 +98,7 @@ async fn answer(
         for message in join_all(lookups).await {
             messages.push(message?);
         }
-    }    anyhow::bail!("AI 查询了太多次还没有回答，请换个问法")
+    }    anyhow::bail!(tr("The AI looked things up too many times without answering. Try asking differently.", "AI 查询了太多次还没有回答，请换个问法"))
 }
 
 async fn request_reply(
@@ -124,7 +126,7 @@ async fn request_reply(
             if data == "[DONE]" {
                 return reply.checked();
             }
-            let chunk = serde_json::from_str::<Value>(data).context("看不懂 AI 返回的内容，地址可能填错了")?;
+            let chunk = serde_json::from_str::<Value>(data).context(tr("Couldn't understand the AI's reply. The address may be wrong.", "看不懂 AI 返回的内容，地址可能填错了"))?;
             if let Some(event) = reply.add(&chunk)? {
                 let _ = events.send(event).await;
             }
@@ -136,29 +138,29 @@ async fn request_reply(
 fn describe_network_error(error: reqwest::Error) -> anyhow::Error {
     // 不附带原始错误，里面有完整地址。
     anyhow::anyhow!(if error.is_timeout() {
-        "AI 太久没有回应，请重试"
+        tr("The AI took too long to respond. Please try again.", "AI 太久没有回应，请重试")
     } else if error.is_connect() {
-        "连不上 AI，请检查网络和设置里的地址"
+        tr("Can't reach the AI. Check your network and the address in settings.", "连不上 AI，请检查网络和设置里的地址")
     } else {
-        "和 AI 的连接中断了，请重试"
+        tr("Lost the connection to the AI. Please try again.", "和 AI 的连接中断了，请重试")
     })
 }
 
 async fn describe_failure(response: Response) -> String {
     let status = response.status();
     match status {
-        StatusCode::UNAUTHORIZED => "API key 不对，请到设置里重新填写".to_string(),
-        StatusCode::PAYMENT_REQUIRED => "AI 账户余额不足，请先充值".to_string(),
-        StatusCode::NOT_FOUND => "找不到这个接口或模型，请检查设置里的地址和模型名".to_string(),
-        StatusCode::TOO_MANY_REQUESTS => "问得太频繁或额度用完了，请稍后再试".to_string(),
-        _ if status.is_server_error() => format!("AI 服务暂时不可用（{}），请稍后再试", status.as_u16()),
+        StatusCode::UNAUTHORIZED => tr("The API key is wrong. Enter it again in settings.", "API key 不对，请到设置里重新填写").to_string(),
+        StatusCode::PAYMENT_REQUIRED => tr("Your AI account is out of credit. Please top it up.", "AI 账户余额不足，请先充值").to_string(),
+        StatusCode::NOT_FOUND => tr("That API or model wasn't found. Check the address and model name in settings.", "找不到这个接口或模型，请检查设置里的地址和模型名").to_string(),
+        StatusCode::TOO_MANY_REQUESTS => tr("Too many requests, or your quota is used up. Please try again later.", "问得太频繁或额度用完了，请稍后再试").to_string(),
+        _ if status.is_server_error() => tr_format!("The AI service is unavailable ({}). Please try again later.", "AI 服务暂时不可用（{}），请稍后再试", status.as_u16()),
         _ => {
             let body = response.text().await.unwrap_or_default();
             let detail = serde_json::from_str::<Value>(&body)
                 .ok()
                 .and_then(|body| Some(body["error"]["message"].as_str()?.chars().take(MAX_ERROR_CHARS).collect::<String>()))
                 .unwrap_or_default();
-            format!("AI 拒绝了请求（{}）{detail}", status.as_u16())
+            tr_format!("The AI rejected the request ({}) {detail}", "AI 拒绝了请求（{}）{detail}", status.as_u16())
         }
     }
 }
@@ -195,7 +197,7 @@ struct Reply {
 impl Reply {
     fn add(&mut self, chunk: &Value) -> anyhow::Result<Option<ChatEvent>> {
         if let Some(message) = chunk["error"]["message"].as_str() {
-            anyhow::bail!("AI 出错：{}", message.chars().take(MAX_ERROR_CHARS).collect::<String>());
+            anyhow::bail!(tr_format!("AI error: {}", "AI 出错：{}", message.chars().take(MAX_ERROR_CHARS).collect::<String>()));
         }
         let choice = &chunk["choices"][0];
         if let Some(reason) = choice["finish_reason"].as_str() {
@@ -226,10 +228,10 @@ impl Reply {
 
     fn checked(self) -> anyhow::Result<Self> {
         match self.finish_reason.as_deref() {
-            Some("length") => anyhow::bail!("回答太长被截断了，请把问题问得更具体"),
-            Some("content_filter") => anyhow::bail!("AI 拒绝回答这个问题"),
+            Some("length") => anyhow::bail!(tr("The answer was too long and got cut off. Please ask something more specific.", "回答太长被截断了，请把问题问得更具体")),
+            Some("content_filter") => anyhow::bail!(tr("The AI declined to answer this question.", "AI 拒绝回答这个问题")),
             Some(_) => Ok(self),
-            None => anyhow::bail!("和 AI 的连接中断了，请重试"),
+            None => anyhow::bail!(tr("Lost the connection to the AI. Please try again.", "和 AI 的连接中断了，请重试")),
         }
     }
 

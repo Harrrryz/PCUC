@@ -41,14 +41,14 @@ function Install-Driver {
     if (Test-Path -LiteralPath (Join-Path $env:ProgramFiles "PawnIO\PawnIO.sys")) { return }
     $setup = Start-Process (Join-Path $PSScriptRoot "drivers\PawnIO_setup.exe") -ArgumentList "-install", "-silent" -Wait -PassThru
     # 装不上不影响其他功能，软件里可以再试。
-    if ($setup.ExitCode -notin 0, 3010) { Write-Output "PawnIO 安装失败：$($setup.ExitCode)" }
+    if ($setup.ExitCode -notin 0, 3010) { Write-Output "PawnIO installation failed / PawnIO 安装失败: $($setup.ExitCode)" }
 }
 
 function Register-Recorder {
     $userId = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $desktopUser = (Get-CimInstance Win32_ComputerSystem).UserName
     if ($desktopUser -and $desktopUser -ne $userId) {
-        throw "现在登录的 $desktopUser 不是管理员。请登录管理员帐户后再安装。"
+        throw "$desktopUser is signed in but is not an administrator. Sign in with an administrator account and install again. / 现在登录的 $desktopUser 不是管理员。请登录管理员帐户后再安装。"
     }
     New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
 
@@ -68,7 +68,7 @@ function Register-Recorder {
 
     $deadline = (Get-Date).AddSeconds(60)
     while (-not (Test-Recorder)) {
-        if ((Get-Date) -gt $deadline) { throw "录制器没有启动。" }
+        if ((Get-Date) -gt $deadline) { throw "The recorder did not start. / 录制器没有启动。" }
         Start-Sleep -Milliseconds 500
     }
 }

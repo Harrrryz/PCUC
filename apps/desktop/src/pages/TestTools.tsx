@@ -1,18 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import {
-  downloadTestTool,
-  loadTestTools,
-  saveTestTool,
-  stopStabilityTest,
-  useStability,
-  type TestTool,
-} from "../api";
+import { downloadTestTool, loadTestTools, saveTestTool, stopStabilityTest, useStability, type TestTool } from "../api";
+import { tr } from "../language";
 
 const TOOLS: Array<{ id: TestTool; name: string; purpose: string; size: string }> = [
-  { id: "cinebench", name: "Cinebench R23", purpose: "测多核", size: "250 MB" },
-  { id: "corecycler", name: "CoreCycler", purpose: "逐个核心测试", size: "43 MB" },
+  { id: "cinebench", name: "Cinebench R23", purpose: tr("tests all cores together", "测多核"), size: "250 MB" },
+  { id: "corecycler", name: "CoreCycler", purpose: tr("tests one core at a time", "逐个核心测试"), size: "43 MB" },
 ];
 
 /** 调校页的测试要用到的工具；平时不需要管。 */
@@ -80,23 +74,30 @@ function ToolRow({
         </span>
         {percent !== null ? (
           <span>
-            {percent >= 99 ? "正在检查和解压…" : `正在下载 ${percent}%`}
+            {percent >= 99
+              ? tr("Checking and extracting…", "正在检查和解压…")
+              : `${tr("Downloading", "正在下载")} ${percent}%`}
             <button type="button" className="text" onClick={() => stop.mutate()}>
-              取消
+              {tr("Cancel", "取消")}
             </button>
           </span>
         ) : path ? (
           <span className="muted" title={path}>
-            已找到
+            {tr("Found", "已找到")}
           </span>
         ) : (
           location === null && (
             <span className="tool-actions">
               <button type="button" onClick={() => setLocation("")}>
-                我已经有了
+                {tr("I already have it", "我已经有了")}
               </button>
-              <button type="button" className="primary" disabled={isBusy || download.isPending} onClick={() => download.mutate()}>
-                下载（{size}）
+              <button
+                type="button"
+                className="primary"
+                disabled={isBusy || download.isPending}
+                onClick={() => download.mutate()}
+              >
+                {tr(`Download (${size})`, `下载（${size}）`)}
               </button>
             </span>
           )
@@ -112,16 +113,16 @@ function ToolRow({
           }}
         >
           <input
-            aria-label={`${name} 的位置`}
-            placeholder="粘贴它所在的文件夹"
+            aria-label={tr(`Location of ${name}`, `${name} 的位置`)}
+            placeholder={tr("Paste the folder it is in", "粘贴它所在的文件夹")}
             value={location}
             onChange={(event) => setLocation(event.target.value)}
           />
           <button type="submit" className="primary" disabled={location.trim() === "" || save.isPending}>
-            确定
+            {tr("OK", "确定")}
           </button>
           <button type="button" onClick={() => setLocation(null)}>
-            取消
+            {tr("Cancel", "取消")}
           </button>
         </form>
       )}

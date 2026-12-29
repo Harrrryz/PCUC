@@ -31,7 +31,7 @@ pub fn open_database(path: &Path) -> anyhow::Result<Connection> {
 
     let version = conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?;
     if version > SCHEMA_VERSION {
-        anyhow::bail!("数据库版本 {version} 比当前程序支持的 {SCHEMA_VERSION} 更新，请升级录制器");
+        anyhow::bail!("database version {version} is newer than the supported {SCHEMA_VERSION}; please update PCUC");
     }
 
     let mut legacy_tables = Vec::new();
@@ -86,8 +86,8 @@ fn migrate_to_compact_samples(
     if has_rows {
         let backup_path = available_backup_path(path);
         conn.execute("VACUUM INTO ?1", [backup_path.to_string_lossy()])
-            .context("升级数据库前备份失败，未做任何改动")?;
-        log_info("db", &format!("数据库升级前已备份到 {}", backup_path.display()));
+            .context("backup before the database upgrade failed; nothing was changed")?;
+        log_info("db", &format!("database backed up before the upgrade: {}", backup_path.display()));
     }
 
     let transaction = conn.unchecked_transaction()?;
@@ -110,7 +110,7 @@ fn migrate_to_compact_samples(
         .pragma_update(None, "auto_vacuum", "INCREMENTAL")
         .and_then(|_| conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);"));
     if let Err(error) = compacted {
-        log_warn("db", &format!("数据库已升级，但释放磁盘空间失败: {error}"));
+        log_warn("db", &format!("database upgraded, but freeing disk space failed: {error}"));
     }
     Ok(())
 }
@@ -121,7 +121,7 @@ fn verify_row_count(conn: &Connection, legacy: &str, current: &str) -> anyhow::R
     };
     let (expected, actual) = (count(legacy)?, count(current)?);
     if expected != actual {
-        anyhow::bail!("数据库升级校验失败（{current}: {actual}/{expected}），已回滚");
+        anyhow::bail!("database upgrade check failed ({current}: {actual}/{expected}); rolled back");
     }
     Ok(())
 }

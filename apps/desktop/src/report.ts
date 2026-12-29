@@ -9,6 +9,7 @@ import { assignUsageColors, buildLayers, buildUsageChart, mergeApps } from "./ch
 import { formatChange, formatDateTime, formatDuration, formatNumber, formatSeconds } from "./format";
 import { describeResult } from "./stability";
 import { LIMITS } from "./tuning";
+import { CLAUSE_SEPARATOR, tr } from "./language";
 
 /** 报告固定用浅色，方便打印。 */
 const PALETTE = PALETTES.light;
@@ -53,24 +54,28 @@ export function buildReport({ cpuName, startMs, endMs, analysis, usage, stabilit
   const tests = new Map((stability?.cores ?? []).map((result) => [result.core_index, result]));
 
   const facts: Report["facts"] = [
-    ["CPU", cpuName || "未知"],
-    ["时间", `${formatDateTime(startMs)}，${formatDuration(endMs - startMs)}`],
+    ["CPU", cpuName || tr("Unknown", "未知")],
+    [tr("Time", "时间"), `${formatDateTime(startMs)}${CLAUSE_SEPARATOR}${formatDuration(endMs - startMs)}`],
     ...(hasCores
       ? ([
-          ["CO 降压", describeOffsets(analysis).replace("见下表", "见核心表")],
-          ["硬件错误", `${analysis.hardware_error_count} 次`],
-          ["活跃过的核心", `${countTestedCores(analysis)} / ${analysis.cores.length}`],
-          ["全核满载", formatSeconds(analysis.all_core_seconds)],
+          [tr("CO", "CO 降压"), describeOffsets(analysis)],
+          [tr("Hardware errors", "硬件错误"), String(analysis.hardware_error_count)],
+          [tr("Cores used", "活跃过的核心"), `${countTestedCores(analysis)} / ${analysis.cores.length}`],
+          [tr("All cores loaded", "全核满载"), formatSeconds(analysis.all_core_seconds)],
         ] as Report["facts"])
       : []),
-    ...(score === null ? [] : ([["R23 多核", `${formatNumber(score)} 分`]] as Report["facts"])),
+    ...(score === null
+      ? []
+      : ([
+          [tr("R23 multi-core", "R23 多核"), tr(`${formatNumber(score)} points`, `${formatNumber(score)} 分`)],
+        ] as Report["facts"])),
   ];
 
   const tables: Report["tables"] = [];
   if (analysis.limits.length > 0) {
     tables.push({
-      title: "功耗、电流、温度上限",
-      headers: ["项目", "最高", "上限", "达到上限"],
+      title: tr("Power, current and temperature limits", "功耗、电流、温度上限"),
+      headers: [tr("Item", "项目"), tr("Highest", "最高"), tr("Limit", "上限"), tr("At the limit", "达到上限")],
       rows: analysis.limits.map((item) => {
         const { name, unit } = LIMITS[item.kind];
         const limit = item.limit === null ? "–" : `${formatNumber(item.limit)} ${unit}`;
@@ -81,14 +86,23 @@ export function buildReport({ cpuName, startMs, endMs, analysis, usage, stabilit
   }
   if (hasCores) {
     tables.push({
-      title: "核心频率分布",
-      headers: ["核心", "CO 降压", ...describeBands(analysis.band_edges_mhz), "最高频率", "硬件错误", "单核测试"],
+      title: tr("Clock distribution by core", "核心频率分布"),
+      headers: [
+        tr("Core", "核心"),
+        tr("CO", "CO 降压"),
+        ...describeBands(analysis.band_edges_mhz),
+        tr("Max clock", "最高频率"),
+        tr("Hardware errors", "硬件错误"),
+        tr("Single-core test", "单核测试"),
+      ],
       rows: analysis.cores.map((core) => [
         ...cells(
-          `${core.core_index}${core.ccd_index === null ? "" : `（CCD${core.ccd_index}）`}`,
+          `${core.core_index}${core.ccd_index === null ? "" : tr(` (CCD${core.ccd_index})`, `（CCD${core.ccd_index}）`)}`,
           core.bios_offset === null ? "–" : String(core.bios_offset),
         ),
-        ...core.band_seconds.map((seconds) => (seconds === 0 ? { text: "–" } : { text: formatSeconds(seconds), seconds })),
+        ...core.band_seconds.map((seconds) =>
+          seconds === 0 ? { text: "–" } : { text: formatSeconds(seconds), seconds },
+        ),
         ...cells(
           core.max_clock_mhz === null ? "–" : `${formatNumber(core.max_clock_mhz)} MHz`,
           String(core.hardware_error_count),
@@ -99,20 +113,28 @@ export function buildReport({ cpuName, startMs, endMs, analysis, usage, stabilit
   }
   if (apps.length > 0) {
     tables.push({
-      title: "软件平均占用",
-      headers: ["软件", "占整颗 CPU"],
+      title: tr("Average usage by app", "软件平均占用"),
+      headers: [tr("App", "软件"), tr("Share of the whole CPU", "占整颗 CPU")],
       rows: apps.slice(0, MAX_APPS).map((app) => cells(app.app, `${formatNumber(app.averagePercent, 1)}%`)),
     });
   }
   if (switches.length > 0) {
     tables.push({
-      title: "软件切换影响",
-      headers: ["软件", "使用时长", "切换", "功耗变化", "温度变化", "平均功耗", "平均温度"],
+      title: tr("Effect of switching apps", "软件切换影响"),
+      headers: [
+        tr("App", "软件"),
+        tr("Time used", "使用时长"),
+        tr("Switches", "切换"),
+        tr("Power change", "功耗变化"),
+        tr("Temp change", "温度变化"),
+        tr("Average power", "平均功耗"),
+        tr("Average temperature", "平均温度"),
+      ],
       rows: switches.map((item) =>
         cells(
           item.app,
           formatSeconds(item.foregroundSeconds),
-          `${item.switches.length} 次`,
+          String(item.switches.length),
           `${formatChange(item.power)} W`,
           `${formatChange(item.temperature, 1)} °C`,
           `${formatNumber(item.averagePower)} W`,
@@ -124,8 +146,8 @@ export function buildReport({ cpuName, startMs, endMs, analysis, usage, stabilit
 
   const charts: Report["charts"] = [];
   for (const [title, points, style] of [
-    ["频率–电压曲线", analysis.voltage_by_clock, VOLTAGE_CURVE],
-    ["功耗–温度曲线", analysis.temperature_by_power, TEMPERATURE_CURVE],
+    [tr("Clock–voltage curve", "频率–电压曲线"), analysis.voltage_by_clock, VOLTAGE_CURVE],
+    [tr("Power–temperature curve", "功耗–温度曲线"), analysis.temperature_by_power, TEMPERATURE_CURVE],
   ] as const) {
     if (points.length >= MIN_CURVE_POINTS) {
       charts.push({ title, option: buildCurveChart(points, [], style, PALETTE), legend: [] });
@@ -134,7 +156,7 @@ export function buildReport({ cpuName, startMs, endMs, analysis, usage, stabilit
   if (apps.length > 0) {
     const option = buildUsageChart(usage, apps, layers, { startMs, endMs }, PALETTE, true);
     charts.push({
-      title: "CPU 软件占用",
+      title: tr("CPU usage by app", "CPU 软件占用"),
       // 静态图片里用不到滚动条。
       option: { ...option, dataZoom: undefined, grid: { ...(option.grid as object), bottom: 24 } },
       legend: [...layers.slice(1), layers[0]].map((layer) => [layer.name, layer.color]),
@@ -142,7 +164,13 @@ export function buildReport({ cpuName, startMs, endMs, analysis, usage, stabilit
   }
 
   const stamp = formatDateTime(startMs).replace(/:/g, "").replace(" ", "-");
-  return { title: `CPU 分析报告 ${formatDateTime(startMs)}`, fileName: `PCUC-${stamp}.html`, facts, tables, charts };
+  return {
+    title: `${tr("CPU analysis report", "CPU 分析报告")} ${formatDateTime(startMs)}`,
+    fileName: `PCUC-${stamp}.html`,
+    facts,
+    tables,
+    charts,
+  };
 }
 
 const STYLE = `
@@ -163,10 +191,14 @@ export function renderHtml(report: Report, renderChart: (option: EChartsCoreOpti
     const background = PALETTE.ramp[heatStep(seconds)];
     return `<td style="background:${background};color:${readableInk(background)}">${escapeHtml(text)}</td>`;
   };
-  const facts = report.facts.map(([name, value]) => `<dt>${escapeHtml(name)}</dt><dd>${escapeHtml(value)}</dd>`).join("");
+  const facts = report.facts
+    .map(([name, value]) => `<dt>${escapeHtml(name)}</dt><dd>${escapeHtml(value)}</dd>`)
+    .join("");
   const charts = report.charts
     .map(({ title, option, legend }) => {
-      const items = legend.map(([name, color]) => `<span><i style="background:${color}"></i>${escapeHtml(name)}</span>`).join("");
+      const items = legend
+        .map(([name, color]) => `<span><i style="background:${color}"></i>${escapeHtml(name)}</span>`)
+        .join("");
       return `<section><h2>${escapeHtml(title)}</h2>${items && `<div class="legend">${items}</div>`}${renderChart(option)}</section>`;
     })
     .join("");
@@ -178,7 +210,7 @@ export function renderHtml(report: Report, renderChart: (option: EChartsCoreOpti
     })
     .join("");
   const title = escapeHtml(report.title);
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><style>${STYLE}</style></head><body><h1>${title}</h1><dl>${facts}</dl>${tables}${charts}<footer>由 PCUC 生成</footer></body></html>`;
+  return `<!doctype html><html lang="${tr("en", "zh-CN")}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><style>${STYLE}</style></head><body><h1>${title}</h1><dl>${facts}</dl>${tables}${charts}<footer>${tr("Generated by PCUC", "由 PCUC 生成")}</footer></body></html>`;
 }
 
 /** Markdown 格式，可以贴给别的 AI 或发到论坛。 */
@@ -188,7 +220,7 @@ export function renderText(report: Report): string {
   return [
     `# ${report.title}`,
     "",
-    ...report.facts.map(([name, value]) => `- ${name}：${value}`),
+    ...report.facts.map(([name, value]) => `- ${name}${tr(": ", "：")}${value}`),
     ...report.tables.flatMap(({ title, headers, rows }) => [
       "",
       `## ${title}`,

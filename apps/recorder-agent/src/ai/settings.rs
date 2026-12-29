@@ -2,6 +2,7 @@ use reqwest::Url;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
+use crate::support::language::tr;
 use crate::support::secret::{protect, unprotect};
 
 const DEFAULT_BASE_URL: &str = "https://api.deepseek.com";
@@ -69,26 +70,26 @@ pub fn save_settings(conn: &Connection, update: AiSettingsUpdate) -> anyhow::Res
     let model = update.model.trim().to_string();
     let about = update.about.trim().to_string();
     let Some(url) = parse_url(&base_url) else {
-        return Ok(Err("地址不对，要以 https:// 开头"));
+        return Ok(Err(tr("That address isn't valid. It must start with https://", "地址不对，要以 https:// 开头")));
     };
     if model.is_empty() {
-        return Ok(Err("请填写模型名"));
+        return Ok(Err(tr("Enter a model name", "请填写模型名")));
     }
     if about.chars().count() > MAX_ABOUT_CHARS {
-        return Ok(Err("“我的情况”太长了，请控制在 2000 字以内"));
+        return Ok(Err(tr("“My PC” is too long. Keep it under 2000 characters.", "“我的情况”太长了，请控制在 2000 字以内")));
     }
 
     let current = load_row(conn)?;
     let new_key = update.api_key.map(|key| key.trim().to_string()).filter(|key| !key.is_empty());
     if new_key.as_ref().is_some_and(|key| key.chars().any(|letter| !letter.is_ascii_graphic())) {
-        return Ok(Err("key 里有空格或中文，请重新复制"));
+        return Ok(Err(tr("The key contains spaces or invalid characters. Please copy it again.", "key 里有空格或中文，请重新复制")));
     }
     // 已保存的 key 只发给原来的地址，避免被发到别处。
     let is_same_server = parse_url(&current.base_url).is_some_and(|current| current.origin() == url.origin());
     let api_key = match new_key {
         Some(key) => Some(protect(&key)?),
         None if is_same_server => current.api_key,
-        None if current.api_key.is_some() && !is_local(&url) => return Ok(Err("换了地址，请重新填写 key")),
+        None if current.api_key.is_some() && !is_local(&url) => return Ok(Err(tr("The address changed. Please enter the key again.", "换了地址，请重新填写 key"))),
         None => None,
     };
     conn.execute(
@@ -103,14 +104,14 @@ pub fn save_settings(conn: &Connection, update: AiSettingsUpdate) -> anyhow::Res
 pub fn load_connector(conn: &Connection) -> anyhow::Result<Result<Connector, &'static str>> {
     let row = load_row(conn)?;
     let Some(chat_url) = parse_url(&format!("{}{CHAT_PATH}", row.base_url)) else {
-        return Ok(Err("AI 的地址不对，请到设置里检查"));
+        return Ok(Err(tr("The AI address isn't valid. Check it in settings.", "AI 的地址不对，请到设置里检查")));
     };
     if row.api_key.is_none() && !is_local(&chat_url) {
-        return Ok(Err("还没有填写 API key，请到设置里填写"));
+        return Ok(Err(tr("No API key yet. Add one in settings.", "还没有填写 API key，请到设置里填写")));
     }
     let api_key = match row.api_key.map(|key| unprotect(&key)).transpose() {
         Ok(api_key) => api_key,
-        Err(_) => return Ok(Err("保存的 key 解不开了，请到设置里重新填写")),
+        Err(_) => return Ok(Err(tr("The saved key can't be read any more. Enter it again in settings.", "保存的 key 解不开了，请到设置里重新填写"))),
     };
     Ok(Ok(Connector { chat_url, model: row.model, about: row.about, api_key }))
 }

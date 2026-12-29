@@ -235,7 +235,7 @@ async fn export_session_json_endpoint_returns_raw_and_analysis_bundle() {
     assert_eq!(payload["analysis_bundle"]["session_summary"]["session_id"], "session-1");
     assert_eq!(
         payload["analysis_bundle"]["anomaly_candidates"][0]["label"],
-        "CPU 温度 抬升"
+        "CPU temperature rise"
     );
 }
 
@@ -434,7 +434,7 @@ async fn review_window_endpoint_returns_visible_markers_and_anomalies() {
     assert_eq!(payload["bounds"]["end_at_utc"], "2026-04-16T20:01:00Z");
     assert_eq!(payload["markers"][0]["kind"], "start");
     assert_eq!(payload["markers"][1]["label"], "Cinebench R23");
-    assert_eq!(payload["anomaly_spans"][0]["label"], "CPU 温度 抬升");
+    assert_eq!(payload["anomaly_spans"][0]["label"], "CPU temperature rise");
 }
 
 #[tokio::test]
@@ -565,9 +565,9 @@ async fn review_window_endpoint_collapses_initial_snapshot_start_bursts_into_exi
     let markers = payload["markers"].as_array().unwrap();
 
     assert_eq!(markers.len(), 2);
-    assert_eq!(markers[0]["label"], "Code.exe 已存在 ×2");
+    assert_eq!(markers[0]["label"], "Code.exe already running ×2");
     assert_eq!(markers[0]["pid"], Value::Null);
-    assert_eq!(markers[0]["details"], "录制开始时已存在于进程快照中（2 个实例）。");
+    assert_eq!(markers[0]["details"], "Already running when the recording started (2 instances).");
     assert_eq!(markers[1]["label"], "Code.exe");
 }
 
@@ -629,7 +629,7 @@ async fn review_window_endpoint_filters_initial_snapshot_existing_markers_to_foc
     let markers = payload["markers"].as_array().unwrap();
 
     assert_eq!(markers.len(), 2);
-    assert_eq!(markers[0]["label"], "AppleMusic.exe 已存在");
+    assert_eq!(markers[0]["label"], "AppleMusic.exe already running");
     assert_eq!(markers[1]["label"], "AppleMusic.exe");
     assert!(markers
         .iter()
@@ -737,7 +737,7 @@ async fn review_window_endpoint_filters_unfocused_runtime_snapshot_churn_from_de
         .map(|marker| marker["label"].as_str().unwrap())
         .collect::<Vec<_>>();
 
-    assert_eq!(labels, vec!["Code.exe 已存在", "Code.exe", "Code.exe 退出"]);
+    assert_eq!(labels, vec!["Code.exe already running", "Code.exe", "Code.exe exited"]);
     assert!(markers
         .iter()
         .all(|marker| marker["process_name"] != "docker.exe"));
@@ -939,7 +939,7 @@ async fn review_window_and_app_lanes_endpoints_filter_explorer_empty_title_focus
         .iter()
         .map(|marker| marker["label"].as_str().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(review_window_labels, vec!["Code.exe 已存在", "Code.exe"]);
+    assert_eq!(review_window_labels, vec!["Code.exe already running", "Code.exe"]);
 
     let app_lanes_response = app
         .oneshot(
@@ -1491,18 +1491,18 @@ async fn rankings_endpoint_returns_cpu_and_memory_groups_when_process_samples_ex
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let payload: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(payload["groups"][0]["status"], "available");
-    assert_eq!(payload["groups"][0]["title"], "CPU 当前占用 Top（整机口径）");
+    assert_eq!(payload["groups"][0]["title"], "Current CPU usage (whole CPU)");
     assert_eq!(payload["groups"][0]["entries"][0]["label"], "R23.exe");
     assert_eq!(
         payload["groups"][0]["entries"][0]["value_label"],
         expected_machine_cpu_percent(74.8)
     );
-    assert_eq!(payload["groups"][0]["entries"][0]["reason"], "当前窗口末尾最近样本。");
+    assert_eq!(payload["groups"][0]["entries"][0]["reason"], "Latest sample at the end of the period.");
     assert_eq!(payload["groups"][1]["status"], "available");
-    assert_eq!(payload["groups"][1]["title"], "内存（工作集） Top");
+    assert_eq!(payload["groups"][1]["title"], "Memory (working set)");
     assert_eq!(payload["groups"][1]["entries"][0]["label"], "chrome.exe");
     assert_eq!(payload["groups"][1]["entries"][0]["value_label"], "1.0 GiB");
-    assert_eq!(payload["groups"][1]["entries"][0]["reason"], "当前窗口末尾最近样本。");
+    assert_eq!(payload["groups"][1]["entries"][0]["reason"], "Latest sample at the end of the period.");
 }
 
 #[tokio::test]
