@@ -198,3 +198,21 @@ async fn handles_recordings_without_hardware_data() {
         assert_eq!(get(&file, &format!("/sessions/missing/{path}")).await.0, StatusCode::NOT_FOUND);
     }
 }
+
+/// 前 10 秒忙；漏读 6 秒后又忙 4 秒；中断 1 分钟后再忙 5 秒。
+#[tokio::test]
+async fn counts_short_missed_readings_but_not_long_interruptions() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, SESSION, &at(0)).unwrap();
+    for second in (0..10).chain(16..20).chain(80..85) {
+        for (key, value) in [("cpu.core.0.clock", 5400.0), ("cpu.core.0.c0_residency", 95.0)] {
+            insert_telemetry_sample(&conn, SESSION, &at(second), key, value, "", "valid").unwrap();
+        }
+    }
+    mark_session_ended(&conn, SESSION, &at(85), "completed").unwrap();
+
+    let (_, body) = get(&file, &format!("/sessions/{SESSION}/analysis")).await;
+    let analysis = serde_json::from_slice::<RecordingAnalysis>(&body).unwrap();
+    assert_eq!(analysis.cores[0].busy_seconds, 25.0);
+}

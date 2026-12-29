@@ -45,7 +45,7 @@ export function describeResult(core: Core, result: StabilityCoreResult | undefin
   if (result.bios_offset !== core.bios_offset) {
     return {
       verdict: "untested",
-      label: core.bios_offset === null || result.bios_offset === null ? "没读到偏移，对不上" : "偏移改过，没重测",
+      label: core.bios_offset === null || result.bios_offset === null ? "没读到 CO，对不上" : "CO 改过，没重测",
     };
   }
   switch (result.outcome) {

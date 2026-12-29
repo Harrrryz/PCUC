@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::{
@@ -5,7 +7,10 @@ use crate::{
     session::{
         models::PersistedTelemetrySample,
         storage::load_session_summary,
-        tuning::{build_core_tuning_report, CoreTuningReport, TuningProfile, BOARD_VCORE_KEY, CLOCK_LIMIT_KEY, LIMIT_KEYS},
+        tuning::{
+            build_core_tuning_report, parse_core_key, CoreTuningReport, TuningProfile, BOARD_VCORE_KEY, CLOCK_LIMIT_KEY,
+            LIMIT_KEYS, LOADED_THRESHOLD_PERCENT,
+        },
     },
 };
 
@@ -149,13 +154,29 @@ pub fn load_core_tuning_report(
         .chain([BOARD_VCORE_KEY, CLOCK_LIMIT_KEY])
         .collect::<Vec<_>>();
     let cpu_keys = serde_json::to_string(&cpu_keys)?;
-    let mut statement = conn.prepare(
-        "SELECT timestamp_utc, key, value, unit, quality_flag FROM telemetry
-         WHERE session_id = ?1 AND timestamp_utc >= ?2 AND timestamp_utc <= ?3
-           AND (key LIKE 'cpu.core.%' OR key IN (SELECT value FROM json_each(?4)))",
-    )?;
+    let activity = scan_core_activity(conn, session_id, start_at_utc, end_at_utc)?;
+    // 大部分时间没有核心满载，只读满载的时刻，长时间的数据也能很快算完。
+    let (source, batches) = match &activity {
+        Some(activity) => (
+            "json_each(?5) AS loaded CROSS JOIN sample_batches AS b ON b.id = loaded.value",
+            serde_json::to_string(&activity.batches)?,
+        ),
+        None => ("sample_batches AS b", "[]".to_string()),
+    };
+    let mut statement = conn.prepare(&format!(
+        "SELECT b.timestamp_utc, m.key, v.value, m.unit, q.name
+         FROM {source}
+         CROSS JOIN telemetry_values AS v ON v.batch_id = b.id AND v.metric_id IN (
+           SELECT id FROM metrics
+           WHERE key LIKE 'cpu.core.%.c0_residency' OR key LIKE 'cpu.core.%.effective_clock'
+              OR key LIKE 'cpu.core.%.power' OR key LIKE 'cpu.core.%.temp' OR key LIKE 'cpu.core.%.vid'
+              OR key LIKE 'cpu.core.%.load' OR key IN (SELECT value FROM json_each(?4)))
+         JOIN metrics AS m ON m.id = v.metric_id
+         JOIN labels AS q ON q.id = v.quality_id
+         WHERE b.session_id = ?1 AND b.timestamp_utc >= ?2 AND b.timestamp_utc <= ?3 AND ?5 IS NOT NULL"
+    ))?;
     let telemetry = statement
-        .query_map([session_id, start_at_utc, end_at_utc, cpu_keys.as_str()], |row| {
+        .query_map(params![session_id, start_at_utc, end_at_utc, cpu_keys, batches], |row| {
             Ok(PersistedTelemetrySample {
                 timestamp_utc: row.get(0)?,
                 key: row.get(1)?,
@@ -164,19 +185,97 @@ pub fn load_core_tuning_report(
                 quality_flag: row.get(4)?,
             })
         })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let errors = load_hardware_errors(conn, session_id)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;    let errors = load_hardware_errors(conn, session_id)?
         .into_iter()
         .filter(|error| {
             error.timestamp_utc.as_str() >= start_at_utc && error.timestamp_utc.as_str() <= end_at_utc
         })
         .collect::<Vec<_>>();
 
-    Ok(Some(build_core_tuning_report(
+    let mut report = build_core_tuning_report(
         session_id,
         &telemetry,
         &load_cpu_cores(conn, session_id)?,
         &errors,
         load_tuning_profile(conn, session_id)?,
-    )))
+    );
+    if let Some(activity) = activity {
+        for core in &mut report.cores {
+            core.sample_count = activity.sample_counts.get(&core.core_index).copied().unwrap_or_default();
+        }
+        // 最高值要看全程，空闲核心的最高值不一定出现在满载的时刻。
+        let highest = load_core_maximums(conn, session_id, start_at_utc, end_at_utc)?;
+        for core in &mut report.cores {
+            let find = |metric: &str| highest.get(&format!("cpu.core.{}.{metric}", core.core_index)).copied();
+            core.max_effective_clock_mhz = find("effective_clock");
+            core.max_temperature_c = find("temp");
+        }
+    }
+    Ok(Some(report))
+}
+
+fn load_core_maximums(
+    conn: &Connection,
+    session_id: &str,
+    start_at_utc: &str,
+    end_at_utc: &str,
+) -> anyhow::Result<BTreeMap<String, f64>> {
+    let maximums = conn
+        .prepare(
+            "SELECT m.key, MAX(v.value) FROM sample_batches AS b
+             CROSS JOIN telemetry_values AS v ON v.batch_id = b.id AND v.metric_id IN (
+               SELECT id FROM metrics WHERE key LIKE 'cpu.core.%.effective_clock' OR key LIKE 'cpu.core.%.temp')
+             JOIN metrics AS m ON m.id = v.metric_id
+             WHERE b.session_id = ?1 AND b.timestamp_utc >= ?2 AND b.timestamp_utc <= ?3
+               AND v.quality_id = (SELECT id FROM labels WHERE name = 'valid')
+             GROUP BY m.key",
+        )?
+        .query_map([session_id, start_at_utc, end_at_utc], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(maximums)
+}
+
+struct CoreActivityScan {
+    /// 有核心满载的时刻，以及最后一个时刻（用来读取当前的上限）。
+    batches: BTreeSet<i64>,
+    sample_counts: BTreeMap<u32, usize>,
+}
+
+/// 没有活跃占比数据时返回 `None`，例如旧录制。
+fn scan_core_activity(
+    conn: &Connection,
+    session_id: &str,
+    start_at_utc: &str,
+    end_at_utc: &str,
+) -> anyhow::Result<Option<CoreActivityScan>> {
+    let metrics = conn
+        .prepare("SELECT id, key FROM metrics WHERE key LIKE 'cpu.core.%.c0_residency'")?
+        .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter_map(|(id, key)| Some((id, parse_core_key(&key)?.0)))
+        .collect::<BTreeMap<_, _>>();
+    let ids = metrics.keys().map(i64::to_string).collect::<Vec<_>>().join(",");
+    let mut statement = conn.prepare(&format!(
+        "SELECT b.id, v.metric_id, v.value FROM sample_batches AS b
+         CROSS JOIN telemetry_values AS v ON v.batch_id = b.id AND v.metric_id IN ({ids})
+         WHERE b.session_id = ?1 AND b.timestamp_utc >= ?2 AND b.timestamp_utc <= ?3
+         ORDER BY b.timestamp_utc"
+    ))?;
+    let mut rows = statement.query([session_id, start_at_utc, end_at_utc])?;
+    let mut scan = CoreActivityScan { batches: BTreeSet::new(), sample_counts: BTreeMap::new() };
+    let mut last_batch = None;
+    while let Some(row) = rows.next()? {
+        let batch = row.get::<_, i64>(0)?;
+        last_batch = Some(batch);
+        *scan.sample_counts.entry(metrics[&row.get::<_, i64>(1)?]).or_default() += 1;
+        if row.get::<_, f64>(2)? >= LOADED_THRESHOLD_PERCENT {
+            scan.batches.insert(batch);
+        }
+    }
+    let Some(last_batch) = last_batch else {
+        return Ok(None);
+    };
+    scan.batches.insert(last_batch);
+    Ok(Some(scan))
 }

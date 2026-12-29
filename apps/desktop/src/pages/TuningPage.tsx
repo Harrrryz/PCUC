@@ -12,6 +12,7 @@ import {
   saveTuningProfile,
   useLiveStatus,
   useStability,
+  type CoreTuningEntry,
   type CoreTuningReport,
   type StabilityStatus,
   type TimeRange,
@@ -24,7 +25,7 @@ import { buildAiReport, describeChange, describeCore, describeLimits, describeOf
 import { TestDialog, TestProgress } from "./StabilityTest";
 
 const LIVE = "live";
-const LIVE_HOURS = 2;
+const LIVE_HOURS = 24;
 
 interface Analysis {
   report: CoreTuningReport;
@@ -181,7 +182,9 @@ function CopyForAi({ sessionId, analysis, change }: { sessionId: string; analysi
 }
 
 function Conclusion({ report, tests }: { report: CoreTuningReport; tests?: StabilityStatus }) {
-  const summary = (tests && summarizeFailures(report.cores, tests.cores)) ?? summarize(report);
+  const hasPassedTest = (core: CoreTuningEntry) =>
+    describeResult(core, tests?.cores.find((item) => item.core_index === core.core_index)).verdict === "ok";
+  const summary = (tests && summarizeFailures(report.cores, tests.cores)) ?? summarize(report, hasPassedTest);
   const lastTest = tests && describeLastTest(tests);
   const limits = describeLimits(report);
   return (
@@ -238,8 +241,8 @@ function Cores({
             <thead>
               <tr>
                 <th>核心</th>
-                <th className="number" title="核心从 0 开始编号，BIOS 里的编号可能不同，改之前先核对">
-                  BIOS 偏移
+                <th className="number" title="BIOS 里的 Curve Optimizer。核心从 0 开始编号，BIOS 里的编号可能不同，改之前先核对">
+                  CO 降压
                 </th>
                 <th className="number">全核满载频率</th>
                 <th>结果</th>
@@ -248,9 +251,10 @@ function Cores({
             </thead>
             <tbody>
               {report.cores.map((core) => {
-                const { verdict, label } = describeCore(core);
                 const result = tests?.cores.find((item) => item.core_index === core.core_index);
                 const test = describeResult(core, result);
+                // 单核测试通过就说明满载过，不再说数据不足。
+                const { verdict, label } = describeCore(core, test.verdict === "ok");
                 return (
                   <tr key={core.core_index}>
                     <td>
@@ -360,7 +364,7 @@ function OffsetEditor({ sessionId, report, close }: { sessionId: string; report:
             核心 {core.core_index}
             <input
               inputMode="numeric"
-              aria-label={`核心 ${core.core_index} BIOS 偏移`}
+              aria-label={`核心 ${core.core_index} CO 降压`}
               value={offsets[core.core_index] ?? ""}
               onChange={(event) => setOffsets({ ...offsets, [core.core_index]: event.target.value })}
             />
@@ -380,7 +384,7 @@ function OffsetEditor({ sessionId, report, close }: { sessionId: string; report:
         <button type="button" onClick={close}>
           取消
         </button>
-        {!isValid && <span className="danger">偏移只能填整数</span>}
+        {!isValid && <span className="danger">CO 只能填整数</span>}
         {save.isError && <span className="danger">保存失败</span>}
         <span className="muted hint">这里只改记录，不会改 BIOS。</span>
       </div>

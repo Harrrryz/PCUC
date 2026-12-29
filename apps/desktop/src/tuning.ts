@@ -13,14 +13,14 @@ export interface CoreResult {
 }
 
 /** 只陈述测到的结果；怎么调由用户决定。 */
-export function describeCore(core: CoreTuningEntry): CoreResult {
+export function describeCore(core: CoreTuningEntry, hasPassedTest = false): CoreResult {
   if (core.hardware_error_count > 0) {
     return { verdict: "error", label: `报错 ${core.hardware_error_count} 次` };
   }
   if (core.clock_below_peers) {
     return { verdict: "slow", label: "比同组慢" };
   }
-  if (core.loaded_sample_count < MIN_LOADED_SAMPLES) {
+  if (core.loaded_sample_count < MIN_LOADED_SAMPLES && !hasPassedTest) {
     return { verdict: "untested", label: "满载数据不足" };
   }
   return { verdict: "ok", label: "没有报错" };
@@ -31,9 +31,9 @@ export interface Summary {
   title: string;
 }
 
-export function summarize(report: CoreTuningReport): Summary {
+export function summarize(report: CoreTuningReport, hasPassedTest: (core: CoreTuningEntry) => boolean = () => false): Summary {
   const withVerdict = (verdict: Verdict) =>
-    report.cores.filter((core) => describeCore(core).verdict === verdict).map((core) => core.core_index);
+    report.cores.filter((core) => describeCore(core, hasPassedTest(core)).verdict === verdict).map((core) => core.core_index);
   const errors = withVerdict("error");
   const slow = withVerdict("slow");
   const untested = withVerdict("untested");
@@ -131,9 +131,9 @@ export function describeChange(base: CoreTuningReport, target: CoreTuningReport)
 
 export function describeOffsetSource(report: CoreTuningReport): string {
   if (Object.keys(report.profile.core_offsets).length === 0) {
-    return "没有读到 BIOS 偏移";
+    return "没有读到 CO 值";
   }
-  return report.profile.offsets_since_utc ? "自动读取偏移" : "手动填写偏移";
+  return report.profile.offsets_since_utc ? "自动读取 CO 值" : "手动填写 CO 值";
 }
 
 /** 供 AI 分析的文字报告；不包含窗口标题。 */
@@ -181,12 +181,12 @@ export function buildAiReport({
     "",
     `- CPU：${cpuName || "未知"}`,
     `- 数据时间：${formatDateTime(Date.parse(range.start_at_utc))} 到 ${formatDateTime(Date.parse(range.end_at_utc))}`,
-    `- 偏移来源：${describeOffsetSource(report)}`,
+    `- CO 值来源：${describeOffsetSource(report)}`,
     ...(report.profile.note ? [`- BIOS 备注：${report.profile.note}`] : []),
     `- 对不上具体核心的硬件错误：${report.unassigned_hardware_error_count} 条`,
     ...(change ? [`- 和之前的录制相比：${change}`] : []),
     "",
-    "| 核心 | CCD | 偏移 | 满载采样数 | 同组一起满载频率 MHz | 最高频率 MHz | 最高温度 °C | 满载功耗 W | 满载 Vcore V | 硬件错误 | 程序判断 |",
+    "| 核心 | CCD | CO 降压 | 满载采样数 | 同组一起满载频率 MHz | 最高频率 MHz | 最高温度 °C | 满载功耗 W | 满载 Vcore V | 硬件错误 | 程序判断 |",
     "|---|---|---|---|---|---|---|---|---|---|---|",
     ...rows.map((row) => `| ${row} |`),
     "",

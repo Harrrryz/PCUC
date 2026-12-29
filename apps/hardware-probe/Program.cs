@@ -43,6 +43,17 @@ if (once)
     return;
 }
 
+// 计划任务启动的程序优先级偏低，CPU 满载时会一直给别的程序让路而漏读。
+try
+{
+    using var process = System.Diagnostics.Process.GetCurrentProcess();
+    process.PriorityClass = System.Diagnostics.ProcessPriorityClass.AboveNormal;
+}
+catch (System.ComponentModel.Win32Exception error)
+{
+    Console.Error.WriteLine($"[probe] 无法提高优先级: {error.Message}");
+}
+
 // 按固定节奏采样，读取耗时不会累加到间隔里。
 using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(intervalMs));
 do

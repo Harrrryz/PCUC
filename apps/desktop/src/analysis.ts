@@ -77,11 +77,11 @@ export function describeOffsets({ cores }: RecordingAnalysis): string {
     }
   }
   if (groups.size === 0) {
-    return "没有记录 BIOS 偏移";
+    return "没有记录 CO 值";
   }
   return [...groups.values()].every((offsets) => offsets.size === 1)
-    ? [...groups].map(([ccd, offsets]) => `${ccd === null ? "" : `CCD${ccd} `}偏移 ${[...offsets][0]}`).join("，")
-    : "各核心偏移见下表";
+    ? [...groups].map(([ccd, offsets]) => `${ccd === null ? "" : `CCD${ccd} `}CO ${[...offsets][0]}`).join("，")
+    : "各核心 CO 值见下表";
 }
 
 /** 例如 4600、4800 变成“4.6G 以下”“4.6–4.8”“4.8G 以上”。 */

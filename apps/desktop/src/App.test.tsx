@@ -204,7 +204,7 @@ describe("App", () => {
     const fetchMock = stubRecorder({ "/sessions": [session, other], "/sessions/s2/analysis": analysis });
     renderApp("/sessions/s1");
 
-    expect(await screen.findByText("CCD0 偏移 -25，CCD1 偏移 -30")).toBeInTheDocument();
+    expect(await screen.findByText("CCD0 CO -25，CCD1 CO -30")).toBeInTheDocument();
     expect(screen.getByText("1 / 2")).toBeInTheDocument();
     expect(screen.getByText(/碰到约 3 秒/)).toBeInTheDocument();
     expect(screen.getByText(/没有记录上限/)).toBeInTheDocument();
@@ -336,7 +336,7 @@ describe("App", () => {
     renderApp("/tuning");
 
     expect(await screen.findByRole("heading", { name: "没有硬件错误" })).toBeInTheDocument();
-    expect(screen.getByText("自动读取偏移")).toBeInTheDocument();
+    expect(screen.getByText("自动读取 CO 值")).toBeInTheDocument();
     expect(screen.getByText(/满载受限于：功耗上限/)).toBeInTheDocument();
     // 不分析 BIOS 偏移变化之前的数据。
     const [url] = fetchMock.mock.calls.find(([url]) => url.includes("/sessions/live/core-tuning"))!;
@@ -356,13 +356,13 @@ describe("App", () => {
     expect(screen.getByLabelText("分析的数据")).toHaveValue("s1");
     expect(screen.queryByText(/往回调|建议/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "修改" }));
-    const offset = screen.getByLabelText("核心 6 BIOS 偏移");
+    const offset = screen.getByLabelText("核心 6 CO 降压");
     fireEvent.change(offset, { target: { value: "abc" } });
     expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
     fireEvent.change(offset, { target: { value: "-30" } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
-    await waitFor(() => expect(screen.queryByLabelText("核心 6 BIOS 偏移")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByLabelText("核心 6 CO 降压")).not.toBeInTheDocument());
     const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
     expect(JSON.parse(put![1]!.body as string)).toEqual({ note: "PBO", core_offsets: { 6: -30 } });
   });

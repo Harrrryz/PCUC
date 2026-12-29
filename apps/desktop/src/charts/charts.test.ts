@@ -114,8 +114,8 @@ describe("recording analysis", () => {
   });
 
   it("describes offsets and frequency bands", () => {
-    expect(describeOffsets(analysis)).toBe("CCD0 偏移 -25，CCD1 偏移 -30");
-    expect(describeOffsets({ ...analysis, cores: [] })).toBe("没有记录 BIOS 偏移");
+    expect(describeOffsets(analysis)).toBe("CCD0 CO -25，CCD1 CO -30");
+    expect(describeOffsets({ ...analysis, cores: [] })).toBe("没有记录 CO 值");
     expect(describeBands(analysis.band_edges_mhz)).toEqual(["5.0G 以下", "5.0–5.2", "5.2–5.4", "5.4G 以上"]);
   });
 

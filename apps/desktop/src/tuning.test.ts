@@ -17,6 +17,7 @@ describe("tuning results", () => {
     expect(describeCore({ ...coreEntry, hardware_error_count: 2 })).toEqual({ verdict: "error", label: "报错 2 次" });
     expect(describeCore({ ...coreEntry, clock_below_peers: true }).verdict).toBe("slow");
     expect(describeCore({ ...coreEntry, loaded_sample_count: 59 }).verdict).toBe("untested");
+    expect(describeCore({ ...coreEntry, loaded_sample_count: 59 }, true).verdict).toBe("ok");
     expect(describeCore(coreEntry)).toEqual({ verdict: "ok", label: "没有报错" });
   });
 

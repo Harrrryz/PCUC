@@ -19,7 +19,7 @@ pub const LIMIT_KEYS: [(LimitKind, &str, &str); 4] = [
 ];
 /// CPU 会在上限附近小幅波动，接近到这个比例就算碰到。
 pub const LIMIT_REACHED_RATIO: f64 = 0.98;
-const LOADED_THRESHOLD_PERCENT: f64 = 80.0;
+pub const LOADED_THRESHOLD_PERCENT: f64 = 80.0;
 /// 每秒一次；只有短短几秒时，各核心的差别多半是巧合。
 const MIN_LOADED_SAMPLES_FOR_COMPARISON: usize = 30;
 const MIN_PEER_CORES: usize = 3;

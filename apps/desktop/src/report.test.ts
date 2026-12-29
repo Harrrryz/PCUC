@@ -22,7 +22,7 @@ describe("report", () => {
     const text = renderText(report);
 
     expect(report.fileName).toMatch(/^PCUC-\d{4}-\d\d-\d\d-\d{6}\.html$/);
-    expect(text).toContain("- 核心偏移：CCD0 偏移 -25，CCD1 偏移 -30");
+    expect(text).toContain("- CO 降压：CCD0 CO -25，CCD1 CO -30");
     expect(text).toContain("- R23 多核：27,813 分");
     expect(text).toContain("| 功耗上限（PPT） | 125 W | 125 W | 3 秒 |");
     expect(text).toContain("| 0（CCD0） | -25 | 5 秒 | 5 分 | 1.0 小时 | – | 5,425 MHz | 0 | 2 分没出错 |");

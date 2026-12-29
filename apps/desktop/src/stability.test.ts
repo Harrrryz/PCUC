@@ -36,8 +36,8 @@ describe("stability test", () => {
     expect(describeResult(core, passed)).toEqual({ verdict: "ok", label: "2 分没出错" });
     expect(describeResult(core, undefined).label).toBe("没测过");
     expect(describeResult(core, { ...passed, outcome: "crashed" })).toEqual({ verdict: "error", label: "死机" });
-    expect(describeResult({ ...core, bios_offset: -25 }, passed).label).toBe("偏移改过，没重测");
-    expect(describeResult({ ...core, bios_offset: null }, passed).label).toBe("没读到偏移，对不上");
+    expect(describeResult({ ...core, bios_offset: -25 }, passed).label).toBe("CO 改过，没重测");
+    expect(describeResult({ ...core, bios_offset: null }, passed).label).toBe("没读到 CO，对不上");
     expect(summarizeFailures([core], [passed])).toBeNull();
     expect(summarizeFailures([core], [{ ...passed, outcome: "error" }])?.title).toBe("核心 6 没通过单核测试");
   });

@@ -20,8 +20,10 @@ const IDLE_PERCENT: f64 = 30.0;
 const BOOST_MARGIN_MHZ: f64 = 100.0;
 const BAND_WIDTH_MHZ: f64 = 200.0;
 const BAND_EDGE_COUNT: usize = 5;
-/// 两次采样间隔更长表示中间没有数据，不计入时长。
+/// 两次采样间隔更长时，不能当作连续的变化。
 const MAX_SAMPLE_GAP_MS: i64 = 3_000;
+/// 负载很高时偶尔会漏读几秒，这段时间按漏读前的状态计算；更长就当作没有数据。
+const MAX_MISSED_MS: i64 = 10_000;
 /// 同时忙的核心不多时，共用的主板电压才接近这个频率需要的电压。
 const MAX_BUSY_CORES_FOR_VOLTAGE: usize = 2;
 const CLOCK_STEP_MHZ: f64 = 100.0;
@@ -213,7 +215,7 @@ impl Samples {
         let times_ms = metrics.timestamps().iter().map(|value| timestamp_ms(value)).collect::<Vec<_>>();
         let seconds = (0..times_ms.len())
             .map(|index| match times_ms.get(index + 1) {
-                Some(next) if next - times_ms[index] <= MAX_SAMPLE_GAP_MS => (next - times_ms[index]) as f64 / 1_000.0,
+                Some(next) if next - times_ms[index] <= MAX_MISSED_MS => (next - times_ms[index]) as f64 / 1_000.0,
                 _ => 1.0,
             })
             .collect();

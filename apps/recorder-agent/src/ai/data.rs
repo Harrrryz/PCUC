@@ -35,8 +35,8 @@ use crate::{
 
 /// 实时数据最多保留 24 小时，默认看全部，这样才像平时的使用情况。
 const MAX_LIVE_HOURS: f64 = 24.0;
-/// 查核心要读很多数据，默认和调校页一样只看最近一段。
-const DEFAULT_CORE_HOURS: f64 = 2.0;
+/// 综合分析要读很多数据，默认只看最近一段。
+const DEFAULT_DERIVED_HOURS: f64 = 2.0;
 const LATEST_SECONDS: i64 = 15;
 const MAX_RECORDINGS: usize = 20;
 const MAX_APPS: usize = 10;
@@ -61,7 +61,7 @@ pub fn tool_definitions() -> Value {
                 "type": "string",
                 "description": "录制编号，从 get_overview 里取。不填表示最近的实时数据。"
             },
-            "hours": { "type": "number", "description": "实时数据看最近几小时，最多 24。不填时 get_cores 和 get_derived_signals 是 2，其他是 24。看录制时不用填。" }
+            "hours": { "type": "number", "description": "实时数据看最近几小时，最多 24。不填时 get_derived_signals 是 2，其他是 24。看录制时不用填。" }
         }
     });
     let curve_point = json!({
@@ -87,12 +87,12 @@ pub fn tool_definitions() -> Value {
     json!([
         tool(
             "get_overview",
-            "CPU 和主板型号、BIOS 偏移、现在的温度功耗和风扇、R23 分数、每个核心的单核测试结果、正在进行的测试、录制列表。一般先查这个。",
+            "CPU 和主板型号、CO 降压值、现在的温度功耗和风扇、R23 分数、每个核心的单核测试结果、正在进行的测试、录制列表。一般先查这个。",
             &json!({ "type": "object", "properties": {} })
         ),
         tool(
             "get_cores",
-            "每个核心的偏移、满载频率、最高频率、温度、功耗、硬件错误，以及全核满载时碰到功耗、电流、温度上限的时间。",
+            "每个核心的 CO 降压值、满载频率、最高频率、温度、功耗、硬件错误，以及全核满载时碰到功耗、电流、温度上限的时间。",
             &session
         ),
         tool(
@@ -204,7 +204,7 @@ fn query(context: &ToolContext, name: &str, arguments: &str) -> anyhow::Result<V
         Some(id) => id,
     };
     anyhow::ensure!(load_session_summary(&conn, session_id)?.is_some(), "没有这条录制，请先用 get_overview 查看编号");
-    let default_hours = if matches!(name, "get_cores" | "get_derived_signals") { DEFAULT_CORE_HOURS } else { MAX_LIVE_HOURS };
+    let default_hours = if name == "get_derived_signals" { DEFAULT_DERIVED_HOURS } else { MAX_LIVE_HOURS };
     let hours = arguments["hours"].as_f64().unwrap_or(default_hours).clamp(0.1, MAX_LIVE_HOURS);
     // 使用习惯和偏移无关，不用避开偏移的变化。
     let depends_on_offsets = !matches!(name, "get_usage_profile" | "simulate_fan_curve" | "show_fan_curve" | "get_fans" | "compare_related");
@@ -421,7 +421,7 @@ fn list_unreadable(metrics: &MetricSeriesSet, has_offsets: bool) -> Vec<&'static
         (count_busy_cores(metrics).is_some(), "每个核心的占用"),
         (has(".clock"), "每个核心的频率"),
         (has(".temp"), "每个核心的温度"),
-        (has_offsets, "降压设置（核心偏移）"),
+        (has_offsets, "降压设置（CO 值）"),
         (!fans.is_empty(), "风扇转速"),
         (has_duty, "风扇百分比"),
     ]

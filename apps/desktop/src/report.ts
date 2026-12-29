@@ -57,7 +57,7 @@ export function buildReport({ cpuName, startMs, endMs, analysis, usage, stabilit
     ["时间", `${formatDateTime(startMs)}，${formatDuration(endMs - startMs)}`],
     ...(hasCores
       ? ([
-          ["核心偏移", describeOffsets(analysis).replace("见下表", "见核心表")],
+          ["CO 降压", describeOffsets(analysis).replace("见下表", "见核心表")],
           ["硬件错误", `${analysis.hardware_error_count} 次`],
           ["活跃过的核心", `${countTestedCores(analysis)} / ${analysis.cores.length}`],
           ["全核满载", formatSeconds(analysis.all_core_seconds)],
@@ -82,7 +82,7 @@ export function buildReport({ cpuName, startMs, endMs, analysis, usage, stabilit
   if (hasCores) {
     tables.push({
       title: "核心频率分布",
-      headers: ["核心", "偏移", ...describeBands(analysis.band_edges_mhz), "最高频率", "硬件错误", "单核测试"],
+      headers: ["核心", "CO 降压", ...describeBands(analysis.band_edges_mhz), "最高频率", "硬件错误", "单核测试"],
       rows: analysis.cores.map((core) => [
         ...cells(
           `${core.core_index}${core.ccd_index === null ? "" : `（CCD${core.ccd_index}）`}`,

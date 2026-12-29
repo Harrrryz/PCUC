@@ -154,7 +154,7 @@ function CoreBands({ sessionId, data, palette }: { sessionId: string; data: Reco
         <thead>
           <tr>
             <th>核心</th>
-            <th className="number">偏移</th>
+            <th className="number">CO 降压</th>
             {bands.map((band) => (
               <th key={band}>{band}</th>
             ))}
