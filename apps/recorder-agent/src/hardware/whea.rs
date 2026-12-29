@@ -82,12 +82,23 @@ fn parse_number(value: &str) -> Option<u32> {
     }
 }
 
-/// 读取时间范围内的 WHEA 事件原文，读取系统日志不需要管理员权限。
-#[cfg(windows)]
+/// 读取时间范围内的 WHEA 事件原文。
 pub fn query_event_xml(start: DateTime<Utc>, end: DateTime<Utc>) -> anyhow::Result<String> {
+    query_system_log("Provider[@Name='Microsoft-Windows-WHEA-Logger']", start, end)
+}
+
+/// 死机、断电等没有正常关机的重启，系统会在下次开机时记录。
+pub fn has_unexpected_restart(start: DateTime<Utc>, end: DateTime<Utc>) -> anyhow::Result<bool> {
+    let xml = query_system_log("Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=41", start, end)?;
+    Ok(xml.contains("<Event "))
+}
+
+/// 读取系统日志不需要管理员权限。
+#[cfg(windows)]
+fn query_system_log(filter: &str, start: DateTime<Utc>, end: DateTime<Utc>) -> anyhow::Result<String> {
     let format = |time: DateTime<Utc>| time.to_rfc3339_opts(SecondsFormat::Millis, true);
     let query = format!(
-        "*[System[Provider[@Name='Microsoft-Windows-WHEA-Logger'] and TimeCreated[@SystemTime>='{}' and @SystemTime<='{}']]]",
+        "*[System[{filter} and TimeCreated[@SystemTime>='{}' and @SystemTime<='{}']]]",
         format(start),
         format(end),
     );
@@ -95,7 +106,7 @@ pub fn query_event_xml(start: DateTime<Utc>, end: DateTime<Utc>) -> anyhow::Resu
     let output = std::process::Command::new(format!(r"{system_root}\System32\wevtutil.exe"))
         .args(["qe", "System", "/f:xml", &format!("/q:{query}")])
         .output()
-        .context("failed to query WHEA events")?;
+        .context("failed to query system events")?;
     if !output.status.success() {
         anyhow::bail!("wevtutil failed: {}", String::from_utf8_lossy(&output.stderr).trim());
     }
@@ -104,6 +115,6 @@ pub fn query_event_xml(start: DateTime<Utc>, end: DateTime<Utc>) -> anyhow::Resu
 }
 
 #[cfg(not(windows))]
-pub fn query_event_xml(_start: DateTime<Utc>, _end: DateTime<Utc>) -> anyhow::Result<String> {
-    Ok(String::new()).context("WHEA events are only available on Windows")
+fn query_system_log(_filter: &str, _start: DateTime<Utc>, _end: DateTime<Utc>) -> anyhow::Result<String> {
+    Ok(String::new()).context("system events are only available on Windows")
 }

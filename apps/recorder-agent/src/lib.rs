@@ -6,4 +6,5 @@ pub mod events;
 pub mod hardware;
 pub mod probe;
 pub mod session;
+pub mod stability;
 pub mod support;

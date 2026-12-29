@@ -11,13 +11,17 @@ import {
   loadWindow,
   saveTuningProfile,
   useLiveStatus,
+  useStability,
   type CoreTuningReport,
+  type StabilityStatus,
   type TimeRange,
 } from "../api";
 import { LoadError, Message } from "../components";
-import { formatDateTime, formatNumber } from "../format";
+import { formatDateTime, formatNumber, formatShortDate } from "../format";
 import { Toolbar } from "../Shell";
+import { describeLastTest, describeResult, summarizeFailures } from "../stability";
 import { buildAiReport, describeChange, describeCore, describeLimits, describeOffsetSource, summarize } from "../tuning";
+import { TestDialog, TestProgress } from "./StabilityTest";
 
 const LIVE = "live";
 const LIVE_HOURS = 2;
@@ -63,6 +67,10 @@ export function TuningPage() {
   const live = useLiveStatus();
   const analysis = useAnalysis(sessionId);
   const base = useAnalysis(baseId);
+  // 测试结果对应当前的偏移，只在看实时数据时显示。
+  const stability = useStability().data;
+  const tests = sessionId === LIVE ? stability : undefined;
+  const [isChoosingTest, setIsChoosingTest] = useState(false);
 
   const recordings = (sessions.data ?? []).filter(
     (session) =>
@@ -123,14 +131,24 @@ export function TuningPage() {
         </Message>
       ) : (
         <div className="page-body">
-          <Conclusion report={report} />
+          {tests?.active?.kind === "test" && <TestProgress active={tests.active} />}
+          <Conclusion report={report} tests={tests} />
           {sessionId === LIVE && live.data?.is_paused && (
             <p className="change">现在暂停了记录，测试前先点左下角的“继续记录”。</p>
           )}
           {baseId && (
             <p className="change">{base.isError ? "对比失败" : (change ?? "正在对比…")}</p>
           )}
-          <Cores key={sessionId} sessionId={sessionId} report={report} />
+          <Cores
+            key={sessionId}
+            sessionId={sessionId}
+            report={report}
+            tests={tests}
+            startTest={live.data?.is_running ? () => setIsChoosingTest(true) : undefined}
+          />
+          {isChoosingTest && tests && (
+            <TestDialog cores={report.cores} status={tests} onClose={() => setIsChoosingTest(false)} />
+          )}
         </div>
       )}
     </section>
@@ -162,18 +180,37 @@ function CopyForAi({ sessionId, analysis, change }: { sessionId: string; analysi
   );
 }
 
-function Conclusion({ report }: { report: CoreTuningReport }) {
-  const summary = summarize(report);
+function Conclusion({ report, tests }: { report: CoreTuningReport; tests?: StabilityStatus }) {
+  const summary = (tests && summarizeFailures(report.cores, tests.cores)) ?? summarize(report);
+  const lastTest = tests && describeLastTest(tests);
   const limits = describeLimits(report);
   return (
     <div className="conclusion" data-verdict={summary.verdict}>
       <h1>{summary.title}</h1>
       {limits && <p>{limits}</p>}
+      {tests?.score && (
+        <p>
+          R23 多核 {formatNumber(tests.score.value)} 分
+          <span className="muted">（{formatShortDate(Date.parse(tests.score.tested_at_utc))}）</span>
+        </p>
+      )}
+      {lastTest && <p className="danger">{lastTest}</p>}
     </div>
   );
 }
 
-function Cores({ sessionId, report }: { sessionId: string; report: CoreTuningReport }) {
+function Cores({
+  sessionId,
+  report,
+  tests,
+  startTest,
+}: {
+  sessionId: string;
+  report: CoreTuningReport;
+  tests?: StabilityStatus;
+  /** 只看不录时不能测试。 */
+  startTest?: () => void;
+}) {
   const [isEditing, setIsEditing] = useState(false);
   return (
     <>
@@ -185,6 +222,11 @@ function Cores({ sessionId, report }: { sessionId: string; report: CoreTuningRep
         {!isEditing && (
           <button type="button" className="text" onClick={() => setIsEditing(true)}>
             修改
+          </button>
+        )}
+        {tests && startTest && !isEditing && (
+          <button type="button" className="start-test" disabled={tests.active !== null} onClick={startTest}>
+            测试…
           </button>
         )}
       </div>
@@ -199,11 +241,14 @@ function Cores({ sessionId, report }: { sessionId: string; report: CoreTuningRep
                 <th className="number">BIOS 偏移</th>
                 <th className="number">全核满载频率</th>
                 <th>结果</th>
+                {tests && <th>单核测试</th>}
               </tr>
             </thead>
             <tbody>
               {report.cores.map((core) => {
                 const { verdict, label } = describeCore(core);
+                const result = tests?.cores.find((item) => item.core_index === core.core_index);
+                const test = describeResult(core, result);
                 return (
                   <tr key={core.core_index}>
                     <td>
@@ -217,6 +262,11 @@ function Cores({ sessionId, report }: { sessionId: string; report: CoreTuningRep
                     <td className="verdict" data-verdict={verdict}>
                       {label}
                     </td>
+                    {tests && (
+                      <td className="verdict" data-verdict={test.verdict} title={result?.message ?? undefined}>
+                        {test.label}
+                      </td>
+                    )}
                   </tr>
                 );
               })}

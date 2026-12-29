@@ -1,4 +1,11 @@
-import type { AppUsageReport, CoreTuningEntry, CpuLimitReport, RecordingAnalysis, ReviewWindow } from "../api";
+import type {
+  AppUsageReport,
+  CoreTuningEntry,
+  CpuLimitReport,
+  RecordingAnalysis,
+  ReviewWindow,
+  StabilityStatus,
+} from "../api";
 
 export const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
 
@@ -44,6 +51,17 @@ export const cpuLimits: CpuLimitReport = {
     { kind: "temperature", limit: 95, loaded_average: 80, loaded_max: 84, reached_percent: 0 },
   ],
   max_clock_mhz: 5650,
+};
+
+export const stability: StabilityStatus = {
+  active: null,
+  download_error: null,
+  last_test: { status: "completed", message: null, crashed_core: null },
+  score: { value: 27813.23, tested_at_utc: at(0) },
+  cores: [
+    { core_index: 0, bios_offset: -25, seconds: 120, outcome: "passed", message: null, tested_at_utc: at(0) },
+  ],
+  session_ids: ["s1"],
 };
 
 export const appUsage: AppUsageReport = {

@@ -2,13 +2,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import { deleteSession, listSessions, loadOverview, type Session } from "../api";
+import { deleteSession, listSessions, loadOverview, useStability, type Session } from "../api";
 import { LoadError, Message } from "../components";
 import { formatDateTime, formatDuration, formatNumber } from "../format";
 import { Toolbar } from "../Shell";
 
 export function RecordingsPage() {
   const sessions = useQuery({ queryKey: ["sessions"], queryFn: listSessions });
+  const testSessions = useStability().data?.session_ids ?? [];
 
   if (sessions.isPending) {
     return <Message title="正在读取录制…" />;
@@ -38,7 +39,11 @@ export function RecordingsPage() {
             </thead>
             <tbody>
               {sessions.data.map((session) => (
-                <RecordingRow key={session.session_id} session={session} />
+                <RecordingRow
+                  key={session.session_id}
+                  session={session}
+                  isTest={testSessions.includes(session.session_id)}
+                />
               ))}
             </tbody>
           </table>
@@ -55,7 +60,7 @@ function describeStatus(session: Session): string {
   return session.end_reason === "completed" ? "正常结束" : "异常中断";
 }
 
-function RecordingRow({ session }: { session: Session }) {
+function RecordingRow({ session, isTest }: { session: Session; isTest: boolean }) {
   const [isConfirming, setIsConfirming] = useState(false);
   const queryClient = useQueryClient();
   const hasHardware = session.probe_status !== "disabled";
@@ -79,6 +84,7 @@ function RecordingRow({ session }: { session: Session }) {
     <tr>
       <td>
         <Link to={`/sessions/${session.session_id}`}>{formatDateTime(startMs)}</Link>
+        {isTest && <small className="muted"> 测试</small>}
       </td>
       <td>{formatDuration(endMs - startMs)}</td>
       <td className="number">{highest("cpu.package.temp", "raw.temperature.core_(tctl_tdie)")}</td>

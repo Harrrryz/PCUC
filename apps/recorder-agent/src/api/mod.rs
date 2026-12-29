@@ -1,4 +1,5 @@
 mod live;
+mod stability;
 
 use std::path::PathBuf;
 
@@ -12,7 +13,7 @@ use axum::{
     },
     middleware::{self, Next},
     response::{Html, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Json,
     Router,
 };
@@ -55,14 +56,16 @@ use crate::{
             save_tuning_profile,
         },
     },
+    stability::manager::StabilityManager,
 };
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct AppState {
     db_path: PathBuf,
     runtime_status: SharedRecorderRuntimeStatus,
     shutdown_tx: Option<mpsc::Sender<()>>,
     used_bytes: live::UsedBytesCache,
+    stability: StabilityManager,
 }
 
 async fn health() -> Json<serde_json::Value> {
@@ -422,6 +425,12 @@ pub fn build_router_with_shutdown(
         .route("/sessions/:session_id/core-tuning", get(core_tuning))
         .route("/sessions/:session_id/hardware-errors", get(hardware_errors))
         .route("/core-tuning/compare", get(core_tuning_comparison))
+        .route("/stability", get(stability::status))
+        .route("/stability/start", post(stability::start))
+        .route("/stability/stop", post(stability::stop))
+        .route("/stability/tools", get(stability::tools))
+        .route("/stability/tools/:tool", put(stability::set_tool))
+        .route("/stability/tools/:tool/download", post(stability::download_tool))
         .layer(
             CorsLayer::new()
                 .allow_origin(AllowOrigin::predicate(|origin, _| is_local_origin(origin)))
@@ -429,7 +438,13 @@ pub fn build_router_with_shutdown(
                 .allow_headers([CONTENT_TYPE]),
         )
         .layer(middleware::from_fn(require_local_host))
-        .with_state(AppState { db_path, runtime_status, shutdown_tx, used_bytes: live::UsedBytesCache::default() });
+        .with_state(AppState {
+            stability: StabilityManager::new(db_path.clone()),
+            db_path,
+            runtime_status,
+            shutdown_tx,
+            used_bytes: live::UsedBytesCache::default(),
+        });
     match bundled_web_directory() {
         Some(directory) => router.fallback_service(
             ServeDir::new(&directory).fallback(ServeFile::new(directory.join("index.html"))),

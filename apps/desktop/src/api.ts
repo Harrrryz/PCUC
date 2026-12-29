@@ -223,6 +223,47 @@ export interface CoreTuningReport {
   unassigned_hardware_error_count: number;
 }
 
+/** 稳定性测试里某个核心的结果，只适用于当时的 BIOS 偏移。 */
+export interface StabilityCoreResult {
+  core_index: number;
+  bios_offset: number | null;
+  seconds: number;
+  outcome: "passed" | "error" | "low_load" | "crashed";
+  message: string | null;
+  tested_at_utc: string;
+}
+
+export interface ActiveTest {
+  kind: "test";
+  /** 多核测试时为空。 */
+  core: number | null;
+  remaining_seconds: number;
+}
+
+export interface StabilityStatus {
+  active: ActiveTest | { kind: "download"; tool: TestTool; percent: number } | null;
+  download_error: string | null;
+  last_test: {
+    status: "running" | "completed" | "stopped" | "interrupted" | "failed" | "crashed";
+    message: string | null;
+    /** 多核测试时死机则为空。 */
+    crashed_core: number | null;
+  } | null;
+  score: { value: number; tested_at_utc: string } | null;
+  cores: StabilityCoreResult[];
+  /** 测试时保存的录制。 */
+  session_ids: string[];
+}
+
+export type TestTool = "cinebench" | "corecycler";
+
+export interface TestPlan {
+  /** 为空时不跑多核。 */
+  multi_seconds: number | null;
+  core_seconds: number;
+  cores: number[];
+}
+
 export interface RecorderStatus {
   runtime: { cpu_name: string };
 }
@@ -230,7 +271,8 @@ export interface RecorderStatus {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${BASE_URL}${path}`, init);
   if (!response.ok) {
-    throw new Error(`录制器返回错误 ${response.status}`);
+    // 录制器能说明原因时直接显示。
+    throw new Error((await response.text()) || `录制器返回错误 ${response.status}`);
   }
   return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
 }
@@ -244,9 +286,24 @@ const sessionPath = (sessionId: string) => `/sessions/${encodeURIComponent(sessi
 
 const post = <T,>(path: string) => request<T>(path, { method: "POST" });
 
+const send = (path: string, method: "POST" | "PUT", body: unknown) =>
+  request<void>(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
 export const loadLiveStatus = () => request<LiveStatus>("/live");
 export const useLiveStatus = () =>
   useQuery({ queryKey: ["live"], queryFn: loadLiveStatus, refetchInterval: 2_000 });
+export const useStability = () =>
+  useQuery({
+    queryKey: ["stability"],
+    queryFn: () => request<StabilityStatus>("/stability"),
+    refetchInterval: (current) => (current.state.data?.active ? 2_000 : false),
+  });
+export const startStabilityTest = (plan: TestPlan) => send("/stability/start", "POST", plan);
+export const stopStabilityTest = () => post<void>("/stability/stop");
+export const loadTestTools = () => request<Record<TestTool, string | null>>("/stability/tools");
+export const saveTestTool = (tool: TestTool, path: string) => send(`/stability/tools/${tool}`, "PUT", { path });
+export const downloadTestTool = (tool: TestTool) => post<void>(`/stability/tools/${tool}/download`);
+
 export const loadRecorderStatus = () => request<RecorderStatus>("/status");
 export const startRecording = () => post<void>("/live/recording/start");
 export const stopRecording = () => post<SavedRecording>("/live/recording/stop");

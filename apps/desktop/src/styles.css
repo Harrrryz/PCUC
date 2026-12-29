@@ -629,6 +629,31 @@ summary {
   border-bottom: 1px solid var(--line);
 }
 
+.setting-group {
+  margin-top: 24px;
+}
+
+.setting .text {
+  margin-left: 8px;
+}
+
+.tool-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.start-test {
+  margin-left: auto;
+}
+
+form.tool-actions {
+  margin-top: 10px;
+}
+
+form.tool-actions input {
+  flex: 1;
+}
+
 .message {
   display: grid;
   place-content: center;

@@ -25,7 +25,12 @@ tower = { version = "0.5", features = ["util"] }
 windows = { version = "0.58", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_JobObjects",
   "Win32_System_Performance",
+  "Win32_System_Pipes",
+  "Win32_System_Power",
   "Win32_System_StationsAndDesktops",
   "Win32_System_Threading",
   "Win32_UI_WindowsAndMessaging",
@@ -98,6 +103,10 @@ path = "tests/session/review.rs"
 [[test]]
 name = "session_sqlite_persistence"
 path = "tests/session/sqlite_persistence.rs"
+
+[[test]]
+name = "stability"
+path = "tests/stability/stability.rs"
 
 [[test]]
 name = "support_logging"

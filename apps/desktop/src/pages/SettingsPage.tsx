@@ -3,6 +3,7 @@ import { Segmented } from "../components";
 import { formatBytes } from "../format";
 import { Toolbar } from "../Shell";
 import { useTheme, type ThemeChoice } from "../theme";
+import { TestTools } from "./TestTools";
 
 const THEME_OPTIONS: Array<{ value: ThemeChoice; label: string }> = [
   { value: "system", label: "跟随系统" },
@@ -32,6 +33,8 @@ export function SettingsPage() {
           <b>约 {formatBytes(live.data.used_bytes)}</b>
         </div>
       )}
+        <h2 className="setting-group">测试工具</h2>
+        <TestTools />
       </div>
     </section>
   );

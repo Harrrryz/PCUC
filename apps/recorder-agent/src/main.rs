@@ -2,10 +2,14 @@ use recorder_agent::{
     app,
     config::{AppConfig, AppMode},
     session::export,
+    stability::{worker, WORKER_ARGUMENT},
 };
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some(WORKER_ARGUMENT) {
+        return worker::run();
+    }
     let config = AppConfig::from_env();
 
     match &config.mode {

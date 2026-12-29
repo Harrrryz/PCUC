@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import App from "./App";
-import { analysis, appUsage, at, coreEntry, cpuLimits, liveStatus, reviewWindow } from "./test/fixtures";
+import { analysis, appUsage, at, coreEntry, cpuLimits, liveStatus, reviewWindow, stability } from "./test/fixtures";
 import { ThemeProvider } from "./theme";
 
 const session = {
@@ -41,6 +41,8 @@ function stubRecorder(overrides: Record<string, unknown> = {}) {
       cores: [coreEntry],
       unassigned_hardware_error_count: 0,
     },
+    "/stability": stability,
+    "/stability/tools": { cinebench: "C:/R23/Cinebench.exe", corecycler: "C:/cc/script-corecycler.ps1" },
     "/sessions": [session],
     "/sessions/s1/review-overview": reviewWindow,
     "/sessions/s1/review-window": reviewWindow,
@@ -64,7 +66,10 @@ function stubRecorder(overrides: Record<string, unknown> = {}) {
     if (init?.method === "DELETE") {
       return new Response(null, { status: 204 });
     }
-    if (["/live/recording/start", "/live/pause", "/live/resume"].includes(pathname)) {
+    if (
+      ["/live/recording/start", "/live/pause", "/live/resume"].includes(pathname) ||
+      (pathname.startsWith("/stability/") && init?.method)
+    ) {
       return new Response(null, { status: 204 });
     }
     if (init?.method === "PUT") {
@@ -371,6 +376,72 @@ describe("App", () => {
     await waitFor(() => expect(source).toHaveValue("s1"));
     fireEvent.change(source, { target: { value: "live" } });
     expect(await screen.findByText(/先点左下角的“继续记录”/)).toBeInTheDocument();
+  });
+
+  const twoCores = {
+    loaded_threshold_percent: 80,
+    cpu_limits: cpuLimits,
+    profile: { note: "", core_offsets: { 0: -25, 6: -20 } },
+    cores: [coreEntry, core],
+    unassigned_hardware_error_count: 0,
+  };
+
+  it("starts a stability test for the cores that need it", async () => {
+    const fetchMock = stubRecorder({ "/sessions/live/core-tuning": twoCores });
+    renderApp("/tuning");
+
+    expect(await screen.findByText("2 分没出错")).toBeInTheDocument();
+    expect(screen.getByText("没测过")).toBeInTheDocument();
+    expect(screen.getByText(/R23 多核 27,?813 分/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "测试…" }));
+    const dialog = within(screen.getByRole("dialog", { name: "稳定性测试" }));
+    expect(dialog.getByText("大约 7 分")).toBeInTheDocument();
+    expect(dialog.getByRole("radio", { name: "改过或没通过的 1 个" })).toBeChecked();
+    const start = dialog.getByRole("button", { name: "开始测试" });
+    await waitFor(() => expect(start).toBeEnabled());
+    fireEvent.click(start);
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const [, init] = fetchMock.mock.calls.find(([url]) => url.endsWith("/stability/start"))!;
+    expect(JSON.parse(init!.body as string)).toEqual({ multi_seconds: 300, core_seconds: 120, cores: [6] });
+  });
+
+  it("shows the progress of a running test and stops it", async () => {
+    const fetchMock = stubRecorder({
+      "/stability": { ...stability, active: { kind: "test", core: 6, remaining_seconds: 2_350 } },
+    });
+    renderApp("/tuning");
+
+    const progress = within(await screen.findByText(/正在测核心 6，大约还剩 40 分/));
+    expect(screen.getByRole("button", { name: "测试…" })).toBeDisabled();
+    fireEvent.click(progress.getByRole("button", { name: "停止" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/stability/stop"))).toBe(true));
+  });
+
+  it("sends people without the test tools to the settings", async () => {
+    const fetchMock = stubRecorder({
+      "/stability": { ...stability, last_test: { status: "crashed", message: null, crashed_core: 6 } },
+      "/stability/tools": { cinebench: null, corecycler: "C:/cc/script-corecycler.ps1" },
+    });
+    renderApp("/tuning");
+
+    expect(await screen.findByText("上次测到核心 6 时电脑死机或意外重启了。")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "测试…" }));
+    fireEvent.click(await screen.findByRole("link", { name: "去设置里下载" }));
+
+    expect(await screen.findByText("已找到")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "下载（250 MB）" }));
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/stability/tools/cinebench/download"))).toBe(true),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "我已经有了" }));
+    fireEvent.change(screen.getByLabelText("Cinebench R23 的位置"), { target: { value: "\"C:\\R23\"" } });
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    await waitFor(() => {
+      const [, init] = fetchMock.mock.calls.find(([, options]) => options?.method === "PUT")!;
+      expect(init!.body).toBe(JSON.stringify({ path: "C:\\R23" }));
+    });
   });
 
   it("switches and remembers the theme", () => {

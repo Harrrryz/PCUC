@@ -52,3 +52,29 @@ CREATE TABLE IF NOT EXISTS live_state (
   is_paused INTEGER NOT NULL DEFAULT 0
 );
 INSERT OR IGNORE INTO live_state(id) VALUES (1);
+
+-- 稳定性测试，以及其中每个核心的结果；outcome 为空表示正在测。
+CREATE TABLE IF NOT EXISTS stability_tests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  started_at_utc TEXT NOT NULL,
+  core_seconds INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'running',
+  message TEXT,
+  score REAL,
+  session_id TEXT
+);
+
+CREATE TABLE IF NOT EXISTS stability_core_results (
+  test_id INTEGER NOT NULL,
+  core_index INTEGER NOT NULL,
+  bios_offset INTEGER,
+  started_at_utc TEXT NOT NULL,
+  outcome TEXT,
+  message TEXT,
+  PRIMARY KEY (test_id, core_index)
+);
+
+CREATE TABLE IF NOT EXISTS test_tools (
+  tool TEXT PRIMARY KEY,
+  path TEXT NOT NULL
+);

@@ -35,7 +35,7 @@ use crate::{
     },
     hardware::{
         topology::{detect_topology, CpuTopology},
-        whea::{parse_hardware_errors, query_event_xml, HardwareError},
+        whea::{has_unexpected_restart, parse_hardware_errors, query_event_xml, HardwareError},
     },
     probe::{
         bootstrap::{self as probe_bootstrap, SystemAmdSdkBootstrapRunner},
@@ -71,7 +71,11 @@ use crate::{
             save_tuning_profile,
         },
     },
-    support::logging::{log_error, log_info, log_warn},
+    stability::storage::{load_unfinished_test, recover_test},
+    support::{
+        child_processes::end_children_with_this_process,
+        logging::{log_error, log_info, log_warn},
+    },
 };
 
 const PROCESS_RESOURCE_TOP_N: usize = 5;
@@ -105,6 +109,10 @@ async fn bind_api(port: u16) -> anyhow::Result<TcpListener> {
 }
 
 pub async fn run(config: AppConfig) -> anyhow::Result<()> {
+    // 录制器崩溃后如果探针还在运行，会一直占着端口，导致录制器无法重新启动。
+    if let Err(error) = end_children_with_this_process() {
+        log_warn("recorder", &format!("无法让子进程随录制器退出: {error:#}"));
+    }
     let db_path = PathBuf::from(&config.db_path);
     let runtime_status = new_runtime_status(&config);
     let listener = bind_api(config.api_port).await?;
@@ -134,9 +142,11 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
 
     let session_id = LIVE_SESSION_ID.to_string();
     let started_at = Utc::now();
-    if let Some(recovered) = prepare_live_session(&conn, &started_at.to_rfc3339(), &topology.cores)? {
+    let recovered = prepare_live_session(&conn, &started_at.to_rfc3339(), &topology.cores)?;
+    if let Some(recovered) = &recovered {
         log_info("recorder", &format!("已保存上次中断的录制: {recovered}"));
     }
+    recover_interrupted_test(&conn, recovered.as_deref())?;
     prune_live(&conn)?;
     if config.print_events {
         log_info("recorder", "实时记录已开始");
@@ -413,6 +423,19 @@ fn recover_crash_hardware_errors(
     let end = (last_active_at + chrono::Duration::minutes(CRASH_HARDWARE_ERROR_WINDOW_MINUTES))
         .min(Utc::now());
     record_hardware_errors(conn, &session_id, &read_hardware_errors(start, end, topology)?)
+}
+
+/// 测试没有结束录制器就停了：电脑意外重启算死机，否则只是中断。
+fn recover_interrupted_test(conn: &rusqlite::Connection, session_id: Option<&str>) -> anyhow::Result<()> {
+    let Some((test_id, started_at_utc)) = load_unfinished_test(conn)? else {
+        return Ok(());
+    };
+    let started_at = DateTime::parse_from_rfc3339(&started_at_utc)?.with_timezone(&Utc);
+    let has_crashed = has_unexpected_restart(started_at, Utc::now()).unwrap_or_else(|error| {
+        log_warn("stability", &format!("无法判断上次测试是否死机: {error:#}"));
+        false
+    });
+    recover_test(conn, test_id, has_crashed, session_id)
 }
 
 fn spawn_hardware_error_watcher(

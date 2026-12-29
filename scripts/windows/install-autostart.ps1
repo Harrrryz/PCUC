@@ -24,8 +24,8 @@ function Stop-InstalledRecorder {
     Get-Process recorder-agent -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -like "$installDir\*" } |
         ForEach-Object { $_.WaitForExit(10000) | Out-Null }
-    # 正在使用的窗口会占用程序文件。
-    Get-Process PCUC -ErrorAction SilentlyContinue |
+    # 正在使用的窗口，以及录制器崩溃后留下的探针，都会占用程序文件。
+    Get-Process PCUC, PCUCHardwareProbe -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -like "$installDir\*" } |
         ForEach-Object {
             Stop-Process -InputObject $_ -Force
