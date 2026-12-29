@@ -218,7 +218,7 @@ describe("App", () => {
     fireEvent.click(defender);
     expect(defender).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(screen.getByRole("radio", { name: "平均占用" }));
-    expect(screen.getByRole("heading", { name: "整段平均占用" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "平均占用" })).toBeInTheDocument();
 
     expect(screen.queryByText("对比（虚线）")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("对比"), { target: { value: "s2" } });
@@ -336,8 +336,8 @@ describe("App", () => {
     renderApp("/tuning");
 
     expect(await screen.findByRole("heading", { name: "没有硬件错误" })).toBeInTheDocument();
-    expect(screen.getByText("偏移由程序自动读取")).toBeInTheDocument();
-    expect(screen.getByText(/全核满载时碰到：功耗上限/)).toBeInTheDocument();
+    expect(screen.getByText("自动读取偏移")).toBeInTheDocument();
+    expect(screen.getByText(/满载受限于：功耗上限/)).toBeInTheDocument();
     // 不分析 BIOS 偏移变化之前的数据。
     const [url] = fetchMock.mock.calls.find(([url]) => url.includes("/sessions/live/core-tuning"))!;
     expect(new URL(url).searchParams.get("start_at_utc")).toBe(at(1));
@@ -452,14 +452,14 @@ describe("App", () => {
   it("chats with the AI and sends the whole history back unchanged", async () => {
     clearChat();
     const lookup = [
-      { role: "assistant", content: "", reasoning_content: "想", tool_calls: [{ id: "c1" }] },
+      { role: "assistant", content: "", reasoning_content: "想", tool_calls: [{ id: "c1", function: { name: "get_fans", arguments: "{}" } }] },
       { role: "tool", tool_call_id: "c1", content: "{}" },
     ];
     const reply = { role: "assistant", content: "**65°C**，平时 55~65，偶尔 50~60，[正常](https://evil.example) ![图](https://evil.example/x.png)" };
     const fetchMock = stubRecorder({
       "/ai/chat": [
         { type: "thinking" },
-        { type: "activity", text: "查看风扇" },
+        ...lookup.map((message) => ({ type: "message", message })),
         { type: "text", text: reply.content },
         { type: "done", messages: [...lookup, reply] },
       ],
@@ -474,6 +474,8 @@ describe("App", () => {
     // AI 写的链接和图片不能打开网页或发出请求。
     expect(document.querySelector(".answer a, .answer img")).toBeNull();
     expect(screen.queryByText("想")).not.toBeInTheDocument();
+    expect(screen.getByText("查了 1 项数据")).toBeInTheDocument();
+    expect(screen.getByText("查看风扇和温度的关系")).toBeInTheDocument();
 
     const input = screen.getByLabelText("问题");
     fireEvent.change(input, { target: { value: "再说说" } });

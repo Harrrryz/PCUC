@@ -4,6 +4,19 @@ pub struct ResolvedProcessAppIdentity {
     pub group_label: String,
 }
 
+/// 编译工具和更新程序的产品名都是 Visual Studio，会让人以为打开了那个软件。
+fn resolve_developer_tool(exe_path: Option<&str>, process_name: &str) -> Option<ResolvedProcessAppIdentity> {
+    if !exe_path?.to_ascii_lowercase().contains("microsoft visual studio") {
+        return None;
+    }
+    let (group_key, group_label) = match process_name.trim().to_ascii_lowercase().as_str() {
+        "cl.exe" | "link.exe" | "lib.exe" | "ml64.exe" | "mspdbsrv.exe" | "vctip.exe" => ("tool:msvc", "C++ 编译工具"),
+        "backgrounddownload.exe" => ("tool:visual-studio-update", "Visual Studio 更新"),
+        _ => return None,
+    };
+    Some(ResolvedProcessAppIdentity { group_key: group_key.into(), group_label: group_label.into() })
+}
+
 #[cfg(not(windows))]
 pub fn resolve_process_app_identity(
     _pid: u32,
@@ -17,7 +30,7 @@ pub fn resolve_process_app_identity(
 mod windows_impl {
     use std::ffi::c_void;
 
-    use super::ResolvedProcessAppIdentity;
+    use super::{resolve_developer_tool, ResolvedProcessAppIdentity};
 
     const ERROR_SUCCESS: i32 = 0;
     const ERROR_INSUFFICIENT_BUFFER: i32 = 122;
@@ -88,6 +101,10 @@ mod windows_impl {
     ) -> Option<ResolvedProcessAppIdentity> {
         if process_name.trim().eq_ignore_ascii_case("explorer.exe") {
             return None;
+        }
+
+        if let Some(identity) = resolve_developer_tool(exe_path, process_name) {
+            return Some(identity);
         }
 
         let version_strings = exe_path.and_then(load_version_strings).unwrap_or_default();
@@ -304,3 +321,19 @@ mod windows_impl {
 
 #[cfg(windows)]
 pub use windows_impl::resolve_process_app_identity;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_compilers_apart_from_the_visual_studio_editor() {
+        let label = |path: &str, name: &str| resolve_developer_tool(Some(path), name).map(|identity| identity.group_label);
+        let directory = r"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\bin";
+        assert_eq!(label(directory, "link.exe").as_deref(), Some("C++ 编译工具"));
+        assert_eq!(label(directory, "BackgroundDownload.exe").as_deref(), Some("Visual Studio 更新"));
+        assert_eq!(label(directory, "devenv.exe"), None);
+        // Git 自带的 link.exe 是另一个程序。
+        assert_eq!(label(r"C:\Program Files\Git\usr\bin", "link.exe"), None);
+    }
+}

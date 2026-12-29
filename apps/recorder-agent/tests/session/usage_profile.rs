@@ -83,6 +83,9 @@ fn compares_a_new_fan_curve_with_the_recorded_one() {
     let smooth = simulate(&curve(&[(50.0, 40.0), (65.0, 50.0), (75.0, 90.0)], 5.0)).unwrap();
     assert_eq!(smooth.simulated.surges_per_hour, 0.0);
     assert!(smooth.simulated.duty_change_per_minute < smooth.actual.duty_change_per_minute / 4.0);
+    let current = smooth.current_curve.iter().map(|point| (point.temperature_c, point.duty_percent)).collect::<Vec<_>>();
+    assert_eq!(current, [(52.0, 40.0), (62.0, 70.0), (66.0, 70.0)]);
+    assert_eq!(smooth.usual_temperature_c, [52.0, 52.0]);
     let test = &smooth.during_tests[0];
     assert_eq!((test.load, test.actual_median_duty, test.simulated_median_duty.round()), ("1-2 cores", 70.0, 50.0));
     // 40% 到 70% 之间实际转过，90% 没有。

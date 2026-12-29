@@ -73,7 +73,7 @@ export function describeLimits({ cpu_limits }: CoreTuningReport): string | null 
     return null;
   }
   if (loaded_sample_count < MIN_LIMIT_SAMPLES) {
-    return "还没有足够的全核满载数据，看不出是功耗、电流还是温度在限制 CPU。";
+    return "全核满载数据不足";
   }
   const reached = limits.filter((item) => item.reached_percent >= HELD_BACK_PERCENT);
   if (reached.length > 0) {
@@ -81,13 +81,13 @@ export function describeLimits({ cpu_limits }: CoreTuningReport): string | null 
       (item) =>
         `${LIMITS[item.kind].name} ${formatNumber(item.limit)} ${LIMITS[item.kind].unit}（${formatNumber(item.reached_percent)}% 的时间）`,
     );
-    return `全核满载时碰到：${names.join("、")}`;
+    return `满载受限于：${names.join("、")}`;
   }
   const closest = limits.reduce((left, right) =>
     left.loaded_average / left.limit >= right.loaded_average / right.limit ? left : right,
   );
   const { name, unit } = LIMITS[closest.kind];
-  return `全核满载时没有持续碰到上限，最接近的是${name}：平均 ${formatNumber(closest.loaded_average)} / ${formatNumber(closest.limit)} ${unit}`;
+  return `满载未达上限，最接近${name}：平均 ${formatNumber(closest.loaded_average)} / ${formatNumber(closest.limit)} ${unit}`;
 }
 
 function listLimits({ cpu_limits }: CoreTuningReport): string[] {
@@ -133,7 +133,7 @@ export function describeOffsetSource(report: CoreTuningReport): string {
   if (Object.keys(report.profile.core_offsets).length === 0) {
     return "没有读到 BIOS 偏移";
   }
-  return report.profile.offsets_since_utc ? "偏移由程序自动读取" : "偏移为手动填写";
+  return report.profile.offsets_since_utc ? "自动读取偏移" : "手动填写偏移";
 }
 
 /** 供 AI 分析的文字报告；不包含窗口标题。 */

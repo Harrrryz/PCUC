@@ -196,9 +196,6 @@ function Causes({ rise }: { rise: TemperatureRise }) {
           </li>
         ))}
       </ol>
-      <p className="muted hint">
-        升温时{DEVICE_NAMES[rise.device]}占用突然变高的软件，排在前面的可能性更大，但不一定就是原因。
-      </p>
     </>
   );
 }

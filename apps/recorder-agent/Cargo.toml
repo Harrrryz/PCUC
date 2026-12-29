@@ -7,7 +7,7 @@ edition = "2021"
 anyhow = "1"
 axum = "0.7"
 chrono = { version = "0.4", features = ["serde"] }
-futures-util = { version = "0.3", default-features = false }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 pcuc-contracts = { path = "../../crates/contracts" }
 # 用 Windows 自带的 TLS，跟随系统的代理和证书设置。
 reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "system-proxy"] }

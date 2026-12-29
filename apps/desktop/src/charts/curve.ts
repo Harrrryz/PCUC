@@ -12,6 +12,17 @@ export interface CurveStyle {
   digits: number;
 }
 
+export const VOLTAGE_CURVE: CurveStyle = {
+  formatX: (mhz) => `${(mhz / 1_000).toFixed(2)}G`,
+  unit: "V",
+  digits: 3,
+};
+export const TEMPERATURE_CURVE: CurveStyle = {
+  formatX: (watts) => `${formatNumber(watts, watts % 1 === 0 ? 0 : 1)} W`,
+  unit: "°C",
+  digits: 1,
+};
+
 /** 点太少连不成线，看不出关系。 */
 export const MIN_CURVE_POINTS = 2;
 

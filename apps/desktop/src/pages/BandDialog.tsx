@@ -53,7 +53,7 @@ export function BandDialog({
           <div>
             <p className="muted">核心 {selected.core}</p>
             <h1>{selected.label}</h1>
-            <p className="muted">忙了 {formatSeconds(selected.seconds)}</p>
+            <p className="muted">活跃 {formatSeconds(selected.seconds)}</p>
           </div>
           <button type="button" aria-label="关闭" onClick={() => dialog.current?.close()}>
             ✕
@@ -64,19 +64,16 @@ export function BandDialog({
         {software.data && (
           <>
             <section>
-              <h2>当时占用 CPU 最多的软件</h2>
+              <h2>CPU 占用最高</h2>
               <Ranking
                 items={mergeByName(software.data.apps, (item) => item.average_percent)}
                 format={(percent) => `${formatNumber(percent, 1)}%`}
               />
             </section>
             <section>
-              <h2>当时开在前台的软件</h2>
+              <h2>前台软件</h2>
               <Ranking items={mergeByName(software.data.foreground, (item) => item.seconds)} format={formatSeconds} />
             </section>
-            <p className="muted hint">
-              占用是整颗 CPU 的百分比。这里列的是同一时间在运行的软件，没有记录它们具体跑在哪个核心上。
-            </p>
           </>
         )}
       </div>

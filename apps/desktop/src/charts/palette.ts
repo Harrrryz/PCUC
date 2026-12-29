@@ -50,6 +50,17 @@ export type Palette = (typeof PALETTES)[ThemeMode];
 
 const channels = (hex: string) => [1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16));
 
+/** 颜色从浅到深对应的最短时长（秒），以及使用的色阶。 */
+const HEAT_LEVELS: Array<[number, number]> = [
+  [3_600, 6],
+  [1_800, 4],
+  [600, 3],
+  [60, 2],
+  [10, 1],
+];
+
+export const heatStep = (seconds: number): number => HEAT_LEVELS.find(([minimum]) => seconds >= minimum)?.[1] ?? 0;
+
 /** 在底色上更容易看清的文字颜色。 */
 export function readableInk(hex: string): string {
   const [red, green, blue] = channels(hex).map((value) => {

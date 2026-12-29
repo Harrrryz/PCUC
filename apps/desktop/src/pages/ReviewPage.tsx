@@ -9,6 +9,7 @@ import { LoadError, Message, Segmented } from "../components";
 import { formatDateTime, formatDuration, formatNumber, formatUnit } from "../format";
 import { Toolbar } from "../Shell";
 import { AnalysisView } from "./AnalysisView";
+import { ExportButtons } from "./ExportButtons";
 import { TimelineView } from "./TimelineView";
 
 /** 切换录制时重新创建页面，避免沿用上一个录制的缩放。 */
@@ -52,6 +53,7 @@ function Review({ sessionId }: { sessionId: string }) {
               ))}
           </select>
         )}
+        {tab === "analysis" && <ExportButtons sessionId={sessionId} bounds={{ startMs, endMs }} />}
         <Segmented
           label="页面"
           options={[

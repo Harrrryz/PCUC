@@ -238,7 +238,9 @@ function Cores({
             <thead>
               <tr>
                 <th>核心</th>
-                <th className="number">BIOS 偏移</th>
+                <th className="number" title="核心从 0 开始编号，BIOS 里的编号可能不同，改之前先核对">
+                  BIOS 偏移
+                </th>
                 <th className="number">全核满载频率</th>
                 <th>结果</th>
                 {tests && <th>单核测试</th>}
@@ -311,7 +313,6 @@ function Details({ report }: { report: CoreTuningReport }) {
           ))}
         </tbody>
       </table>
-      <p className="muted hint">核心从 0 开始连续编号，BIOS 里的编号可能会跳号，改之前请先核对。</p>
     </details>
   );
 }

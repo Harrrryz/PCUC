@@ -42,9 +42,9 @@ describe("tuning results", () => {
   it("explains which limit holds back all-core load", () => {
     const withLimits = (cpu_limits: Partial<typeof cpuLimits>) =>
       describeLimits({ ...report([coreEntry]), cpu_limits: { ...cpuLimits, ...cpu_limits } });
-    expect(withLimits({})).toBe("全核满载时碰到：功耗上限（PPT） 162 W（90% 的时间）");
-    expect(withLimits({ limits: cpuLimits.limits.slice(1) })).toContain("最接近的是温度上限：平均 80 / 95 °C");
-    expect(withLimits({ loaded_sample_count: 3 })).toContain("还没有足够的全核满载数据");
+    expect(withLimits({})).toBe("满载受限于：功耗上限（PPT） 162 W（90% 的时间）");
+    expect(withLimits({ limits: cpuLimits.limits.slice(1) })).toContain("最接近温度上限：平均 80 / 95 °C");
+    expect(withLimits({ loaded_sample_count: 3 })).toContain("全核满载数据不足");
     expect(withLimits({ loaded_sample_count: 0, limits: [], max_clock_mhz: null })).toBeNull();
   });
 

@@ -28,7 +28,7 @@ export function SettingsPage() {
           <span>
             实时数据
             <p className="muted hint">
-              保留最近 {live.data.retention_hours} 小时，最多 {formatBytes(live.data.max_bytes)}。保存的录制不受影响。
+              最近 {live.data.retention_hours} 小时，最多 {formatBytes(live.data.max_bytes)}
             </p>
           </span>
           <b>约 {formatBytes(live.data.used_bytes)}</b>

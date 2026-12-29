@@ -69,6 +69,18 @@ pub fn tool_definitions() -> Value {
         "properties": { "temperature_c": { "type": "number" }, "duty_percent": { "type": "number" } },
         "required": ["temperature_c", "duty_percent"]
     });
+    let curve = json!({
+        "type": "object",
+        "properties": {
+            "name": { "type": "string", "description": "方案的名称，例如“安静”。" },
+            "fan_name": { "type": "string", "description": "风扇名称，见 get_usage_profile 的 available_fans。不填会自动选 CPU 风扇，分不清时会报错。" },
+            "points": { "type": "array", "items": curve_point, "description": "温度从低到高，中间按直线过渡。" },
+            "step_up_seconds": { "type": "number", "description": "升速时间，0 到 60 秒，越大越不跟着瞬间升温跑。" },
+            "step_down_seconds": { "type": "number", "description": "降速时间，0 到 60 秒。" },
+            "hours": { "type": "number", "description": "用最近几小时的温度，不填是 24。" }
+        },
+        "required": ["points", "step_up_seconds", "step_down_seconds"]
+    });
     let tool = |name: &str, description: &str, parameters: &Value| {
         json!({ "type": "function", "function": { "name": name, "description": description, "parameters": parameters } })
     };
@@ -126,19 +138,13 @@ pub fn tool_definitions() -> Value {
         tool(
             "simulate_fan_curve",
             "用记录下来的真实温度，推算换成新的风扇曲线后转速会怎么变，并和现在比较。",
-            &json!({
-                "type": "object",
-                "properties": {
-                    "fan_name": { "type": "string", "description": "风扇名称，见 get_usage_profile 的 available_fans。不填会自动选 CPU 风扇，分不清时会报错。" },
-                    "points": { "type": "array", "items": curve_point, "description": "温度从低到高，中间按直线过渡。" },
-                    "step_up_seconds": { "type": "number", "description": "升速时间，0 到 60 秒，越大越不跟着瞬间升温跑。" },
-                    "step_down_seconds": { "type": "number", "description": "降速时间，0 到 60 秒。" },
-                    "hours": { "type": "number", "description": "用最近几小时的温度，不填是 24。" }
-                },
-                "required": ["points", "step_up_seconds", "step_down_seconds"]
-            })
+            &curve
         ),
-        tool("get_temperature_rises", "温度突然升高的时刻，以及当时变忙的软件。", &session),
+        tool(
+            "show_fan_curve",
+            "把最终推荐的风扇曲线画成图给用户看，图里会带上现在的曲线作对比。先用 simulate_fan_curve 比较，定下来以后再用这个，每个方案调用一次，最多两个。",
+            &curve
+        ),        tool("get_temperature_rises", "温度突然升高的时刻，以及当时变忙的软件。", &session),
         tool(
             "get_database_structure",
             "数据库的说明、所有表的字段和全部指标名称。写 SQL 之前先看这个，一次对话看一次就够了。",
@@ -168,26 +174,6 @@ pub fn tool_definitions() -> Value {
         ),
         tool("stop_test", "停止正在进行的稳定性测试。", &json!({ "type": "object", "properties": {} })),
     ])
-}
-
-/// 显示在界面上，让用户知道 AI 在看什么。
-pub fn describe_tool(name: &str) -> &'static str {
-    match name {
-        "get_overview" => "查看电脑概况",
-        "get_cores" => "查看每个核心",
-        "get_analysis" => "查看整段统计",
-        "get_fans" => "查看风扇",
-        "get_temperature_rises" => "查看升温",
-        "get_usage_profile" => "查看平时的使用情况",
-        "get_derived_signals" => "综合分析几项数据",
-        "compare_related" => "对比几项数据的关系",
-        "simulate_fan_curve" => "模拟风扇曲线",
-        "get_database_structure" => "查看数据库结构",
-        "query_database" => "查询数据库",
-        "start_test" => "开始测试",
-        "stop_test" => "停止测试",
-        _ => "查询数据",
-    }
 }
 
 /// 出错时返回说明，让 AI 自己改正或告诉用户。
@@ -221,7 +207,7 @@ fn query(context: &ToolContext, name: &str, arguments: &str) -> anyhow::Result<V
     let default_hours = if matches!(name, "get_cores" | "get_derived_signals") { DEFAULT_CORE_HOURS } else { MAX_LIVE_HOURS };
     let hours = arguments["hours"].as_f64().unwrap_or(default_hours).clamp(0.1, MAX_LIVE_HOURS);
     // 使用习惯和偏移无关，不用避开偏移的变化。
-    let depends_on_offsets = !matches!(name, "get_usage_profile" | "simulate_fan_curve" | "get_fans" | "compare_related");
+    let depends_on_offsets = !matches!(name, "get_usage_profile" | "simulate_fan_curve" | "show_fan_curve" | "get_fans" | "compare_related");
     let range = range_of(&conn, session_id, hours, depends_on_offsets)?;
     let result = match name {
         "get_cores" => cores(&conn, session_id, &range)?,
@@ -238,7 +224,7 @@ fn query(context: &ToolContext, name: &str, arguments: &str) -> anyhow::Result<V
                 "note": "只统计情况稳定几秒以上的时刻。is_reliable 为 false 的组数据太少，不要据此下结论。",
             })
         }
-        "simulate_fan_curve" => {
+        "simulate_fan_curve" | "show_fan_curve" => {
             let curve = serde_json::from_value::<FanCurve>(arguments.clone())?;
             match simulate_fan_curve(&conn, session_id, &range, &curve)? {
                 Ok(simulation) => serde_json::to_value(simulation)?,

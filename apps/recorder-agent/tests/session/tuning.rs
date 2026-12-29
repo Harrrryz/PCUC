@@ -40,6 +40,14 @@ fn hardware_error(record_id: u64, core_index: Option<u32>) -> HardwareError {
 }
 
 /// 4 个核心满载 5 个采样、休眠 5 个采样，其中核心 2 频率偏低。
+/// 前 30 秒全核满载，后 10 秒空闲。
+const LOADED_SECONDS: u32 = 30;
+const TOTAL_SECONDS: u32 = 40;
+
+fn at(second: u32) -> String {
+    format!("2026-04-16T20:{:02}:{:02}Z", second / 60, second % 60)
+}
+
 fn seed_session(file: &NamedTempFile, session_id: &str, clock_offset: f64) {
     let conn = open_database(file.path()).unwrap();
     insert_session(&conn, session_id, "2026-04-16T20:00:00Z").unwrap();
@@ -48,9 +56,9 @@ fn seed_session(file: &NamedTempFile, session_id: &str, clock_offset: f64) {
         .collect::<Vec<_>>();
     insert_cpu_cores(&conn, session_id, &cores).unwrap();
 
-    for second in 0..10 {
-        let timestamp = format!("2026-04-16T20:00:0{second}Z");
-        let loaded = second < 5;
+    for second in 0..TOTAL_SECONDS {
+        let timestamp = at(second);
+        let loaded = second < LOADED_SECONDS;
         let vcore = if loaded { 1.18 } else { 0.9 };
         insert_telemetry_sample(&conn, session_id, &timestamp, "raw.voltage.vcore", vcore, "V", "valid").unwrap();
         for core in 0..4 {
@@ -109,8 +117,8 @@ async fn summarizes_each_core_under_load() {
     assert_eq!(report["cores"].as_array().unwrap().len(), 4);
     let core = &report["cores"][2];
     assert_eq!(core["bios_offset"], -30);
-    assert_eq!(core["sample_count"], 10);
-    assert_eq!(core["loaded_sample_count"], 5);
+    assert_eq!(core["sample_count"], TOTAL_SECONDS);
+    assert_eq!(core["loaded_sample_count"], LOADED_SECONDS);
     assert_eq!(core["loaded_effective_clock_mhz"], 5000.0);
     assert_eq!(core["max_temperature_c"], 75.0);
     assert_eq!(core["loaded_vid_volts"], Value::Null);
@@ -130,11 +138,11 @@ async fn reports_which_limit_holds_back_all_core_load() {
     assert_eq!(without_limits["cpu_limits"], json!({ "loaded_sample_count": 0, "limits": [], "max_clock_mhz": null }));
 
     let conn = open_database(file.path()).unwrap();
-    for second in 0..10 {
-        let timestamp = format!("2026-04-16T20:00:0{second}Z");
-        // 前 4 秒碰到功耗上限；休眠期间的高温不算。
-        let power = if second < 4 { 160.0 } else { 100.0 };
-        let temperature = if second < 5 { 80.0 } else { 95.0 };
+    for second in 0..TOTAL_SECONDS {
+        let timestamp = at(second);
+        // 前 24 秒碰到功耗上限；休眠期间的高温不算。
+        let power = if second < 24 { 160.0 } else { 100.0 };
+        let temperature = if second < LOADED_SECONDS { 80.0 } else { 95.0 };
         for (key, value) in [
             ("cpu.ppt.power", power),
             ("cpu.ppt.limit", 162.0),
@@ -150,7 +158,7 @@ async fn reports_which_limit_holds_back_all_core_load() {
     assert_eq!(
         report["cpu_limits"],
         json!({
-            "loaded_sample_count": 5,
+            "loaded_sample_count": LOADED_SECONDS,
             "limits": [
                 { "kind": "ppt", "limit": 162.0, "loaded_average": 148.0, "loaded_max": 160.0, "reached_percent": 80.0 },
                 { "kind": "temperature", "limit": 95.0, "loaded_average": 80.0, "loaded_max": 80.0, "reached_percent": 0.0 },
@@ -166,8 +174,8 @@ async fn ignores_single_core_boost_when_comparing_clocks() {
     seed_session(&file, SESSION, 0.0);
     let conn = open_database(file.path()).unwrap();
     // 核心 0 单独满载时频率更高，不能算作其他核心偏低。
-    for second in 10..40 {
-        let timestamp = format!("2026-04-16T20:00:{second}Z");
+    for second in TOTAL_SECONDS..TOTAL_SECONDS + 60 {
+        let timestamp = at(second);
         for (metric, value) in [("c0_residency", 100.0), ("effective_clock", 5900.0)] {
             let key = format!("cpu.core.0.{metric}");
             insert_telemetry_sample(&conn, SESSION, &timestamp, &key, value, "", "valid").unwrap();
@@ -176,10 +184,15 @@ async fn ignores_single_core_boost_when_comparing_clocks() {
 
     let (_, report) = send(app(&file), Method::GET, &format!("/sessions/{SESSION}/core-tuning"), None).await;
 
-    assert!(report["cores"][0]["loaded_effective_clock_mhz"].as_f64().unwrap() > 5800.0);
+    assert!(report["cores"][0]["loaded_effective_clock_mhz"].as_f64().unwrap() > 5700.0);
     assert_eq!(report["cores"][0]["shared_load_clock_mhz"], 5400.0);
     assert_eq!(report["cores"][1]["clock_below_peers"], false);
     assert_eq!(report["cores"][2]["clock_below_peers"], true);
+
+    // 只有几秒满载数据时不下结论。
+    let uri = format!("/sessions/{SESSION}/core-tuning?end_at_utc={}", at(10));
+    let (_, short) = send(app(&file), Method::GET, &uri, None).await;
+    assert_eq!(short["cores"][2]["clock_below_peers"], Value::Null);
 }
 
 #[test]
@@ -271,5 +284,5 @@ fn finds_last_activity_of_incomplete_session() {
     let session = load_last_incomplete_session(&conn).unwrap().unwrap();
 
     assert_eq!(session.0, SESSION);
-    assert_eq!(session.2, "2026-04-16T20:00:09Z");
+    assert_eq!(session.2, at(TOTAL_SECONDS - 1));
 }

@@ -1,13 +1,14 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use anyhow::Context;
+use futures_util::future::join_all;
 use reqwest::{Client, Response, StatusCode};
 use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
 use crate::ai::{
-    data::{describe_tool, run_tool, tool_definitions, ToolContext},
+    data::{run_tool, tool_definitions, ToolContext},
     guide::build_guide,
     settings::Connector,
 };
@@ -26,7 +27,8 @@ pub enum ChatEvent {
     Text { text: String },
     /// AI 正在思考，内容不显示。
     Thinking,
-    Activity { text: &'static str },
+    /// 刚产生的一条完整消息：AI 要查什么，或者查到的结果。
+    Message { message: Value },
     /// 这一轮新增的完整消息，下次提问时要原样带上。
     Done { messages: Vec<Value> },
     Error { message: String },
@@ -79,14 +81,22 @@ async fn answer(
             anyhow::ensure!(!reply.content.trim().is_empty(), "AI 没有给出回答，请重试");
             return Ok(messages.split_off(known_count));
         }
-        for call in reply.tool_calls.into_values() {
-            let _ = events.send(ChatEvent::Activity { text: describe_tool(&call.name) }).await;
+        let _ = events.send(ChatEvent::Message { message: reply.to_message() }).await;
+        // 几项查询互不影响，同时进行可以少等一会儿；结果仍按原来的顺序返回。
+        let lookups = reply.tool_calls.into_values().map(|call| {
             let context = context.clone();
-            let result = tokio::task::spawn_blocking(move || run_tool(&context, &call.name, &call.arguments)).await?;
-            messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": result.to_string() }));
+            async move {
+                let ToolCall { id, name, arguments } = call;
+                let result = tokio::task::spawn_blocking(move || run_tool(&context, &name, &arguments)).await?;
+                let message = json!({ "role": "tool", "tool_call_id": id, "content": result.to_string() });
+                let _ = events.send(ChatEvent::Message { message: message.clone() }).await;
+                anyhow::Ok(message)
+            }
+        });
+        for message in join_all(lookups).await {
+            messages.push(message?);
         }
-    }
-    anyhow::bail!("AI 查询了太多次还没有回答，请换个问法")
+    }    anyhow::bail!("AI 查询了太多次还没有回答，请换个问法")
 }
 
 async fn request_reply(

@@ -282,7 +282,8 @@ export interface ChatMessage {
 export type ChatEvent =
   | { type: "text"; text: string }
   | { type: "thinking" }
-  | { type: "activity"; text: string }
+  /** AI 要查什么，或者查到的结果。 */
+  | { type: "message"; message: ChatMessage }
   | { type: "done"; messages: ChatMessage[] }
   | { type: "error"; message: string };
 
@@ -346,10 +347,11 @@ export async function streamChat(messages: ChatMessage[], signal: AbortSignal, o
 export const loadLiveStatus = () => request<LiveStatus>("/live");
 export const useLiveStatus = () =>
   useQuery({ queryKey: ["live"], queryFn: loadLiveStatus, refetchInterval: 2_000 });
+export const loadStability = () => request<StabilityStatus>("/stability");
 export const useStability = () =>
   useQuery({
     queryKey: ["stability"],
-    queryFn: () => request<StabilityStatus>("/stability"),
+    queryFn: loadStability,
     refetchInterval: (current) => (current.state.data?.active ? 2_000 : false),
   });
 export const startStabilityTest = (plan: TestPlan) => send("/stability/start", "POST", plan);

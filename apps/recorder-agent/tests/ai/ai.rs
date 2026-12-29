@@ -246,8 +246,10 @@ async fn answers_after_looking_up_data_and_returns_the_full_history() {
     let (_, events, _) = ask(&file, json!([question])).await;
 
     let types = events.iter().map(|event| event["type"].as_str().unwrap()).collect::<Vec<_>>();
-    assert_eq!(types, ["thinking", "activity", "text", "text", "done"]);
-    let messages = events[4]["messages"].as_array().unwrap();
+    assert_eq!(types, ["thinking", "message", "message", "text", "text", "done"]);
+    let messages = events[5]["messages"].as_array().unwrap();
+    // 查询开始和结束时各通知一次，内容和最后的记录一致。
+    assert_eq!([&events[1]["message"], &events[2]["message"]], [&messages[0], &messages[1]]);
     assert_eq!(messages.len(), 3);
     assert_eq!(messages[0]["reasoning_content"], "先看概况");
     assert_eq!(messages[0]["tool_calls"][0]["function"], json!({ "name": "get_overview", "arguments": "{}" }));

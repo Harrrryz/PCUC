@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import { streamChat, type ChatMessage } from "./api";
+import { findFanPlan, listSteps, type ChatStep, type FanPlan } from "./chatSteps";
 
 const STORAGE_KEY = "pcuc-chat";
 
@@ -8,8 +9,12 @@ const STORAGE_KEY = "pcuc-chat";
 export interface PendingTurn {
   question: string;
   text: string;
-  /** AI 正在做什么。 */
+  /** 到目前为止查询过的内容。 */
+  messages: ChatMessage[];
+  /** 没有在查询，也没有在输出文字时，AI 正在做什么。 */
   activity: string;
+  /** 从什么时候开始等，用来显示已经等了多久。 */
+  waitingSince: number;
   state: "running" | "stopped" | "failed";
   error?: string;
 }
@@ -23,22 +28,34 @@ export interface ChatState {
 export interface DisplayMessage {
   role: "user" | "assistant";
   text: string;
+  /** 回答之前查询过的内容。 */
+  steps: ChatStep[];
+  fanPlan: FanPlan | null;
 }
 
 /** 只显示问题和回答；一次回答中途查询过数据时，前后的文字合并。 */
 export function toDisplay(history: ChatMessage[]): DisplayMessage[] {
   const shown: DisplayMessage[] = [];
-  for (const { role, content } of history) {
-    if ((role !== "user" && role !== "assistant") || !content?.trim()) {
-      continue;
+  let turn: ChatMessage[] = [];
+  const finishTurn = () => {
+    const text = turn
+      .filter(({ role, content }) => role === "assistant" && content?.trim())
+      .map(({ content }) => content)
+      .join("\n\n");
+    if (text) {
+      shown.push({ role: "assistant", text, steps: listSteps(turn), fanPlan: findFanPlan(turn) });
     }
-    const last = shown[shown.length - 1];
-    if (role === "assistant" && last?.role === "assistant") {
-      last.text += `\n\n${content}`;
+    turn = [];
+  };
+  for (const message of history) {
+    if (message.role === "user") {
+      finishTurn();
+      shown.push({ role: "user", text: message.content ?? "", steps: [], fanPlan: null });
     } else {
-      shown.push({ role, text: content });
+      turn.push(message);
     }
   }
+  finishTurn();
   return shown;
 }
 
@@ -87,7 +104,7 @@ export async function ask(question: string): Promise<void> {
   controller = current;
   const isCurrent = () => controller === current;
   const sent: ChatMessage[] = [...state.history, { role: "user", content: question }];
-  update({ pending: { question, text: "", activity: "正在连接…", state: "running" } });
+  update({ pending: { question, text: "", messages: [], activity: "正在连接", waitingSince: Date.now(), state: "running" } });
   try {
     let isFinished = false;
     await streamChat(sent, current.signal, (event) => {
@@ -98,12 +115,17 @@ export async function ask(question: string): Promise<void> {
         case "text":
           return void patch({ text: state.pending!.text + event.text, activity: "" });
         case "thinking":
-          return void patch({ activity: "正在思考…" });
-        case "activity":
+          return void patch({ activity: "正在思考", waitingSince: Date.now() });
+        case "message": {
+          const messages = [...state.pending!.messages, event.message];
+          const isLookingUp = listSteps(messages).some((step) => step.state === "running");
           return void patch({
+            messages,
             text: state.pending!.text && `${state.pending!.text.trimEnd()}\n\n`,
-            activity: `正在${event.text}…`,
+            activity: isLookingUp ? "" : "正在看查到的数据",
+            waitingSince: event.message.role === "assistant" || !isLookingUp ? Date.now() : state.pending!.waitingSince,
           });
+        }
         case "done":
           isFinished = true;
           return update({ history: [...sent, ...event.messages], pending: null });

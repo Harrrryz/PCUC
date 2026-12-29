@@ -18,8 +18,14 @@ import {
   type RecordingAnalysis,
 } from "../api";
 import { Chart, type VisibleRange } from "../charts/Chart";
-import { buildCurveChart, MIN_CURVE_POINTS, type CurveStyle } from "../charts/curve";
-import { PALETTES, readableInk, type Palette } from "../charts/palette";
+import {
+  buildCurveChart,
+  MIN_CURVE_POINTS,
+  TEMPERATURE_CURVE,
+  VOLTAGE_CURVE,
+  type CurveStyle,
+} from "../charts/curve";
+import { heatStep, PALETTES, readableInk, type Palette } from "../charts/palette";
 import { assignUsageColors, buildLayers, buildUsageChart, hideApps, mergeApps, type AppLoad, type UsageLayer } from "../charts/usage";
 import { LoadError, Message, Segmented } from "../components";
 import { formatApp, formatChange, formatNumber, formatSeconds, formatShortDate } from "../format";
@@ -29,19 +35,7 @@ import { BandDialog, type SelectedBand } from "./BandDialog";
 
 const CHART_HEIGHT = 210;
 const MAX_LISTED_APPS = 8;
-/** 颜色从浅到深对应的最短时长（秒），以及使用的色阶。 */
-const HEAT_LEVELS: Array<[number, number]> = [
-  [3_600, 6],
-  [1_800, 4],
-  [600, 3],
-  [60, 2],
-  [10, 1],
-  [0, 0],
-];
 const REACHED_RATIO = 0.98;
-
-const VOLTAGE: CurveStyle = { formatX: (mhz) => `${(mhz / 1_000).toFixed(2)}G`, unit: "V", digits: 3 };
-const TEMPERATURE: CurveStyle = { formatX: (watts) => `${formatNumber(watts, watts % 1 === 0 ? 0 : 1)} W`, unit: "°C", digits: 1 };
 
 /** 整段录制的统计；随时间的变化在“时间轴”里看。 */
 export function AnalysisView({ sessionId, baseId, bounds }: { sessionId: string; baseId: string; bounds: VisibleRange }) {
@@ -68,35 +62,33 @@ export function AnalysisView({ sessionId, baseId, bounds }: { sessionId: string;
       <div className="cards">
         {data.cores.length > 0 ? (
           <>
-            <Card title="每个核心在哪些频率干过活" note="只算核心忙碌的时间，颜色越深时间越长。点一格看当时在用什么软件">
+            <Card title="核心频率分布">
               <CoreBands sessionId={sessionId} data={data} palette={palette} />
             </Card>
-            <Card title="离各项上限有多近" note="这段时间里的最高值">
+            <Card title="功耗、电流、温度上限">
               <Limits data={data} />
             </Card>
             <Card
-              title="跑到这个频率，用了多少电压"
-              note="主板电压由所有核心共用，只看 5 GHz 以上比较准"
+              title="频率–电压曲线"
               legend={compared && <CompareLegend palette={palette} />}
             >
               <Curve
                 label="频率和电压的关系"
                 points={data.voltage_by_clock}
                 base={compared?.voltage_by_clock}
-                style={VOLTAGE}
+                style={VOLTAGE_CURVE}
                 palette={palette}
               />
             </Card>
             <Card
-              title="同样的功耗，温度是多少"
-              note="改设置或换散热后，看这条线有没有往下移"
+              title="功耗–温度曲线"
               legend={compared && <CompareLegend palette={palette} />}
             >
               <Curve
                 label="功耗和温度的关系"
                 points={data.temperature_by_power}
                 base={compared?.temperature_by_power}
-                style={TEMPERATURE}
+                style={TEMPERATURE_CURVE}
                 palette={palette}
               />
             </Card>
@@ -112,12 +104,10 @@ export function AnalysisView({ sessionId, baseId, bounds }: { sessionId: string;
 
 function Card({
   title,
-  note,
   legend,
   children,
 }: {
   title: ReactNode;
-  note: string;
   legend?: ReactNode;
   children: ReactNode;
 }) {
@@ -127,21 +117,16 @@ function Card({
         <h2>{title}</h2>
         {legend}
       </div>
-      <p className="muted">{note}</p>
       {children}
     </section>
   );
 }
 
 function Facts({ data }: { data: RecordingAnalysis }) {
-  const facts = [
-    { title: "硬件错误", value: `${data.hardware_error_count} 次`, note: "没有错误不代表一定稳定" },
-    {
-      title: "忙过 1 分钟以上的核心",
-      value: `${countTestedCores(data)} / ${data.cores.length}`,
-      note: "其余核心的偏移几乎没测到",
-    },
-    { title: "全核满载", value: formatSeconds(data.all_core_seconds), note: "所有核心一起满载的时间" },
+  const facts: Array<{ title: string; value: string; note?: string }> = [
+    { title: "硬件错误", value: `${data.hardware_error_count} 次` },
+    { title: "活跃过的核心", value: `${countTestedCores(data)} / ${data.cores.length}` },
+    { title: "全核满载", value: formatSeconds(data.all_core_seconds) },
     { title: "数据时长", value: formatSeconds(data.sampled_seconds), note: describeOffsets(data) },
   ];
   return (
@@ -151,7 +136,7 @@ function Facts({ data }: { data: RecordingAnalysis }) {
           <dt className="muted">{fact.title}</dt>
           <dd>
             <strong>{fact.value}</strong>
-            <small className="muted">{fact.note}</small>
+            {fact.note && <small className="muted">{fact.note}</small>}
           </dd>
         </div>
       ))}
@@ -173,7 +158,7 @@ function CoreBands({ sessionId, data, palette }: { sessionId: string; data: Reco
             {bands.map((band) => (
               <th key={band}>{band}</th>
             ))}
-            <th title="从空闲直接冲到高频的次数。每秒只记录一次，实际会更多">突然加速</th>
+            <th title="从空闲直接冲到高频的次数。每秒只记录一次，实际会更多">升频次数</th>
           </tr>
         </thead>
         <tbody>
@@ -221,8 +206,7 @@ function BandCell({
       </td>
     );
   }
-  const [, step] = HEAT_LEVELS.find(([minimum]) => seconds >= minimum)!;
-  const background = palette.ramp[step];
+  const background = palette.ramp[heatStep(seconds)];
   return (
     <td>
       <button
@@ -250,8 +234,8 @@ function Limits({ data }: { data: RecordingAnalysis }) {
         <Limit key={item.kind} item={item} />
       ))}
       <p className="muted hint">
-        单核最高：{highest.join("，")}
-        {data.max_clock_limit_mhz !== null && `；CPU 允许 ${formatNumber(data.max_clock_limit_mhz)} MHz`}
+        最高频率 {highest.join("，")}
+        {data.max_clock_limit_mhz !== null && `（上限 ${formatNumber(data.max_clock_limit_mhz)} MHz）`}
       </p>
     </div>
   );
@@ -356,7 +340,6 @@ function Software({
     <>
       <Card
         title="CPU 软件占用"
-        note="占整颗 CPU 的百分比，点软件名可以隐藏。Ctrl+滚轮放大，左右滑动，双击还原"
         legend={<UsageLegend layers={layers} hidden={hidden} onToggle={toggle} />}
       >
         {usage.isError ? (
@@ -368,12 +351,7 @@ function Software({
         )}
       </Card>
       <Card
-        title={tab === "switches" ? "切换软件时的变化" : "整段平均占用"}
-        note={
-          tab === "switches"
-            ? "切换前后各 5 秒的最高值相差多少，点一行看每次切换"
-            : "一直在后台占着 CPU 的软件会排在前面"
-        }
+        title={tab === "switches" ? "软件切换影响" : "平均占用"}
         legend={
           <Segmented
             label="软件统计"
@@ -472,12 +450,16 @@ function Switches({ items }: { items: SwitchSummary[] }) {
       <table>
         <thead>
           <tr>
-            <th>切换到</th>
-            <th className="number">用了</th>
+            <th>软件</th>
+            <th className="number">使用时长</th>
             <th className="number">切换</th>
-            <th className="number">功耗</th>
-            <th className="number">温度</th>
-            <th className="number">使用时平均</th>
+            <th className="number" title="切换前后各 5 秒的最高值之差">
+              功耗变化
+            </th>
+            <th className="number" title="切换前后各 5 秒的最高值之差">
+              温度变化
+            </th>
+            <th className="number">平均</th>
           </tr>
         </thead>
         <tbody>
@@ -491,9 +473,6 @@ function Switches({ items }: { items: SwitchSummary[] }) {
           ))}
         </tbody>
       </table>
-      <p className="muted hint">
-        灰色表示切换不到 {MIN_SWITCHES} 次，只能参考。切换后升温不一定是它造成的，也可能是后台软件。
-      </p>
     </div>
   );
 }

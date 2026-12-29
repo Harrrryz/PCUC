@@ -33,6 +33,7 @@ const MAX_SPIKE_MS: i64 = 60_000;
 const SURGE_WINDOW_MS: i64 = 5_000;
 const SURGE_RISE: f64 = 10.0;
 const RPM_BIN: f64 = 2.0;
+const CURVE_BIN: f64 = 2.0;
 const MIN_BIN_SAMPLES: usize = 10;
 const MIN_SECONDS: usize = 300;
 
@@ -90,7 +91,7 @@ pub struct UsageProfile {
     pub can_read_core_load: bool,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct CurvePoint {
     pub temperature_c: f64,
     pub duty_percent: f64,
@@ -132,6 +133,10 @@ pub struct FanSimulation {
     /// 跑分和压力测试期间，单核和全核跑满时各是多少。
     pub during_tests: Vec<BandDuty>,
     pub curve: Vec<CurvePointRpm>,
+    /// 现在的风扇在各个温度下实际转多快。
+    pub current_curve: Vec<CurvePoint>,
+    /// 平时八成的时间在这个温度范围里。
+    pub usual_temperature_c: [f64; 2],
     pub notes: Vec<String>,
 }
 
@@ -259,8 +264,27 @@ pub fn simulate_fan_curve(
         by_load,
         during_tests,
         curve: points,
+        current_curve: measure_current_curve(&usage),
+        usual_temperature_c: spread(usage.moments.iter().map(|moment| moment.temperature))
+            .map_or([0.0, 0.0], |temperature| [temperature.p10, temperature.p90]),
         notes,
     }))
+}
+
+/// 包含跑分的时间，这样高温时也有数据；用中间值去掉风扇还没跟上的瞬间。
+fn measure_current_curve(usage: &Usage) -> Vec<CurvePoint> {
+    let mut bins = std::collections::BTreeMap::<i64, Vec<f64>>::new();
+    for moment in usage.moments.iter().chain(&usage.test_moments) {
+        if let Some(duty) = moment.duty {
+            bins.entry((moment.temperature / CURVE_BIN).round() as i64).or_default().push(duty);
+        }
+    }
+    bins.into_iter()
+        .filter(|(_, duties)| duties.len() >= MIN_BIN_SAMPLES)
+        .filter_map(|(bin, duties)| {
+            Some(CurvePoint { temperature_c: bin as f64 * CURVE_BIN, duty_percent: spread(duties.into_iter())?.median })
+        })
+        .collect()
 }
 
 fn compare_duty(moments: &[Moment], simulated: &[f64]) -> Vec<BandDuty> {

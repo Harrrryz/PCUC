@@ -190,7 +190,7 @@ code {
 /* 软件外框 */
 .app {
   display: grid;
-  grid-template: minmax(0, 1fr) 26px / 208px minmax(0, 1fr);
+  grid-template: minmax(0, 1fr) 26px / 88px minmax(0, 1fr);
   height: 100vh;
 }
 
@@ -199,20 +199,22 @@ code {
   flex-direction: column;
   gap: 18px;
   min-height: 0;
-  padding: 10px;
+  padding: 10px 8px;
+  overflow-y: auto;
 }
 
 .sidebar nav {
   display: grid;
-  gap: 2px;
+  gap: 4px;
 }
 
 .sidebar a {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
-  border-radius: 6px;
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding: 8px 4px;
+  border-radius: 8px;
+  font-size: 12px;
   color: var(--ink);
 }
 
@@ -237,8 +239,15 @@ code {
   color: var(--accent);
 }
 
+.record {
+  font-size: 11px;
+  text-align: center;
+}
+
 .record button {
-  padding: 7px 12px;
+  padding: 7px 4px;
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 main {
@@ -285,6 +294,19 @@ main {
   gap: 12px;
   padding: 0 16px;
   border-bottom: 1px solid var(--line);
+}
+
+/* 窗口窄时先省略说明，标题和按钮不换行。 */
+.toolbar :is(h1, button, a) {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.toolbar > .muted {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .toolbar-actions {
@@ -931,6 +953,10 @@ dialog::backdrop {
   line-height: 1.45;
 }
 
+.form-actions {
+  text-align: right;
+}
+
 .chat {
   display: flex;
   flex: 1;
@@ -997,6 +1023,58 @@ dialog::backdrop {
 
 .answer table {
   width: auto;
+}
+
+.steps {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.steps li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+
+.steps li::before {
+  width: 14px;
+  color: var(--ok);
+  content: "✓";
+}
+
+.steps li[data-state="running"]::before {
+  color: var(--accent);
+  content: "•";
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.steps li[data-state="failed"]::before {
+  color: var(--warn);
+  content: "!";
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.fan-curve {
+  margin: 4px 0 0;
+  padding: 12px 14px 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.finished-steps {
+  margin: 0 0 8px;
+}
+
+.finished-steps .steps {
+  padding: 4px 0 6px 12px;
 }
 
 .composer {

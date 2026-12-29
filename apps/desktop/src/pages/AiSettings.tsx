@@ -64,8 +64,7 @@ function AiForm({ saved }: { saved: AiSettings }) {
         我的情况
         <textarea rows={3} placeholder="例如：利民 PA120 风冷，更在意安静，满载 80°C 以内都能接受" {...field("about")} />
       </label>
-      <div className="spread">
-        <span className="muted hint">key 加密存在这台电脑上，只发给上面的地址。</span>
+      <div className="form-actions">
         <button type="submit" className="primary" disabled={!isChanged || save.isPending}>
           保存
         </button>

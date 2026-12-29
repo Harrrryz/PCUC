@@ -123,7 +123,6 @@ export function TestDialog({
         )}
         <p>
           请先保存手头的工作：偏移不稳时，电脑可能会死机。
-          <span className="muted">测试时会自动录制，不会改 BIOS 设置。</span>
         </p>
         {start.isError && <p className="danger">{start.error.message}</p>}
         {tools.isError && <p className="danger">读取测试工具失败</p>}

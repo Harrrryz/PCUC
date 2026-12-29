@@ -220,7 +220,6 @@ export function TimelineView({
             <div className="panel-head">
               <h2>CPU 软件占用</h2>
               <UsageLegend layers={usageChart.layers} hidden={hiddenApps} onToggle={toggleApp} />
-              <span className="muted hint">占整颗 CPU 的百分比</span>
             </div>
             <Chart
               label="CPU 软件占用"
@@ -358,7 +357,7 @@ function Usage({ groups, endMs }: { groups: RankingGroup[]; endMs: number }) {
           onChange={setGroupId}
         />
       </div>
-      <p className="muted hint">{formatClock(endMs)} 前后，按软件合计</p>
+      <p className="muted hint">{formatClock(endMs)}</p>
       {entries.length === 0 && <p className="muted">没有数据</p>}
       <ol className="ranking">
         {entries.map((entry) => (
