@@ -1,3 +1,4 @@
+mod ai;
 mod live;
 mod stability;
 
@@ -425,6 +426,8 @@ pub fn build_router_with_shutdown(
         .route("/sessions/:session_id/core-tuning", get(core_tuning))
         .route("/sessions/:session_id/hardware-errors", get(hardware_errors))
         .route("/core-tuning/compare", get(core_tuning_comparison))
+        .route("/ai/settings", get(ai::settings).put(ai::update_settings))
+        .route("/ai/chat", post(ai::send))
         .route("/stability", get(stability::status))
         .route("/stability/start", post(stability::start))
         .route("/stability/stop", post(stability::stop))

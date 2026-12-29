@@ -7,8 +7,11 @@ edition = "2021"
 anyhow = "1"
 axum = "0.7"
 chrono = { version = "0.4", features = ["serde"] }
+futures-util = { version = "0.3", default-features = false }
 pcuc-contracts = { path = "../../crates/contracts" }
-rusqlite = { version = "0.31", features = ["bundled"] }
+# 用 Windows 自带的 TLS，跟随系统的代理和证书设置。
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "system-proxy"] }
+rusqlite = { version = "0.31", features = ["bundled", "hooks"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # 不用多线程扫描进程：CPU 满载时线程互相等待，占用反而高很多。
@@ -26,17 +29,23 @@ windows = { version = "0.58", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
   "Win32_Security",
+  "Win32_Security_Cryptography",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
   "Win32_System_JobObjects",
   "Win32_System_Performance",
   "Win32_System_Pipes",
   "Win32_System_Power",
+  "Win32_System_Registry",
   "Win32_System_StationsAndDesktops",
   "Win32_System_Threading",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
+
+[[test]]
+name = "ai"
+path = "tests/ai/ai.rs"
 
 [[test]]
 name = "api_smoke"
@@ -65,6 +74,10 @@ path = "tests/hardware/errors.rs"
 [[test]]
 name = "session_analysis"
 path = "tests/session/analysis.rs"
+
+[[test]]
+name = "session_fans"
+path = "tests/session/fans.rs"
 
 [[test]]
 name = "session_live"
@@ -105,6 +118,18 @@ path = "tests/session/review.rs"
 [[test]]
 name = "session_sqlite_persistence"
 path = "tests/session/sqlite_persistence.rs"
+
+[[test]]
+name = "session_derived"
+path = "tests/session/derived.rs"
+
+[[test]]
+name = "session_relations"
+path = "tests/session/relations.rs"
+
+[[test]]
+name = "session_usage_profile"
+path = "tests/session/usage_profile.rs"
 
 [[test]]
 name = "stability"

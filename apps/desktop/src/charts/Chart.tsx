@@ -87,6 +87,22 @@ function applyZoom(chart: ECharts, visible: VisibleRange) {
   }
 }
 
+/** 放大后左右滑动触控板，或按住 Shift 滚动滚轮；返回是否已经处理。 */
+function panByWheel(chart: ECharts, event: WheelEvent, width: number): boolean {
+  const distance = event.shiftKey && event.deltaX === 0 ? event.deltaY : event.deltaX;
+  const isSideways = event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY);
+  const zoom = (chart.getOption().dataZoom as Array<{ start: number; end: number }> | undefined)?.[0];
+  if (!isSideways || !zoom || zoom.end - zoom.start > 99.9) {
+    return false;
+  }
+  const span = zoom.end - zoom.start;
+  const start = Math.min(100 - span, Math.max(0, zoom.start + (distance / Math.max(1, width)) * span));
+  chart.dispatchAction({ type: "dataZoom", start, end: start + span });
+  // 鼠标没动，但下面的内容变了。
+  chart.dispatchAction({ type: "showTip", x: event.offsetX, y: event.offsetY });
+  return true;
+}
+
 export function Chart({ label, option, height, visible, onZoom, onPointer, onHover, glide }: ChartProps) {
   const element = useRef<HTMLDivElement>(null);
   const chart = useRef<ECharts | null>(null);
@@ -115,13 +131,32 @@ export function Chart({ label, option, height, visible, onZoom, onPointer, onHov
       const isInside = instance.containPixel({ gridIndex: "all" }, [offsetX, offsetY]);
       pointerHandler.current(isInside ? Number(instance.convertFromPixel({ xAxisIndex: 0 }, offsetX)) : null);
     });
+    instance.getZr().on("dblclick", () => {
+      if (readZoom(instance)) {
+        instance.dispatchAction({ type: "dataZoom", start: 0, end: 100 });
+      }
+    });
     instance.getZr().on("globalout", () => {
       pointer.current = null;
       pointerHandler.current?.(null);
     });
+    const container = element.current!;
+    // ECharts 收到滚轮事件就会阻止页面滚动，所以赶在它之前，只把缩放留给它。
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey) {
+        return;
+      }
+      event.stopPropagation();
+      if (panByWheel(instance, event, container.clientWidth)) {
+        // 否则浏览器会当成后退或滚动页面。
+        event.preventDefault();
+      }
+    };
+    container.addEventListener("wheel", onWheel, { passive: false, capture: true });
     const observer = new ResizeObserver(() => instance.resize());
-    observer.observe(element.current!);
+    observer.observe(container);
     return () => {
+      container.removeEventListener("wheel", onWheel, { capture: true });
       observer.disconnect();
       instance.dispose();
       chart.current = null;

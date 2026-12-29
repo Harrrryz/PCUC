@@ -434,7 +434,7 @@ fn find_other_increases(app: &str, at_ms: i64, processes: &[PersistedProcessSamp
     increases
 }
 
-fn align(metrics: &MetricSeriesSet, key: &str) -> Vec<Option<f64>> {
+pub(super) fn align(metrics: &MetricSeriesSet, key: &str) -> Vec<Option<f64>> {
     let mut values = vec![None; metrics.timestamps().len()];
     if let Some(series) = metrics.find(key) {
         for (index, value) in &series.points {

@@ -264,16 +264,43 @@ export interface TestPlan {
   cores: number[];
 }
 
+export interface AiSettings {
+  base_url: string;
+  model: string;
+  /** 用户自己填写的情况，例如散热器型号。 */
+  about: string;
+  has_key: boolean;
+}
+
+/** 接口的原始消息，除了显示文字以外都不解读。 */
+export interface ChatMessage {
+  role: "user" | "assistant" | "tool";
+  content: string | null;
+  [field: string]: unknown;
+}
+
+export type ChatEvent =
+  | { type: "text"; text: string }
+  | { type: "thinking" }
+  | { type: "activity"; text: string }
+  | { type: "done"; messages: ChatMessage[] }
+  | { type: "error"; message: string };
+
 export interface RecorderStatus {
   runtime: { cpu_name: string };
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function fetchChecked(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(`${BASE_URL}${path}`, init);
   if (!response.ok) {
     // 录制器能说明原因时直接显示。
     throw new Error((await response.text()) || `录制器返回错误 ${response.status}`);
   }
+  return response;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetchChecked(path, init);
   return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
 }
 
@@ -286,8 +313,35 @@ const sessionPath = (sessionId: string) => `/sessions/${encodeURIComponent(sessi
 
 const post = <T,>(path: string) => request<T>(path, { method: "POST" });
 
-const send = (path: string, method: "POST" | "PUT", body: unknown) =>
-  request<void>(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const withBody = (method: "POST" | "PUT", body: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+const send = (path: string, method: "POST" | "PUT", body: unknown) => request<void>(path, withBody(method, body));
+
+export const loadAiSettings = () => request<AiSettings>("/ai/settings");
+export const saveAiSettings = (settings: Omit<AiSettings, "has_key"> & { api_key?: string }) =>
+  send("/ai/settings", "PUT", settings);
+
+/** 每行一条 JSON，收到一条处理一条。 */
+export async function streamChat(messages: ChatMessage[], signal: AbortSignal, onEvent: (event: ChatEvent) => void) {
+  const response = await fetchChecked("/ai/chat", { ...withBody("POST", { messages }), signal });
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    buffer += decoder.decode(value, { stream: !done });
+    const lines = buffer.split("\n");
+    // 最后一段可能还没收完，留到下次；结束时一并处理。
+    buffer = done ? "" : lines.pop()!;
+    lines.filter(Boolean).forEach((line) => onEvent(JSON.parse(line) as ChatEvent));
+    if (done) {
+      return;
+    }
+  }
+}
 
 export const loadLiveStatus = () => request<LiveStatus>("/live");
 export const useLiveStatus = () =>

@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import App from "./App";
+import { clearChat } from "./chat";
 import { analysis, appUsage, at, coreEntry, cpuLimits, liveStatus, reviewWindow, stability } from "./test/fixtures";
 import { ThemeProvider } from "./theme";
 
@@ -41,6 +42,7 @@ function stubRecorder(overrides: Record<string, unknown> = {}) {
       cores: [coreEntry],
       unassigned_hardware_error_count: 0,
     },
+    "/ai/settings": { base_url: "https://api.deepseek.com", model: "deepseek-v4-pro", about: "", has_key: true },
     "/stability": stability,
     "/stability/tools": { cinebench: "C:/R23/Cinebench.exe", corecycler: "C:/cc/script-corecycler.ps1" },
     "/sessions": [session],
@@ -71,6 +73,9 @@ function stubRecorder(overrides: Record<string, unknown> = {}) {
       (pathname.startsWith("/stability/") && init?.method)
     ) {
       return new Response(null, { status: 204 });
+    }
+    if (pathname === "/ai/chat") {
+      return new Response((responses[pathname] as object[]).map((event) => JSON.stringify(event)).join("\n"));
     }
     if (init?.method === "PUT") {
       return new Response(init.body as string);
@@ -441,6 +446,98 @@ describe("App", () => {
     await waitFor(() => {
       const [, init] = fetchMock.mock.calls.find(([, options]) => options?.method === "PUT")!;
       expect(init!.body).toBe(JSON.stringify({ path: "C:\\R23" }));
+    });
+  });
+
+  it("chats with the AI and sends the whole history back unchanged", async () => {
+    clearChat();
+    const lookup = [
+      { role: "assistant", content: "", reasoning_content: "想", tool_calls: [{ id: "c1" }] },
+      { role: "tool", tool_call_id: "c1", content: "{}" },
+    ];
+    const reply = { role: "assistant", content: "**65°C**，平时 55~65，偶尔 50~60，[正常](https://evil.example) ![图](https://evil.example/x.png)" };
+    const fetchMock = stubRecorder({
+      "/ai/chat": [
+        { type: "thinking" },
+        { type: "activity", text: "查看风扇" },
+        { type: "text", text: reply.content },
+        { type: "done", messages: [...lookup, reply] },
+      ],
+    });
+    renderApp("/ai");
+
+    fireEvent.click(await screen.findByRole("button", { name: "平时风扇忽快忽慢，怎么调？" }));
+    // 回答完成后，停止按钮才会变回发送。
+    await screen.findByRole("button", { name: "发送" });
+    expect(screen.getByText("65°C")).toBeInTheDocument();
+    expect(document.querySelector(".answer")).toHaveTextContent("平时 55~65，偶尔 50~60");
+    // AI 写的链接和图片不能打开网页或发出请求。
+    expect(document.querySelector(".answer a, .answer img")).toBeNull();
+    expect(screen.queryByText("想")).not.toBeInTheDocument();
+
+    const input = screen.getByLabelText("问题");
+    fireEvent.change(input, { target: { value: "再说说" } });
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    const chats = () => fetchMock.mock.calls.filter(([url]) => url.endsWith("/ai/chat"));
+    expect(chats()).toHaveLength(1);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(chats()).toHaveLength(2));
+    const { messages } = JSON.parse(chats()[1][1]!.body as string);
+    expect(messages.slice(1)).toEqual([...lookup, reply, { role: "user", content: "再说说" }]);
+
+    fireEvent.click(await screen.findByRole("button", { name: "新对话" }));
+    expect(screen.getByText("想调什么？")).toBeInTheDocument();
+  });
+
+  it("shows a test started from the chat and lets the user stop it", async () => {
+    clearChat();
+    const fetchMock = stubRecorder({
+      "/stability": { ...stability, active: { kind: "test", core: 6, remaining_seconds: 700 } },
+    });
+    renderApp("/ai");
+
+    const progress = within(await screen.findByText(/正在测核心 6/));
+    fireEvent.click(progress.getByRole("button", { name: "停止" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/stability/stop"))).toBe(true));
+  });
+
+  it("keeps a failed question so that it can be asked again", async () => {
+    clearChat();
+    const fetchMock = stubRecorder({
+      "/ai/chat": [{ type: "text", text: "说到一半" }, { type: "error", message: "AI 账户余额不足，请先充值" }],
+    });
+    renderApp("/ai");
+
+    fireEvent.click(await screen.findByRole("button", { name: "对比最近两次录制" }));
+    expect(await screen.findByText("AI 账户余额不足，请先充值")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "重新回答" }));
+    const chats = () => fetchMock.mock.calls.filter(([url]) => url.endsWith("/ai/chat"));
+    await waitFor(() => expect(chats()).toHaveLength(2));
+    const { messages } = JSON.parse(chats()[1][1]!.body as string);
+    expect(messages).toEqual([{ role: "user", content: "对比最近两次录制" }]);
+    clearChat();
+  });
+
+  it("asks for an API key first and never shows a saved one", async () => {
+    const settings = { base_url: "https://api.deepseek.com", model: "deepseek-v4-pro", about: "", has_key: false };
+    const fetchMock = stubRecorder({ "/ai/settings": settings });
+    renderApp("/ai");
+
+    fireEvent.click(await screen.findByRole("link", { name: "去设置" }));
+    const key = await screen.findByLabelText("API key");
+    expect(key).toHaveAttribute("type", "password");
+    fireEvent.change(key, { target: { value: "sk-1" } });
+    fireEvent.change(screen.getByLabelText("我的情况"), { target: { value: "风冷" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => {
+      const [, init] = fetchMock.mock.calls.find(([, options]) => options?.method === "PUT")!;
+      expect(JSON.parse(init!.body as string)).toEqual({
+        base_url: "https://api.deepseek.com",
+        model: "deepseek-v4-pro",
+        about: "风冷",
+        api_key: "sk-1",
+      });
     });
   });
 

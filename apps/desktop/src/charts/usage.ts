@@ -4,7 +4,7 @@ import type { AppUsageReport } from "../api";
 import { formatApp, formatClock, formatNumber, formatShortDate } from "../format";
 import type { VisibleRange } from "./Chart";
 import type { Palette } from "./palette";
-import { escapeHtml, PLOT_LEFT, PLOT_RIGHT } from "./timeline";
+import { escapeHtml, PLOT_LEFT, PLOT_RIGHT, ZOOM_INSIDE, zoomSlider } from "./timeline";
 
 export interface AppLoad {
   app: string;
@@ -117,7 +117,8 @@ export function buildUsageChart(
   layers: UsageLayer[],
   bounds: VisibleRange,
   palette: Palette,
-  showTimeAxis: boolean,
+  /** 单独显示时带时间和滚动条；在时间轴里和上面的图共用。 */
+  isStandalone: boolean,
 ): EChartsCoreOption {
   const axisLabel = { color: palette.inkMuted, fontSize: 11 };
   const formatTime = bounds.endMs - bounds.startMs >= LONG_RANGE_MS ? formatShortDate : formatClock;
@@ -146,7 +147,7 @@ export function buildUsageChart(
   return {
     animation: false,
     textStyle: { fontFamily: '"Segoe UI Variable Text", "Segoe UI", system-ui, "Microsoft YaHei UI", sans-serif' },
-    grid: { left: PLOT_LEFT, right: PLOT_RIGHT, top: 8, bottom: showTimeAxis ? 24 : 6 },
+    grid: { left: PLOT_LEFT, right: PLOT_RIGHT, top: 8, bottom: isStandalone ? 46 : 6 },
     xAxis: {
       type: "time",
       min: bounds.startMs,
@@ -154,7 +155,7 @@ export function buildUsageChart(
       axisLine: { show: false },
       axisTick: { show: false },
       splitLine: { show: false },
-      axisLabel: { ...axisLabel, show: showTimeAxis, hideOverlap: true, formatter: formatTime },
+      axisLabel: { ...axisLabel, show: isStandalone, hideOverlap: true, formatter: formatTime },
     },
     yAxis: {
       type: "value",
@@ -163,7 +164,7 @@ export function buildUsageChart(
       axisLabel: { ...axisLabel, formatter: "{value}%" },
       splitLine: { lineStyle: { color: palette.grid } },
     },
-    dataZoom: [{ type: "inside", filterMode: "none", minValueSpan: 5_000, zoomOnMouseWheel: "ctrl", moveOnMouseWheel: false }],
+    dataZoom: isStandalone ? [zoomSlider(palette), ZOOM_INSIDE] : [ZOOM_INSIDE],
     tooltip: {
       trigger: "axis",
       confine: true,

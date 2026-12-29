@@ -74,7 +74,8 @@ a {
 
 button,
 input,
-select {
+select,
+textarea {
   border: 0;
   border-radius: 6px;
   background: var(--fill);
@@ -131,8 +132,10 @@ button.quiet {
 }
 
 input,
-select {
+select,
+textarea {
   padding: 5px 9px;
+  resize: none;
   user-select: text;
 }
 
@@ -909,4 +912,102 @@ dialog::backdrop {
 
 .switches .others {
   white-space: normal;
+}
+
+/* AI */
+.ai-form {
+  display: grid;
+  gap: 10px;
+}
+
+.ai-form label {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  align-items: start;
+  line-height: 28px;
+}
+
+.ai-form :is(input, textarea) {
+  line-height: 1.45;
+}
+
+.chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.chat > .message {
+  flex: 1;
+}
+
+.chat > .change {
+  margin: 0;
+  padding: 0 max(20px, calc((100% - 760px) / 2));
+}
+
+.examples {
+  display: grid;
+  gap: 8px;
+}
+
+.chat-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  padding: 20px max(20px, calc((100% - 760px) / 2));
+  overflow-y: auto;
+}
+
+.chat-list,
+.chat-list * {
+  user-select: text;
+}
+
+.question {
+  align-self: flex-end;
+  max-width: 80%;
+  padding: 8px 14px;
+  border-radius: 14px;
+  background: var(--fill);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.answer {
+  font-size: 14px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.answer > * {
+  margin: 0 0 10px;
+}
+
+.answer :is(ul, ol) {
+  padding-left: 22px;
+}
+
+.answer :is(h1, h2, h3, h4) {
+  font-size: 15px;
+}
+
+.answer table {
+  width: auto;
+}
+
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 12px max(20px, calc((100% - 760px) / 2)) 16px;
+}
+
+.composer textarea {
+  flex: 1;
+  padding: 9px 12px;
+  border-radius: 10px;
 }

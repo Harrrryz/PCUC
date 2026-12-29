@@ -27,6 +27,38 @@ const PLOT_BOTTOM = STRIP_BOTTOM + STRIP_HEIGHT + 12;
 
 export type ChartMetric = "temperature" | "power" | "clock" | "load";
 
+const ZOOM = { xAxisIndex: "all", filterMode: "none", minValueSpan: 5_000 };
+
+/** Ctrl+滚轮缩放，按住拖动；左右滑动由 Chart 处理。 */
+export const ZOOM_INSIDE = {
+  ...ZOOM,
+  type: "inside",
+  zoomOnMouseWheel: "ctrl",
+  moveOnMouseWheel: false,
+  moveOnMouseMove: true,
+};
+
+/** 图表下方的滚动条，拖两端缩放，拖中间左右移动。 */
+export const zoomSlider = (palette: Palette) => ({
+  ...ZOOM,
+  type: "slider",
+  left: PLOT_LEFT,
+  right: PLOT_RIGHT,
+  bottom: SLIDER_BOTTOM,
+  height: 8,
+  showDataShadow: false,
+  showDetail: false,
+  brushSelect: false,
+  borderColor: "transparent",
+  backgroundColor: palette.track,
+  fillerColor: palette.trackActive,
+  borderRadius: 4,
+  handleIcon: "circle",
+  handleSize: 16,
+  handleStyle: { color: palette.raised, borderColor: palette.trackActive, borderWidth: 1 },
+  moveHandleSize: 0,
+});
+
 interface Line {
   name: string;
   color: string;
@@ -194,7 +226,6 @@ export function buildTimeline(
     return `<div class="tip"><strong>${formatClock(ms)}</strong>${app}${groups.join("")}</div>`;
   };
 
-  const zoom = { xAxisIndex: "all", filterMode: "none", minValueSpan: 5_000 };
   return {
     animation: false,
     textStyle: { fontFamily: '"Segoe UI Variable Text", "Segoe UI", system-ui, "Microsoft YaHei UI", sans-serif' },
@@ -230,28 +261,7 @@ export function buildTimeline(
         return first ? describe(Number(first.axisValue)) : "";
       },
     },
-    dataZoom: [
-      {
-        ...zoom,
-        type: "slider",
-        left: PLOT_LEFT,
-        right: PLOT_RIGHT,
-        bottom: SLIDER_BOTTOM,
-        height: 8,
-        showDataShadow: false,
-        showDetail: false,
-        brushSelect: false,
-        borderColor: "transparent",
-        backgroundColor: palette.track,
-        fillerColor: palette.trackActive,
-        borderRadius: 4,
-        handleIcon: "circle",
-        handleSize: 16,
-        handleStyle: { color: palette.raised, borderColor: palette.trackActive, borderWidth: 1 },
-        moveHandleSize: 0,
-      },
-      { ...zoom, type: "inside", zoomOnMouseWheel: "ctrl", moveOnMouseWheel: false, moveOnMouseMove: true },
-    ],
+    dataZoom: [zoomSlider(palette), ZOOM_INSIDE],
     series: [
       ...lines.map((line, index) => ({
         type: "line",

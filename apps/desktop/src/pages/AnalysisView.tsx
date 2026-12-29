@@ -356,7 +356,7 @@ function Software({
     <>
       <Card
         title="CPU 软件占用"
-        note="占整颗 CPU 的百分比，点软件名可以隐藏"
+        note="占整颗 CPU 的百分比，点软件名可以隐藏。Ctrl+滚轮放大，左右滑动，双击还原"
         legend={<UsageLegend layers={layers} hidden={hidden} onToggle={toggle} />}
       >
         {usage.isError ? (

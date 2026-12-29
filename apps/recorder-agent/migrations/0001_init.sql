@@ -74,6 +74,15 @@ CREATE TABLE IF NOT EXISTS stability_core_results (
   PRIMARY KEY (test_id, core_index)
 );
 
+-- AI 接口设置，只有一行；api_key 用 Windows 账户加密。
+CREATE TABLE IF NOT EXISTS ai_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  base_url TEXT NOT NULL,
+  model TEXT NOT NULL,
+  about TEXT NOT NULL,
+  api_key BLOB
+);
+
 CREATE TABLE IF NOT EXISTS test_tools (
   tool TEXT PRIMARY KEY,
   path TEXT NOT NULL
