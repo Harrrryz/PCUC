@@ -23,7 +23,7 @@ The recorder always writes a rolling 24-hour buffer (at most 2 GB). Recordings a
 
 On Ryzen 9000 desktop CPUs the recorder reads the active Curve Optimizer offset of every core once at startup and stores it with each recording. It needs administrator rights and PawnIO. The probe can only send the read command; it never changes BIOS or CPU settings.
 
-The tuning page shows what was measured for every core and does not suggest offsets. "复制给 AI" copies the same data as text, without window titles.
+The tuning page shows what was measured for every core and does not suggest offsets. "Copy for AI" copies the same data as text, without window titles.
 
 On other CPUs, enter the offsets on the tuning page. A recorder started with `start-phase2-recorder.ps1` also loads them from `.artifacts/tuning-profile.json`. Core numbers start at 0 and match the `cpu.core.N.*` metrics.
 
