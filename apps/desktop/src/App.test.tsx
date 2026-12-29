@@ -120,6 +120,24 @@ describe("App", () => {
     );
   });
 
+  it("deletes the selected recordings together but never a running one", async () => {
+    const others = [
+      { ...session, session_id: "s2", started_at_utc: at(200), ended_at_utc: at(300) },
+      { ...session, session_id: "s3", started_at_utc: at(400), ended_at_utc: null },
+    ];
+    const fetchMock = stubRecorder({ "/sessions": [session, ...others] });
+    renderApp("/recordings");
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: "全选" }));
+    expect(screen.getAllByRole("checkbox")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "删除 2 个" }));
+    const deleted = () =>
+      fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([url]) => new URL(url).pathname);
+    expect(deleted()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "确认删除 2 个" }));
+    await waitFor(() => expect(deleted()).toEqual(["/sessions/s1", "/sessions/s2"]));
+  });
+
   it("records from the live page and links to the saved recording", async () => {
     const posted = (fetchMock: ReturnType<typeof stubRecorder>) =>
       fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => new URL(url).pathname);

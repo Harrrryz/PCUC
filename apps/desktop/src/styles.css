@@ -587,6 +587,17 @@ tbody tr:hover {
   text-align: right;
 }
 
+.check {
+  width: 1px;
+  padding-right: 0;
+}
+
+.check input {
+  display: block;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 /* 调校 */
 .conclusion {
   margin: 8px 0 14px;

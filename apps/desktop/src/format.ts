@@ -62,6 +62,7 @@ export function formatUnit(unit: string): string {
 /** 常见的系统程序只看进程名很难认出来。 */
 const FRIENDLY_NAMES: Record<string, string> = {
   msmpeng: "Windows Defender 杀毒",
+  mt64agnt: "MacType",
   svchost: "Windows 系统服务",
   system: "Windows 内核",
   dwm: "Windows 桌面显示",

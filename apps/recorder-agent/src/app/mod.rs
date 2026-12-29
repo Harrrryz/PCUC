@@ -22,6 +22,8 @@ use crate::{
         gpu_usage::GpuUsageMonitor,
         process_diff::diff_processes,
         process_watcher::{
+            add_startup_cpu,
+            process_cpu_time,
             select_app_samples,
             take_process_snapshot,
             AppIdentityCache,
@@ -216,6 +218,7 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
 
     let mut system = System::new_all();
     let mut previous = BTreeMap::new();
+    let mut previous_poll = (Utc::now(), Instant::now());
     let mut app_identities = AppIdentityCache::default();
     let gpu_monitor = GpuUsageMonitor::start();
     let mut foreground_tracker = ForegroundTracker::default();
@@ -320,7 +323,16 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
             _ = poll_timer.tick() => {
                 let polled_at = Utc::now();
                 let now = polled_at.to_rfc3339();
-                let current = take_process_snapshot(&mut system);
+                let mut current = take_process_snapshot(&mut system);
+                let poll = (polled_at, Instant::now());
+                add_startup_cpu(
+                    &mut current,
+                    &previous,
+                    previous_poll.0.timestamp().max(0) as u64,
+                    poll.1 - previous_poll.1,
+                    process_cpu_time,
+                );
+                previous_poll = poll;
                 let was_paused = is_paused;
                 is_paused = load_live_state(&conn)?.is_paused;
                 if is_paused {
