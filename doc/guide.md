@@ -42,6 +42,7 @@ The recorder runs in the background with administrator rights, which reading CPU
 | --- | --- | --- |
 | Temperature, power, clocks, voltage, fans | 1 s | LibreHardwareMonitor, AMD Ryzen Master Monitoring SDK (optional), NVIDIA NVML |
 | CPU and memory usage by app, foreground app | 0.5 s | Windows |
+| CPU time of programs too short-lived for the scan | When they exit | Windows process events |
 | GPU usage by app | 2 s | Windows performance counters |
 | Hardware errors (WHEA) | 10 s | Windows event log |
 
@@ -59,7 +60,6 @@ The recorder runs in the background with administrator rights, which reading CPU
 
 ## Known limitations
 
-- Programs that run for less than about a second can be missed, so a short temperature spike may have no clear cause.
 - Sensors are read once a second. Shorter peaks in clock, power or voltage are not visible.
 - Core voltage is shared by all cores and can't be used to compare single cores.
 - Core numbers start at 0 and have no gaps. BIOS numbering may differ, so check before changing a single core.

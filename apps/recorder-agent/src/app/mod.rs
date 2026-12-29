@@ -21,6 +21,7 @@ use crate::{
         foreground_tracker::ForegroundTracker,
         gpu_usage::GpuUsageMonitor,
         process_diff::diff_processes,
+        process_exits::{CountedCpu, ProcessExitMonitor},
         process_watcher::{
             add_startup_cpu,
             process_cpu_time,
@@ -81,6 +82,7 @@ use crate::{
 };
 
 const PROCESS_RESOURCE_TOP_N: usize = 5;
+const PROCESS_EXIT_SESSION: &str = "PCUC Process Exits";
 const LIVE_PRUNE_INTERVAL: Duration = Duration::from_secs(60);
 const HARDWARE_ERROR_POLL_INTERVAL: Duration = Duration::from_secs(10);
 /// 严重错误可能在死机重启后才写入日志，因此补录时多看一段时间。
@@ -221,6 +223,10 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
     let mut previous_poll = (Utc::now(), Instant::now());
     let mut app_identities = AppIdentityCache::default();
     let gpu_monitor = GpuUsageMonitor::start();
+    let mut counted_cpu = CountedCpu::default();
+    let exit_monitor = ProcessExitMonitor::start(PROCESS_EXIT_SESSION)
+        .inspect_err(|error| log_warn("process", &format!("programs that run very briefly will be missed: {error:#}")))
+        .ok();
     let mut foreground_tracker = ForegroundTracker::default();
 
     // 定时器和 Ctrl+C 监听都放在循环外，避免被探针事件反复重置。
@@ -332,7 +338,10 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
                     poll.1 - previous_poll.1,
                     process_cpu_time,
                 );
+                let elapsed = poll.1 - previous_poll.1;
                 previous_poll = poll;
+                counted_cpu.observe(&current, &previous, elapsed);
+                let exited = exit_monitor.as_ref().map(ProcessExitMonitor::drain).unwrap_or_default();
                 let was_paused = is_paused;
                 is_paused = load_live_state(&conn)?.is_paused;
                 if is_paused {
@@ -373,9 +382,12 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
 
                 }
 
-                app_identities.retain_running(&current);
+                // 已经退出的程序只算进这次的占用，不当作还在运行。
+                let mut busy = current.clone();
+                counted_cpu.add_missed(&mut busy, exited, elapsed);
+                app_identities.retain_running(&busy);
                 for sample in select_app_samples(
-                    &current,
+                    &busy,
                     PROCESS_RESOURCE_TOP_N,
                     PROCESS_RESOURCE_TOP_N,
                     gpu_monitor.latest().as_ref(),

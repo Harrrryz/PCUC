@@ -32,6 +32,7 @@ windows = { version = "0.58", features = [
   "Win32_Security_Cryptography",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
+  "Win32_System_Diagnostics_Etw",
   "Win32_System_JobObjects",
   "Win32_System_Performance",
   "Win32_System_Pipes",
@@ -39,6 +40,7 @@ windows = { version = "0.58", features = [
   "Win32_System_Registry",
   "Win32_System_StationsAndDesktops",
   "Win32_System_Threading",
+  "Win32_System_Time",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
@@ -62,6 +64,10 @@ path = "tests/events/gpu_usage.rs"
 [[test]]
 name = "events_process_diff"
 path = "tests/events/process_diff.rs"
+
+[[test]]
+name = "events_process_exits"
+path = "tests/events/process_exits.rs"
 
 [[test]]
 name = "events_process_resources"
