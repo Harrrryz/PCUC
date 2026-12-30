@@ -52,16 +52,17 @@ The recorder runs in the background with administrator rights, which reading CPU
 - **Likely cause:** each app's average usage during the rise is compared with the 10 seconds before it. The apps that increased most are listed. This shows what happened at the same time, not proof of cause.
 - **Full load:** a core is active at least 80% of the time.
 - **At the limit:** a reading reaches 98% of its limit.
-- **Slower than its group:** the core's clock is more than 3% below the median of its CCD while all cores in that CCD are under full load.
+- **Slower than its group:** the core's clock is more than 3% below the median of its CCD while all cores in that CCD are under full load. On Intel CPUs with two core types, P-cores and E-cores are compared separately.
 
 **Storage:** live data is kept for 24 hours and at most 2 GB. Saved recordings are kept until you delete them.
 
-**Overhead:** on the test PC, the recorder and the probe together used about 6% of one CPU core and 90 MB of memory.
+**Overhead:** on the test PC, the recorder and the probe together used about 3–4% of one CPU core and 90 MB of memory.
 
 ## Known limitations
 
 - Sensors are read once a second. Shorter peaks in clock, power or voltage are not visible.
 - Core voltage is shared by all cores and can't be used to compare single cores.
+- Intel support is experimental. Clock, temperature and usage per core and the PL1 and PL2 limits are read, but nothing has been checked on real hardware. Undervolt settings and per-core power are not available, and effective clocks are estimated from clock and usage.
 - Core numbers start at 0 and have no gaps. BIOS numbering may differ, so check before changing a single core.
 
 ## Privacy and security

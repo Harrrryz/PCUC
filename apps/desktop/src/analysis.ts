@@ -1,5 +1,5 @@
 import type { AppSwitch, ForegroundApp, RecordingAnalysis } from "./api";
-import { formatApp } from "./format";
+import { formatApp, formatCoreGroup } from "./format";
 import { CLAUSE_SEPARATOR, tr } from "./language";
 
 /** 切换次数太少时，中间值容易被一次偶然的后台活动带偏。 */
@@ -69,21 +69,24 @@ export function summarizeSwitches(apps: ForegroundApp[]): SwitchSummary[] {
 export const countTestedCores = ({ cores }: RecordingAnalysis) =>
   cores.filter((core) => core.busy_seconds >= TESTED_SECONDS).length;
 
+/** Intel 没有 CO；手动填写过的仍然显示。 */
+export const showsOffsets = (cpuName: string, cores: Array<{ bios_offset: number | null }>) =>
+  !/intel/i.test(cpuName) || cores.some((core) => core.bios_offset !== null);
+
 /** 同一个 CCD 的偏移都一样时合并说明，否则看表格。 */
 export function describeOffsets({ cores }: RecordingAnalysis): string {
-  const groups = new Map<number | null, Set<number>>();
+  const groups = new Map<string, Set<number>>();
   for (const core of cores) {
     if (core.bios_offset !== null) {
-      groups.set(core.ccd_index, (groups.get(core.ccd_index) ?? new Set()).add(core.bios_offset));
+      const group = formatCoreGroup(core);
+      groups.set(group, (groups.get(group) ?? new Set()).add(core.bios_offset));
     }
   }
   if (groups.size === 0) {
     return tr("No CO values recorded", "没有记录 CO 值");
   }
   return [...groups.values()].every((offsets) => offsets.size === 1)
-    ? [...groups]
-        .map(([ccd, offsets]) => `${ccd === null ? "" : `CCD${ccd} `}CO ${[...offsets][0]}`)
-        .join(CLAUSE_SEPARATOR)
+    ? [...groups].map(([group, offsets]) => `${group && `${group} `}CO ${[...offsets][0]}`).join(CLAUSE_SEPARATOR)
     : tr("CO values are in the table below", "各核心 CO 值见下表");
 }
 

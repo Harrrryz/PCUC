@@ -10,7 +10,7 @@ use recorder_agent::{
     app::runtime_status::RecorderRuntimeStatus,
     config::AppConfig,
     db::open_database,
-    hardware::{topology::CpuCore, whea::HardwareError},
+    hardware::{topology::{CoreType, CpuCore}, whea::HardwareError},
     session::{
         storage::{insert_session, insert_telemetry_sample},
         tuning::TuningProfile,
@@ -52,7 +52,7 @@ fn seed_session(file: &NamedTempFile, session_id: &str, clock_offset: f64) {
     let conn = open_database(file.path()).unwrap();
     insert_session(&conn, session_id, "2026-04-16T20:00:00Z").unwrap();
     let cores = (0..4)
-        .map(|index| CpuCore { core_index: index, ccd_index: Some(0), apic_core_id: index })
+        .map(|index| CpuCore { core_index: index, ccd_index: Some(0), apic_core_id: index, core_type: None })
         .collect::<Vec<_>>();
     insert_cpu_cores(&conn, session_id, &cores).unwrap();
 
@@ -127,6 +127,48 @@ async fn summarizes_each_core_under_load() {
     assert_eq!(core["clock_below_peers"], true);
     assert_eq!(report["cores"][0]["clock_below_peers"], false);
     assert_eq!(report["unassigned_hardware_error_count"], 1);
+}
+
+/// Intel 混合架构：E 核频率本来就低，只和 E 核比；功耗上限是 PL1、PL2。
+#[tokio::test]
+async fn compares_efficient_cores_only_with_each_other() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, SESSION, "2026-04-16T20:00:00Z").unwrap();
+    let cores = (0..6)
+        .map(|index| CpuCore {
+            core_index: index,
+            ccd_index: None,
+            apic_core_id: index * 4,
+            core_type: Some(if index < 3 { CoreType::Performance } else { CoreType::Efficient }),
+        })
+        .collect::<Vec<_>>();
+    insert_cpu_cores(&conn, SESSION, &cores).unwrap();
+    for second in 0..LOADED_SECONDS {
+        let insert = |key: &str, value: f64| {
+            insert_telemetry_sample(&conn, SESSION, &at(second), key, value, "", "valid").unwrap();
+        };
+        insert("cpu.package.power", 124.0);
+        insert("cpu.pl1.limit", 125.0);
+        insert("cpu.pl2.limit", 253.0);
+        for core in 0..6 {
+            // 最后一个 E 核比其他 E 核慢。
+            let clock = [5500.0, 5500.0, 5500.0, 4300.0, 4300.0, 4000.0][core];
+            insert(&format!("cpu.core.{core}.c0_residency"), 100.0);
+            insert(&format!("cpu.core.{core}.effective_clock"), clock);
+        }
+    }
+
+    let (status, report) = send(app(&file), Method::GET, "/sessions/session-1/core-tuning", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let read = |field: &str| report["cores"].as_array().unwrap().iter().map(|core| core[field].clone()).collect::<Vec<_>>();
+    assert_eq!(read("clock_below_peers"), [false, false, false, false, false, true].map(Value::from));
+    assert_eq!(read("core_type")[2..4], ["performance", "efficient"].map(Value::from));
+    let limits = report["cpu_limits"]["limits"].as_array().unwrap();
+    assert_eq!(
+        limits.iter().map(|limit| (limit["kind"].clone(), limit["reached_percent"].clone())).collect::<Vec<_>>(),
+        [(json!("pl1"), json!(100.0)), (json!("pl2"), json!(0.0))]
+    );
 }
 
 #[tokio::test]

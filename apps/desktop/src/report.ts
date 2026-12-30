@@ -1,12 +1,12 @@
 import type { EChartsCoreOption } from "echarts/core";
 
-import { countTestedCores, describeBands, describeOffsets, summarizeSwitches } from "./analysis";
+import { countTestedCores, describeBands, describeOffsets, showsOffsets, summarizeSwitches } from "./analysis";
 import type { AppUsageReport, RecordingAnalysis, StabilityStatus } from "./api";
 import { buildCurveChart, MIN_CURVE_POINTS, TEMPERATURE_CURVE, VOLTAGE_CURVE } from "./charts/curve";
 import { heatStep, PALETTES, readableInk } from "./charts/palette";
 import { escapeHtml } from "./charts/timeline";
 import { assignUsageColors, buildLayers, buildUsageChart, mergeApps } from "./charts/usage";
-import { formatChange, formatDateTime, formatDuration, formatNumber, formatSeconds } from "./format";
+import { formatChange, formatCoreGroup, formatDateTime, formatDuration, formatNumber, formatSeconds } from "./format";
 import { describeResult } from "./stability";
 import { LIMITS } from "./tuning";
 import { CLAUSE_SEPARATOR, tr } from "./language";
@@ -48,6 +48,7 @@ export function buildReport({ cpuName, startMs, endMs, analysis, usage, stabilit
   const layers = buildLayers(usage, apps, slots, PALETTE);
   const switches = summarizeSwitches(analysis.foreground_apps);
   const hasCores = analysis.cores.length > 0;
+  const hasOffsets = showsOffsets(cpuName, analysis.cores);
   // 只有这段时间里跑出来的分数才算这条录制的。
   const scoredAt = Date.parse(stability?.score?.tested_at_utc ?? "");
   const score = scoredAt >= startMs - 60_000 && scoredAt <= endMs ? stability!.score!.value : null;
@@ -58,7 +59,7 @@ export function buildReport({ cpuName, startMs, endMs, analysis, usage, stabilit
     [tr("Time", "时间"), `${formatDateTime(startMs)}${CLAUSE_SEPARATOR}${formatDuration(endMs - startMs)}`],
     ...(hasCores
       ? ([
-          [tr("CO", "CO 降压"), describeOffsets(analysis)],
+          ...(hasOffsets ? [[tr("CO", "CO 降压"), describeOffsets(analysis)]] : []),
           [tr("Hardware errors", "硬件错误"), String(analysis.hardware_error_count)],
           [tr("Cores used", "活跃过的核心"), `${countTestedCores(analysis)} / ${analysis.cores.length}`],
           [tr("All cores loaded", "全核满载"), formatSeconds(analysis.all_core_seconds)],
@@ -89,7 +90,7 @@ export function buildReport({ cpuName, startMs, endMs, analysis, usage, stabilit
       title: tr("Clock distribution by core", "核心频率分布"),
       headers: [
         tr("Core", "核心"),
-        tr("CO", "CO 降压"),
+        ...(hasOffsets ? [tr("CO", "CO 降压")] : []),
         ...describeBands(analysis.band_edges_mhz),
         tr("Max clock", "最高频率"),
         tr("Hardware errors", "硬件错误"),
@@ -97,8 +98,8 @@ export function buildReport({ cpuName, startMs, endMs, analysis, usage, stabilit
       ],
       rows: analysis.cores.map((core) => [
         ...cells(
-          `${core.core_index}${core.ccd_index === null ? "" : tr(` (CCD${core.ccd_index})`, `（CCD${core.ccd_index}）`)}`,
-          core.bios_offset === null ? "–" : String(core.bios_offset),
+          `${core.core_index}${formatCoreGroup(core) && tr(` (${formatCoreGroup(core)})`, `（${formatCoreGroup(core)}）`)}`,
+          ...(hasOffsets ? [core.bios_offset === null ? "–" : String(core.bios_offset)] : []),
         ),
         ...core.band_seconds.map((seconds) =>
           seconds === 0 ? { text: "–" } : { text: formatSeconds(seconds), seconds },

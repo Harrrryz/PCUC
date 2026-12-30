@@ -120,6 +120,8 @@ export interface CurvePoint {
 export interface CoreActivity {
   core_index: number;
   ccd_index: number | null;
+  /** 只有 Intel 混合架构才有。 */
+  core_type?: "performance" | "efficient" | null;
   bios_offset: number | null;
   hardware_error_count: number;
   busy_seconds: number;
@@ -185,6 +187,8 @@ export interface TuningProfile {
 export interface CoreTuningEntry {
   core_index: number;
   ccd_index: number | null;
+  /** 只有 Intel 混合架构才有。 */
+  core_type?: "performance" | "efficient" | null;
   apic_core_id: number | null;
   bios_offset: number | null;
   sample_count: number;
@@ -202,7 +206,7 @@ export interface CoreTuningEntry {
 
 /** 全核满载期间某项上限的使用情况。 */
 export interface LimitUsage {
-  kind: "ppt" | "tdc" | "edc" | "temperature";
+  kind: "ppt" | "tdc" | "edc" | "pl1" | "pl2" | "temperature";
   limit: number;
   loaded_average: number;
   loaded_max: number;
@@ -379,6 +383,10 @@ export const saveTestTool = (tool: TestTool, path: string) => send(`/stability/t
 export const downloadTestTool = (tool: TestTool) => post<void>(`/stability/tools/${tool}/download`);
 
 export const loadRecorderStatus = () => request<RecorderStatus>("/status");
+/** CPU 型号；还没读到时为空。 */
+export const useCpuName = () =>
+  useQuery({ queryKey: ["recorder-status"], queryFn: loadRecorderStatus, staleTime: Infinity }).data?.runtime
+    .cpu_name ?? "";
 export const startRecording = () => post<void>("/live/recording/start");
 export const stopRecording = () => post<SavedRecording>("/live/recording/stop");
 export const saveRecent = (minutes: number) =>

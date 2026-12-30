@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::{
-    hardware::{topology::CpuCore, whea::HardwareError},
+    hardware::{topology::{CoreType, CpuCore}, whea::HardwareError},
     session::{
         models::PersistedTelemetrySample,
         storage::load_session_summary,
@@ -17,9 +17,9 @@ use crate::{
 pub fn insert_cpu_cores(conn: &Connection, session_id: &str, cores: &[CpuCore]) -> anyhow::Result<()> {
     for core in cores {
         conn.execute(
-            "INSERT OR REPLACE INTO session_cpu_cores(session_id, core_index, ccd_index, apic_core_id)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![session_id, core.core_index, core.ccd_index, core.apic_core_id],
+            "INSERT OR REPLACE INTO session_cpu_cores(session_id, core_index, ccd_index, apic_core_id, core_type)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![session_id, core.core_index, core.ccd_index, core.apic_core_id, core.core_type.map(CoreType::id)],
         )?;
     }
     Ok(())
@@ -27,7 +27,7 @@ pub fn insert_cpu_cores(conn: &Connection, session_id: &str, cores: &[CpuCore]) 
 
 pub fn load_cpu_cores(conn: &Connection, session_id: &str) -> anyhow::Result<Vec<CpuCore>> {
     let mut statement = conn.prepare(
-        "SELECT core_index, ccd_index, apic_core_id
+        "SELECT core_index, ccd_index, apic_core_id, core_type
          FROM session_cpu_cores WHERE session_id = ?1 ORDER BY core_index",
     )?;
     let cores = statement
@@ -36,6 +36,7 @@ pub fn load_cpu_cores(conn: &Connection, session_id: &str) -> anyhow::Result<Vec
                 core_index: row.get(0)?,
                 ccd_index: row.get(1)?,
                 apic_core_id: row.get(2)?,
+                core_type: row.get::<_, Option<String>>(3)?.as_deref().and_then(CoreType::from_id),
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;

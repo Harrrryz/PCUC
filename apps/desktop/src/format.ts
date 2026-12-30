@@ -64,6 +64,17 @@ export function formatBytes(bytes: number): string {
   return megabytes >= 1024 ? `${formatNumber(megabytes / 1024, 1)} GB` : `${formatNumber(megabytes)} MB`;
 }
 
+/** 频率可以互相比较的一组核心：同一个 CCD，或同一种核心；不分组时为空。 */
+export function formatCoreGroup(core: {
+  ccd_index: number | null;
+  core_type?: "performance" | "efficient" | null;
+}): string {
+  if (core.core_type) {
+    return core.core_type === "performance" ? tr("P-core", "P 核") : tr("E-core", "E 核");
+  }
+  return core.ccd_index === null ? "" : `CCD${core.ccd_index}`;
+}
+
 export function formatUnit(unit: string): string {
   return unit === "C" ? "°C" : unit === "Unknown" ? "" : unit;
 }

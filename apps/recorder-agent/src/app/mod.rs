@@ -5,7 +5,6 @@ use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf, time::Duration}
 use anyhow::Context;
 use axum::serve;
 use chrono::{DateTime, Utc};
-use sysinfo::System;
 use tokio::{
     net::TcpListener,
     sync::{mpsc, watch},
@@ -22,14 +21,8 @@ use crate::{
         gpu_usage::GpuUsageMonitor,
         process_diff::diff_processes,
         process_exits::{CountedCpu, ProcessExitMonitor},
-        process_watcher::{
-            add_startup_cpu,
-            process_cpu_time,
-            select_app_samples,
-            take_process_snapshot,
-            AppIdentityCache,
-            ProcessSnapshot,
-        },
+        process_scan::ProcessScanner,
+        process_watcher::{select_app_samples, AppIdentityCache, ProcessSnapshot},
         window_watcher::{
             current_foreground_window,
             has_interactive_desktop,
@@ -161,7 +154,8 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
     let mut probe_events_rx = None;
     let mut probe_sample_count = 0usize;
     let cpu_brand = probe_bootstrap::current_cpu_brand_hint();
-    let expects_cpu_temperature = probe_bootstrap::is_amd_cpu(&cpu_brand);
+    let is_amd = probe_bootstrap::is_amd_cpu(&cpu_brand);
+    let expects_cpu_temperature = is_amd || probe_bootstrap::is_intel_cpu(&cpu_brand);
     let mut cpu_temperature_missing = false;
     let mut detected_offsets = None;
 
@@ -170,7 +164,7 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
         if let Err(error) = probe_bootstrap::ensure_amd_sdk_ready(&cpu_brand, &config.probe_command, &mut bootstrap_runner) {
             log_warn("bootstrap", &format!("AMD SDK bootstrap unavailable: {error:#}"));
         }
-        if expects_cpu_temperature {
+        if is_amd {
             detected_offsets = read_core_offsets(&config.probe_command, &topology.cores)
                 .await
                 .inspect_err(|error| log_warn("tuning", &format!("core offsets not available: {error:#}")))
@@ -218,9 +212,9 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
         log_warn("window", "this session has no desktop access (started over SSH?), so window information is unavailable; start with -Desktop");
     }
 
-    let mut system = System::new_all();
+    let mut process_scanner = ProcessScanner::default();
     let mut previous = BTreeMap::new();
-    let mut previous_poll = (Utc::now(), Instant::now());
+    let mut previous_poll = Instant::now();
     let mut app_identities = AppIdentityCache::default();
     let gpu_monitor = GpuUsageMonitor::start();
     let mut counted_cpu = CountedCpu::default();
@@ -329,17 +323,15 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
             _ = poll_timer.tick() => {
                 let polled_at = Utc::now();
                 let now = polled_at.to_rfc3339();
-                let mut current = take_process_snapshot(&mut system);
-                let poll = (polled_at, Instant::now());
-                add_startup_cpu(
-                    &mut current,
-                    &previous,
-                    previous_poll.0.timestamp().max(0) as u64,
-                    poll.1 - previous_poll.1,
-                    process_cpu_time,
-                );
-                let elapsed = poll.1 - previous_poll.1;
-                previous_poll = poll;
+                let current = match process_scanner.scan() {
+                    Ok(current) => current,
+                    Err(error) => {
+                        log_warn("process", &format!("process scan failed: {error:#}"));
+                        continue;
+                    }
+                };
+                let elapsed = previous_poll.elapsed();
+                previous_poll += elapsed;
                 counted_cpu.observe(&current, &previous, elapsed);
                 let exited = exit_monitor.as_ref().map(ProcessExitMonitor::drain).unwrap_or_default();
                 let was_paused = is_paused;

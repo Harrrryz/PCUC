@@ -43,7 +43,7 @@ const LATEST_SECONDS: i64 = 15;
 const MAX_RECORDINGS: usize = 20;
 const MAX_APPS: usize = 10;
 const MAX_RISES: usize = 10;
-const LATEST_KEYS: &str = "cpu.package.temp,raw.temperature.core_(tctl_tdie),cpu.package.power,cpu.ppt.power,cpu.ppt.limit,cpu.tdc.current,cpu.tdc.limit,cpu.edc.current,cpu.edc.limit,cpu.temp.limit,cpu.clock.limit,gpu.core.temp,gpu.load,gpu.package.power,raw.fan.*,raw.control.*,raw.temperature.motherboard";
+const LATEST_KEYS: &str = "cpu.package.temp,raw.temperature.core_(tctl_tdie),cpu.package.power,cpu.ppt.power,cpu.ppt.limit,cpu.tdc.current,cpu.tdc.limit,cpu.edc.current,cpu.edc.limit,cpu.pl1.limit,cpu.pl2.limit,cpu.temp.limit,cpu.clock.limit,gpu.core.temp,gpu.load,gpu.package.power,raw.fan.*,raw.control.*,raw.temperature.motherboard";
 
 #[derive(Clone)]
 pub struct ToolContext {
@@ -417,7 +417,7 @@ fn list_unreadable(metrics: &MetricSeriesSet, has_offsets: bool) -> Vec<&'static
     [
         (find_first(metrics, &CPU_TEMPERATURE_KEYS).is_some(), "CPU 温度"),
         (find_first(metrics, &CPU_POWER_KEYS).is_some(), "CPU 功耗"),
-        (metrics.find("cpu.ppt.limit").is_some(), "功耗和电流上限"),
+        (metrics.find("cpu.ppt.limit").or(metrics.find("cpu.pl1.limit")).is_some(), "功耗和电流上限"),
         (metrics.find("cpu.temp.limit").is_some(), "CPU 的温度上限"),
         (metrics.find("cpu.clock.limit").is_some(), "CPU 允许的最高频率"),
         (count_busy_cores(metrics).is_some(), "每个核心的占用"),

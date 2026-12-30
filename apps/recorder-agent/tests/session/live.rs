@@ -38,7 +38,7 @@ fn at(minute: u32) -> String {
 /// 每分钟一个采样，共 30 分钟；第 3 分钟开始使用 Chrome。
 fn seed_live(file: &NamedTempFile) -> Connection {
     let conn = open_database(file.path()).unwrap();
-    let core = CpuCore { core_index: 0, ccd_index: Some(0), apic_core_id: 0 };
+    let core = CpuCore { core_index: 0, ccd_index: Some(0), apic_core_id: 0, core_type: None };
     prepare_live_session(&conn, &at(0), &[core]).unwrap();
     insert_event(&conn, LIVE_SESSION_ID, &at(3), "ForegroundWindowChanged", "chrome.exe", 1, "bilibili")
         .unwrap();

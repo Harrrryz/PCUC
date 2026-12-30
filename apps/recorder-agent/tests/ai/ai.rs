@@ -44,7 +44,7 @@ fn update(base_url: &str, api_key: Option<&str>) -> AiSettingsUpdate {
 fn seed(file: &NamedTempFile) -> Connection {
     let conn = open_database(file.path()).unwrap();
     let now = chrono::Utc::now();
-    let core = CpuCore { core_index: 0, ccd_index: Some(0), apic_core_id: 0 };
+    let core = CpuCore { core_index: 0, ccd_index: Some(0), apic_core_id: 0, core_type: None };
     prepare_live_session(&conn, &now.to_rfc3339(), &[core]).unwrap();
     insert_event(&conn, LIVE_SESSION_ID, &now.to_rfc3339(), "ForegroundWindowChanged", "chrome.exe", 1, "私人标题")
         .unwrap();

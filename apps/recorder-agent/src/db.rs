@@ -9,7 +9,7 @@ use crate::support::logging::{log_info, log_warn};
 const INIT_MIGRATION: &str = include_str!("../migrations/0001_init.sql");
 const COMPACT_SAMPLES_MIGRATION: &str = include_str!("../migrations/0002_compact_samples.sql");
 const COPY_LEGACY_SAMPLES: &str = include_str!("../migrations/0002_copy_legacy_samples.sql");
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 /// 版本 2 之后陆续增加的列；旧数据中保持为空。
 const ADDED_PROCESS_COLUMNS: [(&str, &str); 4] = [
     ("process_count", "INTEGER"),
@@ -54,6 +54,7 @@ pub fn open_database(path: &Path) -> anyhow::Result<Connection> {
 fn create_current_schema(conn: &Connection) -> anyhow::Result<()> {
     conn.execute_batch(INIT_MIGRATION)?;
     ensure_session_columns(conn)?;
+    ensure_column(conn, "session_cpu_cores", "core_type", "core_type TEXT")?;
     conn.execute_batch(COMPACT_SAMPLES_MIGRATION)?;
     let mut has_new_columns = false;
     for (column, column_type) in ADDED_PROCESS_COLUMNS {

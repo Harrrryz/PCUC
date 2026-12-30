@@ -1,5 +1,5 @@
 use recorder_agent::hardware::{
-    topology::{build_topology, detect_topology, CpuTopology, LogicalProcessor},
+    topology::{build_topology, detect_topology, CoreType, CpuTopology, LogicalProcessor},
     whea::parse_hardware_errors,
 };
 
@@ -11,6 +11,7 @@ fn ryzen_9900x() -> CpuTopology {
             apic_id,
             smt_shift: 1,
             l3_sharing_threads: Some(12),
+            core_type: None,
         })
         .collect::<Vec<_>>();
     build_topology(&processors)
@@ -24,6 +25,26 @@ fn numbers_cores_contiguously_and_keeps_hardware_ids() {
     assert_eq!((cores[5].ccd_index, cores[5].apic_core_id), (Some(0), 5));
     assert_eq!((cores[6].ccd_index, cores[6].apic_core_id), (Some(1), 8));
     assert_eq!((cores[11].core_index, cores[11].apic_core_id), (11, 13));
+}
+
+/// 两个带超线程的 P 核，加一组四个 E 核。
+#[test]
+fn tells_performance_and_efficient_cores_apart() {
+    let processor = |apic_id, eax| LogicalProcessor {
+        apic_id,
+        smt_shift: 1,
+        l3_sharing_threads: None,
+        core_type: CoreType::from_cpuid(eax),
+    };
+    let processors = (0..4)
+        .map(|apic_id| processor(apic_id, 0x4000_0001))
+        .chain([16, 18, 20, 22].map(|apic_id| processor(apic_id, 0x2000_0001)))
+        .collect::<Vec<_>>();
+    let types = build_topology(&processors).cores.iter().map(|core| core.core_type).collect::<Vec<_>>();
+
+    assert_eq!(types[..2], [Some(CoreType::Performance); 2]);
+    assert_eq!(types[2..], [Some(CoreType::Efficient); 4]);
+    assert_eq!(CoreType::from_cpuid(0), None);
 }
 
 #[test]

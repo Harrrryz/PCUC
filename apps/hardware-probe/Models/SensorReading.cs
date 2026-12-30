@@ -5,5 +5,6 @@ public sealed record SensorReading(
     string HardwareName,
     string SensorType,
     string SensorName,
-    double Value
+    double Value,
+    int Index = 0
 );

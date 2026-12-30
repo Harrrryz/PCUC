@@ -35,7 +35,7 @@ const NOW: &str = "2026-04-16T20:00:00+00:00";
 
 fn seed(file: &NamedTempFile) -> Connection {
     let conn = open_database(file.path()).unwrap();
-    let cores = [0, 6].map(|index| CpuCore { core_index: index, ccd_index: None, apic_core_id: index });
+    let cores = [0, 6].map(|index| CpuCore { core_index: index, ccd_index: None, apic_core_id: index, core_type: None });
     prepare_live_session(&conn, NOW, &cores).unwrap();
     set_offset(&conn, -30);
     conn

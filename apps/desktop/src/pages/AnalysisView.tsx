@@ -6,12 +6,14 @@ import {
   describeBands,
   describeOffsets,
   MIN_SWITCHES,
+  showsOffsets,
   summarizeSwitches,
   type SwitchSummary,
 } from "../analysis";
 import {
   loadAnalysis,
   loadAppUsage,
+  useCpuName,
   type CoreActivity,
   type CurvePoint,
   type LimitPeak,
@@ -30,7 +32,7 @@ import {
   type UsageLayer,
 } from "../charts/usage";
 import { LoadError, Message, Segmented } from "../components";
-import { formatApp, formatChange, formatNumber, formatSeconds, formatShortDate } from "../format";
+import { formatApp, formatChange, formatCoreGroup, formatNumber, formatSeconds, formatShortDate } from "../format";
 import { useTheme } from "../theme";
 import { describeExtraCores, LIMITS } from "../tuning";
 import { BandDialog, type SelectedBand } from "./BandDialog";
@@ -130,6 +132,7 @@ function Card({ title, legend, children }: { title: ReactNode; legend?: ReactNod
 }
 
 function Facts({ data }: { data: RecordingAnalysis }) {
+  const hasOffsets = showsOffsets(useCpuName(), data.cores);
   const facts: Array<{ title: string; value: string; note?: string }> = [
     {
       title: tr("Hardware errors", "硬件错误"),
@@ -137,7 +140,11 @@ function Facts({ data }: { data: RecordingAnalysis }) {
     },
     { title: tr("Cores used", "活跃过的核心"), value: `${countTestedCores(data)} / ${data.cores.length}` },
     { title: tr("All cores loaded", "全核满载"), value: formatSeconds(data.all_core_seconds) },
-    { title: tr("Data length", "数据时长"), value: formatSeconds(data.sampled_seconds), note: describeOffsets(data) },
+    {
+      title: tr("Data length", "数据时长"),
+      value: formatSeconds(data.sampled_seconds),
+      note: hasOffsets ? describeOffsets(data) : undefined,
+    },
   ];
   return (
     <dl className="facts">
@@ -156,16 +163,17 @@ function Facts({ data }: { data: RecordingAnalysis }) {
 
 function CoreBands({ sessionId, data, palette }: { sessionId: string; data: RecordingAnalysis; palette: Palette }) {
   const [selected, setSelected] = useState<SelectedBand | null>(null);
+  const hasOffsets = showsOffsets(useCpuName(), data.cores);
   const bands = describeBands(data.band_edges_mhz);
-  const isNewCcd = (core: CoreActivity, index: number) =>
-    index > 0 && core.ccd_index !== data.cores[index - 1].ccd_index;
+  const isNewGroup = (core: CoreActivity, index: number) =>
+    index > 0 && formatCoreGroup(core) !== formatCoreGroup(data.cores[index - 1]);
   return (
     <>
       <table className="bands">
         <thead>
           <tr>
             <th>{tr("Core", "核心")}</th>
-            <th className="number">{tr("CO", "CO 降压")}</th>
+            {hasOffsets && <th className="number">{tr("CO", "CO 降压")}</th>}
             {bands.map((band) => (
               <th key={band}>{band}</th>
             ))}
@@ -181,7 +189,7 @@ function CoreBands({ sessionId, data, palette }: { sessionId: string; data: Reco
         </thead>
         <tbody>
           {data.cores.map((core, index) => (
-            <tr key={core.core_index} className={isNewCcd(core, index) ? "new-ccd" : undefined}>
+            <tr key={core.core_index} className={isNewGroup(core, index) ? "new-ccd" : undefined}>
               <td
                 title={
                   core.max_clock_mhz === null
@@ -190,6 +198,7 @@ function CoreBands({ sessionId, data, palette }: { sessionId: string; data: Reco
                 }
               >
                 {tr("Core", "核心")} {core.core_index}
+                {core.core_type && <small className="muted"> {formatCoreGroup(core)}</small>}
                 {core.hardware_error_count > 0 && (
                   <b className="danger">
                     {" "}
@@ -197,7 +206,7 @@ function CoreBands({ sessionId, data, palette }: { sessionId: string; data: Reco
                   </b>
                 )}
               </td>
-              <td className="number muted">{core.bios_offset ?? "–"}</td>
+              {hasOffsets && <td className="number muted">{core.bios_offset ?? "–"}</td>}
               {core.band_seconds.map((seconds, band) => (
                 <BandCell
                   key={bands[band]}
@@ -251,9 +260,11 @@ function BandCell({
 }
 
 function Limits({ data }: { data: RecordingAnalysis }) {
-  const highest = [...new Set(data.cores.map((core) => core.ccd_index))].flatMap((ccd) => {
-    const clocks = data.cores.filter((core) => core.ccd_index === ccd).flatMap((core) => core.max_clock_mhz ?? []);
-    return clocks.length > 0 ? [`${ccd === null ? "" : `CCD${ccd} `}${formatNumber(Math.max(...clocks))} MHz`] : [];
+  const highest = [...new Set(data.cores.map(formatCoreGroup))].flatMap((group) => {
+    const clocks = data.cores
+      .filter((core) => formatCoreGroup(core) === group)
+      .flatMap((core) => core.max_clock_mhz ?? []);
+    return clocks.length > 0 ? [`${group && `${group} `}${formatNumber(Math.max(...clocks))} MHz`] : [];
   });
   return (
     <div className="limits">

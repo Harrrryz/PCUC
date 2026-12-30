@@ -30,7 +30,8 @@ const drawCell: CustomSeriesRenderItem = (_params, api) => {
 export function buildHeatmap(
   grid: CoreGrid,
   metric: CoreMetric,
-  ccdByCore: Map<number, number | null>,
+  /** 每个核心所属的组，换组时空一行。 */
+  groupByCore: Map<number, string>,
   palette: Palette,
 ): { option: EChartsCoreOption; height: number } {
   const { label, unit, digits, fromZero } = CORE_METRICS[metric];
@@ -40,9 +41,9 @@ export function buildHeatmap(
   const rowLabels: string[] = [];
   const cells: Array<{ value: [number, number, number, number]; itemStyle: { color: string } }> = [];
   grid.cores.forEach((core, position) => {
-    const ccd = ccdByCore.get(core.index) ?? null;
-    const previousCcd = position > 0 ? (ccdByCore.get(grid.cores[position - 1].index) ?? null) : ccd;
-    if (ccd !== previousCcd) {
+    const group = groupByCore.get(core.index) ?? "";
+    const previous = position > 0 ? (groupByCore.get(grid.cores[position - 1].index) ?? "") : group;
+    if (group !== previous) {
       rowLabels.push("");
     }
     const row = rowLabels.length;
@@ -85,9 +86,9 @@ export function buildHeatmap(
         textStyle: { color: palette.ink, fontSize: 12 },
         formatter: ({ value }: { value: [number, number, number, number] }) => {
           const [bin, , reading, core] = value;
-          const ccd = ccdByCore.get(core) ?? null;
+          const group = groupByCore.get(core);
           const isAsleep = metric === "effective_clock" && reading < 50;
-          return `<div class="tip"><strong>${formatClock(grid.startMs + bin * grid.binMs)}</strong><div class="tip-row">${ccd === null ? "" : `CCD${ccd} `}${tr("Core", "核心")} ${core} ${label}<b>${formatNumber(reading, digits)} ${unit}${isAsleep ? tr(" (asleep)", "（休眠）") : ""}</b></div></div>`;
+          return `<div class="tip"><strong>${formatClock(grid.startMs + bin * grid.binMs)}</strong><div class="tip-row">${group ? `${group} ` : ""}${tr("Core", "核心")} ${core} ${label}<b>${formatNumber(reading, digits)} ${unit}${isAsleep ? tr(" (asleep)", "（休眠）") : ""}</b></div></div>`;
         },
       },
       series: [{ type: "custom", renderItem: drawCell, encode: { x: 0, y: 1 }, data: cells }],

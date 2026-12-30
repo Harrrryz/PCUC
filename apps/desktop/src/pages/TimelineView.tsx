@@ -25,7 +25,7 @@ import { PALETTES, type Palette } from "../charts/palette";
 import { assignUsageColors, buildLayers, buildUsageChart, hideApps, mergeApps } from "../charts/usage";
 import { buildPanels, buildTimeline, type ChartMetric, type Panel } from "../charts/timeline";
 import { Segmented } from "../components";
-import { formatApp, formatClock, formatDuration, formatNumber, formatRange } from "../format";
+import { formatApp, formatClock, formatCoreGroup, formatDuration, formatNumber, formatRange } from "../format";
 import { useTheme } from "../theme";
 import { UsageLegend, useHiddenApps } from "./AnalysisView";
 import { RiseList } from "./Rises";
@@ -148,8 +148,8 @@ export function TimelineView({
     [data, coreMetric, settled],
   );
   const heatmap = useMemo(() => {
-    const ccds = new Map(topology.data?.cores.map((core) => [core.core_index, core.ccd_index]));
-    return buildHeatmap(grid, coreMetric, ccds, palette);
+    const groups = new Map(topology.data?.cores.map((core) => [core.core_index, formatCoreGroup(core)]));
+    return buildHeatmap(grid, coreMetric, groups, palette);
   }, [grid, coreMetric, topology.data, palette]);
   const { unit, digits, fromZero } = CORE_METRICS[coreMetric];
 

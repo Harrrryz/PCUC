@@ -123,6 +123,43 @@ describe("English interface", () => {
     expectEnglish(visibleText());
   });
 
+  it("shows core types and PL1 instead of CO values on Intel", async () => {
+    const cpu_name = "Intel(R) Core(TM) i7-14700K";
+    const types = ["performance", "efficient"] as const;
+    const cores = types.map((core_type, core_index) => ({
+      ...coreEntry,
+      core_index,
+      core_type,
+      ccd_index: null,
+      bios_offset: null,
+    }));
+    const limit = { kind: "pl1" as const, limit: 125, loaded_average: 124, loaded_max: 125, reached_percent: 90 };
+    const intel: CoreTuningReport = {
+      ...report,
+      profile: { note: "", core_offsets: {} },
+      cores,
+      cpu_limits: { loaded_sample_count: 600, limits: [limit], max_clock_mhz: null },
+    };
+    vi.stubGlobal("fetch", vi.fn());
+    responses["/status"] = { runtime: { cpu_name } };
+    sessionResponses["core-tuning"] = intel;
+    try {
+      openPage("/tuning");
+      expect(await screen.findByText("P-core")).toBeInTheDocument();
+      expect(screen.getByText("E-core")).toBeInTheDocument();
+      expect(screen.getByText(/Sustained power limit \(PL1\) 125 W/)).toBeInTheDocument();
+      expect(screen.queryByRole("columnheader", { name: "CO" })).not.toBeInTheDocument();
+      expect(screen.queryByText(/CO values/)).not.toBeInTheDocument();
+    } finally {
+      responses["/status"] = { runtime: { cpu_name: "Ryzen 9" } };
+      sessionResponses["core-tuning"] = report;
+    }
+    const range = { start_at_utc: at(0), end_at_utc: at(4) };
+    const text = buildAiReport({ cpuName: cpu_name, range, report: intel, change: null, rises: [] });
+    expect(text).toContain("| 1 | E-core | 600 |");
+    expect(text).not.toMatch(/Curve Optimizer|PPT/);
+  });
+
   it("writes reports, charts and AI steps in English", () => {
     const source = {
       cpuName: "",

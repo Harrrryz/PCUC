@@ -2,12 +2,43 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+/// Intel 混合架构里的两种核心，频率和用途都不同，不能互相比较。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum CoreType {
+    Performance,
+    Efficient,
+}
+
+impl CoreType {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Performance => "performance",
+            Self::Efficient => "efficient",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        [Self::Performance, Self::Efficient].into_iter().find(|core_type| core_type.id() == id)
+    }
+
+    /// CPUID 0x1A 的 EAX 高 8 位。
+    pub fn from_cpuid(eax: u32) -> Option<Self> {
+        match eax >> 24 {
+            0x40 => Some(Self::Performance),
+            0x20 => Some(Self::Efficient),
+            _ => None,
+        }
+    }
+}
+
 /// 逻辑处理器的 CPUID 拓扑信息。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LogicalProcessor {
     pub apic_id: u32,
     pub smt_shift: u32,
     pub l3_sharing_threads: Option<u32>,
+    pub core_type: Option<CoreType>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -17,6 +48,9 @@ pub struct CpuCore {
     pub ccd_index: Option<u32>,
     /// 硬件核心编号；CCD 有屏蔽核心时会跳号，可用于和 BIOS 编号对照。
     pub apic_core_id: u32,
+    /// 只有混合架构才有。
+    #[serde(default)]
+    pub core_type: Option<CoreType>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -33,27 +67,28 @@ pub fn build_topology(processors: &[LogicalProcessor]) -> CpuTopology {
 }
 
 fn build_cores(processors: &[LogicalProcessor]) -> Vec<CpuCore> {
-    let mut l3_domains = BTreeMap::<u32, Option<u32>>::new();
+    let mut l3_domains = BTreeMap::<u32, (Option<u32>, Option<CoreType>)>::new();
     for processor in processors {
         let l3_domain = processor
             .l3_sharing_threads
             .map(|threads| processor.apic_id / threads.max(1).next_power_of_two());
-        l3_domains.insert(processor.apic_id >> processor.smt_shift, l3_domain);
+        l3_domains.insert(processor.apic_id >> processor.smt_shift, (l3_domain, processor.core_type));
     }
 
-    let mut known_domains = l3_domains.values().flatten().copied().collect::<Vec<_>>();
+    let mut known_domains = l3_domains.values().filter_map(|(domain, _)| *domain).collect::<Vec<_>>();
     known_domains.sort_unstable();
     known_domains.dedup();
 
     l3_domains
         .into_iter()
         .enumerate()
-        .map(|(index, (apic_core_id, l3_domain))| CpuCore {
+        .map(|(index, (apic_core_id, (l3_domain, core_type)))| CpuCore {
             core_index: index as u32,
             ccd_index: l3_domain
                 .and_then(|domain| known_domains.iter().position(|known| *known == domain))
                 .map(|position| position as u32),
             apic_core_id,
+            core_type,
         })
         .collect()
 }
@@ -78,12 +113,17 @@ fn read_logical_processors() -> Vec<LogicalProcessor> {
     use windows::Win32::System::Threading::{GetCurrentThread, SetThreadAffinityMask};
 
     const TOPOLOGY_LEAF: u32 = 0xB;
+    const FEATURE_LEAF: u32 = 7;
+    const HYBRID_FEATURE: u32 = 1 << 15;
+    const CORE_TYPE_LEAF: u32 = 0x1A;
     const AMD_CACHE_LEAF: u32 = 0x8000_001D;
     const AMD_VENDOR_EBX: u32 = u32::from_le_bytes(*b"Auth");
 
     let vendor = unsafe { __cpuid(0) };
     let has_amd_cache_leaf =
         vendor.ebx == AMD_VENDOR_EBX && unsafe { __cpuid(0x8000_0000) }.eax >= AMD_CACHE_LEAF;
+    let is_hybrid = vendor.eax >= CORE_TYPE_LEAF
+        && unsafe { __cpuid_count(FEATURE_LEAF, 0) }.edx & HYBRID_FEATURE != 0;
     if vendor.eax < TOPOLOGY_LEAF {
         return vec![];
     }
@@ -103,6 +143,9 @@ fn read_logical_processors() -> Vec<LogicalProcessor> {
                     let l3 = unsafe { __cpuid_count(AMD_CACHE_LEAF, 3) };
                     ((l3.eax >> 14) & 0xFFF) + 1
                 }),
+                core_type: is_hybrid
+                    .then(|| unsafe { __cpuid_count(CORE_TYPE_LEAF, 0) }.eax)
+                    .and_then(CoreType::from_cpuid),
             })
         })
         .collect()

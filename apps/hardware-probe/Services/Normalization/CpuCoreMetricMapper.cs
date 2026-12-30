@@ -8,7 +8,7 @@ namespace PCUCHardwareProbe.Services;
 /// 把 LibreHardwareMonitor 的 AMD 逐核心传感器映射为从 0 开始编号的 <c>cpu.core.N.*</c> 指标，
 /// 编号与 Ryzen Master SDK 以及系统的物理核心顺序一致。
 /// </summary>
-public sealed partial class CpuCoreMetricMapper
+public sealed partial class CpuCoreMetricMapper : ICpuCoreMetricMapper
 {
     private const double RunningClockMhz = 3000;
     private const double MinimumRunningVoltage = 0.6;

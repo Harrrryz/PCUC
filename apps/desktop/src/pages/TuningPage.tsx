@@ -10,6 +10,7 @@ import {
   loadTuningProfile,
   loadWindow,
   saveTuningProfile,
+  useCpuName,
   useLiveStatus,
   useStability,
   type CoreTuningEntry,
@@ -17,8 +18,9 @@ import {
   type StabilityStatus,
   type TimeRange,
 } from "../api";
+import { showsOffsets } from "../analysis";
 import { LoadError, Message } from "../components";
-import { formatDateTime, formatNumber, formatShortDate } from "../format";
+import { formatCoreGroup, formatDateTime, formatNumber, formatShortDate } from "../format";
 import { Toolbar } from "../Shell";
 import { describeLastTest, describeResult, summarizeFailures } from "../stability";
 import {
@@ -74,6 +76,7 @@ export function TuningPage() {
   const [baseId, setBaseId] = useState("");
   const sessions = useQuery({ queryKey: ["sessions"], queryFn: listSessions });
   const live = useLiveStatus();
+  const cpuName = useCpuName();
   const analysis = useAnalysis(sessionId);
   const base = useAnalysis(baseId);
   // 测试结果对应当前的偏移，只在看实时数据时显示。
@@ -164,6 +167,7 @@ export function TuningPage() {
             key={sessionId}
             sessionId={sessionId}
             report={report}
+            hasOffsets={showsOffsets(cpuName, report.cores)}
             tests={tests}
             startTest={live.data?.is_running ? () => setIsChoosingTest(true) : undefined}
           />
@@ -230,6 +234,7 @@ function Conclusion({ report, tests }: { report: CoreTuningReport; tests?: Stabi
 }
 
 function Cores({
+  hasOffsets,
   sessionId,
   report,
   tests,
@@ -238,6 +243,7 @@ function Cores({
   sessionId: string;
   report: CoreTuningReport;
   tests?: StabilityStatus;
+  hasOffsets: boolean;
   /** 只看不录时不能测试。 */
   startTest?: () => void;
 }) {
@@ -246,8 +252,7 @@ function Cores({
     <>
       <div className="panel-head">
         <span className="muted">
-          {describeOffsetSource(report)}
-          {report.profile.note && ` · ${report.profile.note}`}
+          {[hasOffsets && describeOffsetSource(report), report.profile.note].filter(Boolean).join(" · ")}
         </span>
         {!isEditing && (
           <button type="button" className="text" onClick={() => setIsEditing(true)}>
@@ -261,22 +266,24 @@ function Cores({
         )}
       </div>
       {isEditing ? (
-        <OffsetEditor sessionId={sessionId} report={report} close={() => setIsEditing(false)} />
+        <OffsetEditor sessionId={sessionId} report={report} hasOffsets={hasOffsets} close={() => setIsEditing(false)} />
       ) : (
         <>
           <table>
             <thead>
               <tr>
                 <th>{tr("Core", "核心")}</th>
-                <th
-                  className="number"
-                  title={tr(
-                    "Curve Optimizer in the BIOS. Cores are numbered from 0 here; BIOS numbering may differ, so check before changing anything.",
-                    "BIOS 里的 Curve Optimizer。核心从 0 开始编号，BIOS 里的编号可能不同，改之前先核对",
-                  )}
-                >
-                  {tr("CO", "CO 降压")}
-                </th>
+                {hasOffsets && (
+                  <th
+                    className="number"
+                    title={tr(
+                      "Curve Optimizer in the BIOS. Cores are numbered from 0 here; BIOS numbering may differ, so check before changing anything.",
+                      "BIOS 里的 Curve Optimizer。核心从 0 开始编号，BIOS 里的编号可能不同，改之前先核对",
+                    )}
+                  >
+                    {tr("CO", "CO 降压")}
+                  </th>
+                )}
                 <th className="number">{tr("All-core clock", "全核满载频率")}</th>
                 <th>{tr("Result", "结果")}</th>
                 {tests && <th>{tr("Single-core test", "单核测试")}</th>}
@@ -292,9 +299,9 @@ function Cores({
                   <tr key={core.core_index}>
                     <td>
                       {tr("Core", "核心")} {core.core_index}
-                      {core.ccd_index !== null && <small className="muted"> CCD{core.ccd_index}</small>}
+                      {formatCoreGroup(core) && <small className="muted"> {formatCoreGroup(core)}</small>}
                     </td>
-                    <td className="number">{core.bios_offset ?? "–"}</td>
+                    {hasOffsets && <td className="number">{core.bios_offset ?? "–"}</td>}
                     <td className="number">
                       {core.shared_load_clock_mhz === null ? "–" : `${formatNumber(core.shared_load_clock_mhz)} MHz`}
                     </td>
@@ -373,10 +380,12 @@ function Details({ report }: { report: CoreTuningReport }) {
 function OffsetEditor({
   sessionId,
   report,
+  hasOffsets,
   close,
 }: {
   sessionId: string;
   report: CoreTuningReport;
+  hasOffsets: boolean;
   close: () => void;
 }) {
   const [note, setNote] = useState(report.profile.note);
@@ -415,19 +424,21 @@ function OffsetEditor({
         save.mutate();
       }}
     >
-      <div className="offset-grid">
-        {report.cores.map((core) => (
-          <label key={core.core_index}>
-            {tr("Core", "核心")} {core.core_index}
-            <input
-              inputMode="numeric"
-              aria-label={`${tr("Core", "核心")} ${core.core_index} ${tr("CO", "CO 降压")}`}
-              value={offsets[core.core_index] ?? ""}
-              onChange={(event) => setOffsets({ ...offsets, [core.core_index]: event.target.value })}
-            />
-          </label>
-        ))}
-      </div>
+      {hasOffsets && (
+        <div className="offset-grid">
+          {report.cores.map((core) => (
+            <label key={core.core_index}>
+              {tr("Core", "核心")} {core.core_index}
+              <input
+                inputMode="numeric"
+                aria-label={`${tr("Core", "核心")} ${core.core_index} ${tr("CO", "CO 降压")}`}
+                value={offsets[core.core_index] ?? ""}
+                onChange={(event) => setOffsets({ ...offsets, [core.core_index]: event.target.value })}
+              />
+            </label>
+          ))}
+        </div>
+      )}
       <input
         aria-label={tr("BIOS notes", "BIOS 设置备注")}
         placeholder={tr("BIOS notes, for example PBO +200", "BIOS 设置备注，例如 PBO +200")}

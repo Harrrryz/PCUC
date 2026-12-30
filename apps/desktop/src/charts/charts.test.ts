@@ -203,7 +203,7 @@ describe("chart options", () => {
 
   it("separates CCDs with an empty row", () => {
     const grid = buildCoreGrid(reviewWindow, "effective_clock", bounds.startMs, bounds.endMs);
-    const { option } = buildHeatmap(grid, "effective_clock", new Map([[0, 0], [2, 0], [10, 1]]), PALETTES.dark);
+    const { option } = buildHeatmap(grid, "effective_clock", new Map([[0, "CCD0"], [2, "CCD0"], [10, "CCD1"]]), PALETTES.dark);
 
     expect((option.yAxis as { data: string[] }).data).toEqual(["C0", "C2", "", "C10"]);
   });

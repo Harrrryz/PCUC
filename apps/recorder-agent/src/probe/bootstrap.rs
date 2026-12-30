@@ -77,6 +77,11 @@ pub fn is_amd_cpu(cpu_brand: &str) -> bool {
     cpu_brand.contains("AMD") || cpu_brand.contains("AuthenticAMD")
 }
 
+/// 系统环境变量里 Intel 写作 `Intel64 Family 6 …, GenuineIntel`。
+pub fn is_intel_cpu(cpu_brand: &str) -> bool {
+    cpu_brand.contains("Intel")
+}
+
 #[derive(Default)]
 pub struct SystemAmdSdkBootstrapRunner;
 

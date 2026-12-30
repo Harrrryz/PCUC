@@ -1,9 +1,8 @@
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use recorder_agent::events::{
     process_identity::ResolvedProcessAppIdentity,
-    process_watcher::{add_startup_cpu, process_cpu_time, select_app_samples, AppSample, ProcessSnapshot},
+    process_watcher::{select_app_samples, AppSample, ProcessSnapshot},
 };
 
 fn sample_snapshot() -> BTreeMap<u32, ProcessSnapshot> {
@@ -106,31 +105,4 @@ fn adds_helper_processes_to_their_app_total() {
     });
 
     assert_eq!(selected.iter().map(|sample| sample.pid).collect::<Vec<_>>(), [2, 1]);
-}
-
-#[test]
-fn counts_the_cpu_time_a_process_used_while_starting() {
-    let known = process("known.exe", false, 5.0, 0);
-    let started = |start_time| ProcessSnapshot { start_time, ..process("new.exe", false, 0.0, 0) };
-    let previous = BTreeMap::from([(1, known.clone()), (2, known.clone())]);
-    // 2 号被新程序重复使用；4 号早就启动了，只是之前没扫描到。
-    let mut current = BTreeMap::from([(1, known), (2, started(100)), (3, started(101)), (4, started(50))]);
-    let cpu_time = |pid| (pid != 3).then_some(Duration::from_millis(3_000));
-
-    add_startup_cpu(&mut current, &previous, 100, Duration::from_secs(2), cpu_time);
-    let percents = current.values().map(|process| process.cpu_percent).collect::<Vec<_>>();
-    assert_eq!(percents, [5.0, 150.0, 0.0, 0.0]);
-
-    let mut first_scan = BTreeMap::from([(2, started(100))]);
-    add_startup_cpu(&mut first_scan, &BTreeMap::new(), 100, Duration::from_secs(2), cpu_time);
-    assert_eq!(first_scan[&2].cpu_percent, 0.0);
-}
-
-#[cfg(windows)]
-#[test]
-fn reads_the_cpu_time_of_a_process() {
-    let start = std::time::Instant::now();
-    while start.elapsed() < Duration::from_millis(100) {}
-    let used = process_cpu_time(std::process::id()).unwrap();
-    assert!(used > Duration::from_millis(30) && used < Duration::from_secs(60), "{used:?}");
 }

@@ -214,8 +214,8 @@ fn copy_live_range(
         copy,
     )?;
     conn.execute(
-        "INSERT INTO session_cpu_cores(session_id, core_index, ccd_index, apic_core_id)
-         SELECT ?2, core_index, ccd_index, apic_core_id FROM session_cpu_cores WHERE session_id = ?1",
+        "INSERT INTO session_cpu_cores(session_id, core_index, ccd_index, apic_core_id, core_type)
+         SELECT ?2, core_index, ccd_index, apic_core_id, core_type FROM session_cpu_cores WHERE session_id = ?1",
         [LIVE_SESSION_ID, session_id.as_str()],
     )?;
     conn.execute(

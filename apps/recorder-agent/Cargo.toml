@@ -70,6 +70,10 @@ name = "events_process_exits"
 path = "tests/events/process_exits.rs"
 
 [[test]]
+name = "events_process_scan"
+path = "tests/events/process_scan.rs"
+
+[[test]]
 name = "events_process_resources"
 path = "tests/events/process_resources.rs"
 

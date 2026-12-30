@@ -9,6 +9,7 @@ fn cores() -> Vec<CpuCore> {
             core_index: index,
             ccd_index: Some(index / 6),
             apic_core_id: index + index / 6 * 2,
+            core_type: None,
         })
         .collect()
 }

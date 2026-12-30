@@ -58,7 +58,7 @@ describe("tuning results", () => {
       rises: [...reviewWindow.anomaly_spans, { ...reviewWindow.anomaly_spans[0], device: "gpu", start_value: 30 }],
     });
     expect(text).toContain("CPU：Ryzen");
-    expect(text).toContain("| 0 | 0 | -25 | 600 |");
+    expect(text).toContain("| 0 | CCD0 | -25 | 600 |");
     expect(text).toContain("51 → 62 °C：chrome 多用 1.2 个核心");
     expect(text).not.toContain("30 → 62 °C");
     expect(text).toContain("功耗上限（PPT）：162 W；全核满载平均 161.0，最高 162.0，90% 的时间碰到");

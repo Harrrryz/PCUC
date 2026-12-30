@@ -39,7 +39,7 @@ See the [guide](doc/guide.md) for how to use PCUC, how it works and troubleshoot
 
 ## Supported hardware
 
-PCUC is developed for AMD Ryzen desktop CPUs and NVIDIA graphics cards, and tested on a Ryzen 9 9900X with an RTX 5070 Ti. Intel CPUs, laptops and other graphics cards are not fully supported yet; only basic data is available.
+PCUC is developed for AMD Ryzen desktop CPUs and NVIDIA graphics cards, and tested on a Ryzen 9 9900X with an RTX 5070 Ti. Intel CPU support is experimental and has not been tested on real hardware. Laptops and other graphics cards are not fully supported yet; some data may be missing.
 
 ## Privacy
 

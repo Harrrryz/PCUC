@@ -52,7 +52,7 @@ public class MetricSampleComposerTests
         // 两个线程平均是 2450，只有一个线程忙，所以这个核心其实跑在 4900。
         var derived = new MetricSampleComposer([]).Compose(readings);
         Assert.Equal(100, Assert.Single(derived, sample => sample.Key.EndsWith("c0_residency")).Value);
-        Assert.Equal(4900, Assert.Single(derived, sample => sample.Key.EndsWith("effective_clock")).Value);
+        Assert.Equal(4900, Assert.Single(derived, sample => sample.Key == "cpu.core.0.effective_clock").Value);
 
         var official = new StubPowerMetricProvider(new MetricSample("cpu.core.0.c0_residency", 79, "Percent"));
         var samples = new MetricSampleComposer([official]).Compose(readings);

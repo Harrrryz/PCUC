@@ -1,5 +1,6 @@
 import type { CoreTuningEntry, CoreTuningReport, LimitUsage, TemperatureRise, TimeRange } from "./api";
-import { formatApp, formatDateTime, formatNumber } from "./format";
+import { showsOffsets } from "./analysis";
+import { formatApp, formatCoreGroup, formatDateTime, formatNumber } from "./format";
 import { CLAUSE_SEPARATOR, LIST_SEPARATOR, plural, tr } from "./language";
 
 /** 探针每秒采样一次；满载不到一分钟不算测过。 */
@@ -85,6 +86,8 @@ export const LIMITS: Record<LimitUsage["kind"], { name: string; unit: string }> 
   ppt: { name: tr("Power limit (PPT)", "功耗上限（PPT）"), unit: "W" },
   tdc: { name: tr("Sustained current limit (TDC)", "持续电流上限（TDC）"), unit: "A" },
   edc: { name: tr("Peak current limit (EDC)", "瞬时电流上限（EDC）"), unit: "A" },
+  pl1: { name: tr("Sustained power limit (PL1)", "持续功耗上限（PL1）"), unit: "W" },
+  pl2: { name: tr("Short-term power limit (PL2)", "短时功耗上限（PL2）"), unit: "W" },
   temperature: { name: tr("Temperature limit", "温度上限"), unit: "°C" },
 };
 const MIN_LIMIT_SAMPLES = 20;
@@ -203,21 +206,25 @@ export function buildAiReport({
   change: string | null;
   rises: TemperatureRise[];
 }): string {
-  const rows = report.cores.map((core) =>
-    [
-      core.core_index,
-      core.ccd_index ?? "–",
-      core.bios_offset ?? tr("Unknown", "未知"),
-      core.loaded_sample_count,
-      formatNumber(core.shared_load_clock_mhz),
-      formatNumber(core.max_effective_clock_mhz),
-      formatNumber(core.max_temperature_c, 1),
-      formatNumber(core.loaded_power_watts, 1),
-      formatNumber(core.loaded_board_vcore_volts, 3),
-      core.hardware_error_count,
-      describeCore(core).label,
-    ].join(" | "),
-  );
+  const hasOffsets = showsOffsets(cpuName, report.cores);
+  const columns: Array<[string, (core: CoreTuningEntry) => string | number]> = [
+    [tr("Core", "核心"), (core) => core.core_index],
+    [tr("Group", "分组"), (core) => formatCoreGroup(core) || "–"],
+    ...(hasOffsets
+      ? ([[tr("CO", "CO 降压"), (core) => core.bios_offset ?? tr("Unknown", "未知")]] as Array<
+          [string, (core: CoreTuningEntry) => string | number]
+        >)
+      : []),
+    [tr("Full-load samples", "满载采样数"), (core) => core.loaded_sample_count],
+    [tr("Clock with its group loaded MHz", "同组一起满载频率 MHz"), (core) => formatNumber(core.shared_load_clock_mhz)],
+    [tr("Max clock MHz", "最高频率 MHz"), (core) => formatNumber(core.max_effective_clock_mhz)],
+    [tr("Max temperature °C", "最高温度 °C"), (core) => formatNumber(core.max_temperature_c, 1)],
+    [tr("Full-load power W", "满载功耗 W"), (core) => formatNumber(core.loaded_power_watts, 1)],
+    [tr("Full-load Vcore V", "满载 Vcore V"), (core) => formatNumber(core.loaded_board_vcore_volts, 3)],
+    [tr("Hardware errors", "硬件错误"), (core) => core.hardware_error_count],
+    [tr("App's verdict", "程序判断"), (core) => describeCore(core).label],
+  ];
+  const row = (values: Array<string | number>) => `| ${values.join(" | ")} |`;
   const biggestRises = rises
     .filter((rise) => rise.device === "cpu")
     .sort((a, b) => b.peak_value - b.start_value - (a.peak_value - a.start_value))
@@ -230,24 +237,26 @@ export function buildAiReport({
     });
 
   return [
-    tr(
-      "Using the data below, help me tune my CPU's per-core undervolt (Curve Optimizer) and PBO power limits.",
-      "请根据下面的数据，帮我调整 CPU 的逐核心降压（Curve Optimizer）和 PBO 功耗限制。",
-    ),
+    hasOffsets
+      ? tr(
+          "Using the data below, help me tune my CPU's per-core undervolt (Curve Optimizer) and PBO power limits.",
+          "请根据下面的数据，帮我调整 CPU 的逐核心降压（Curve Optimizer）和 PBO 功耗限制。",
+        )
+      : tr(
+          "Using the data below, help me tune my CPU's power limits (PL1, PL2) and voltage.",
+          "请根据下面的数据，帮我调整 CPU 的功耗上限（PL1、PL2）和电压。",
+        ),
     "",
     `- CPU${tr(": ", "：")}${cpuName || tr("Unknown", "未知")}`,
     `- ${tr("Data from: ", "数据时间：")}${formatDateTime(Date.parse(range.start_at_utc))} ${tr("to", "到")} ${formatDateTime(Date.parse(range.end_at_utc))}`,
-    `- ${tr("CO values: ", "CO 值来源：")}${describeOffsetSource(report)}`,
+    ...(hasOffsets ? [`- ${tr("CO values: ", "CO 值来源：")}${describeOffsetSource(report)}`] : []),
     ...(report.profile.note ? [`- ${tr("BIOS notes: ", "BIOS 备注：")}${report.profile.note}`] : []),
     `- ${tr("Hardware errors not tied to a core: ", "对不上具体核心的硬件错误：")}${report.unassigned_hardware_error_count}${tr("", " 条")}`,
     ...(change ? [`- ${tr("Compared with the earlier recording: ", "和之前的录制相比：")}${change}`] : []),
     "",
-    tr(
-      "| Core | CCD | CO | Full-load samples | Clock with its group loaded MHz | Max clock MHz | Max temperature °C | Full-load power W | Full-load Vcore V | Hardware errors | App's verdict |",
-      "| 核心 | CCD | CO 降压 | 满载采样数 | 同组一起满载频率 MHz | 最高频率 MHz | 最高温度 °C | 满载功耗 W | 满载 Vcore V | 硬件错误 | 程序判断 |",
-    ),
-    "|---|---|---|---|---|---|---|---|---|---|---|",
-    ...rows.map((row) => `| ${row} |`),
+    row(columns.map(([name]) => name)),
+    row(columns.map(() => "---")),
+    ...report.cores.map((core) => row(columns.map(([, read]) => read(core)))),
     "",
     tr("Power, current and temperature limits:", "功耗、电流和温度上限："),
     ...listLimits(report),
@@ -273,9 +282,22 @@ export function buildAiReport({
       "- 没有硬件错误不代表稳定，数据里可能没有覆盖单核和待机的情况。",
     ),
     "",
-    tr(
-      "Please tell me which cores to back off, which can go lower, the next value to try for each core, whether to change PPT, TDC or EDC, and which test to run next. If there isn't enough data, say so.",
-      "请告诉我：哪些核心该往回调，哪些可以继续降，每个核心建议的下一个值，PPT、TDC、EDC 要不要改，以及下一步该跑什么测试。数据不够就直接说。",
-    ),
+    ...(hasOffsets
+      ? []
+      : [
+          tr(
+            "- On this CPU, effective clocks are estimated from the clock and the usage.",
+            "- 这颗 CPU 的有效频率是用当前频率和占用估算的。",
+          ),
+        ]),
+    hasOffsets
+      ? tr(
+          "Please tell me which cores to back off, which can go lower, the next value to try for each core, whether to change PPT, TDC or EDC, and which test to run next. If there isn't enough data, say so.",
+          "请告诉我：哪些核心该往回调，哪些可以继续降，每个核心建议的下一个值，PPT、TDC、EDC 要不要改，以及下一步该跑什么测试。数据不够就直接说。",
+        )
+      : tr(
+          "Please tell me whether to change PL1, PL2 or the voltage, by how much, and which test to run next. If there isn't enough data, say so.",
+          "请告诉我：PL1、PL2 和电压要不要改、改多少，以及下一步该跑什么测试。数据不够就直接说。",
+        ),
   ].join("\n");
 }

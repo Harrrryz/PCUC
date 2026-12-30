@@ -5,7 +5,11 @@ namespace PCUCHardwareProbe.Services;
 
 public sealed class HardwareReader : IDisposable
 {
+    /// <summary>内存条的温度变化很慢，读取又要经过低速总线，每隔这么多次才读一次。</summary>
+    private const int MemoryModuleReadEvery = 10;
+
     private readonly MetricSampleComposer _composer = new();
+    private int _readCount;
     private readonly Computer _computer = new()
     {
         IsCpuEnabled = true,
@@ -17,15 +21,20 @@ public sealed class HardwareReader : IDisposable
     public HardwareReader()
     {
         _computer.Open();
+        foreach (var hardware in _computer.Hardware)
+        {
+            NvidiaSensorTrimmer.Trim(hardware);
+        }
     }
 
     public ProbeEnvelope ReadOnce()
     {
         var readings = new List<SensorReading>();
+        var readsMemoryModules = _readCount++ % MemoryModuleReadEvery == 0;
 
         foreach (var hardware in _computer.Hardware)
         {
-            CollectHardwareReadings(hardware, readings);
+            CollectHardwareReadings(hardware, readings, readsMemoryModules);
         }
 
         return new ProbeEnvelope(
@@ -41,9 +50,12 @@ public sealed class HardwareReader : IDisposable
         _computer.Close();
     }
 
-    private static void CollectHardwareReadings(IHardware hardware, ICollection<SensorReading> readings)
+    private static void CollectHardwareReadings(IHardware hardware, ICollection<SensorReading> readings, bool readsMemoryModules)
     {
-        hardware.Update();
+        if (readsMemoryModules || !IsMemoryModule(hardware))
+        {
+            hardware.Update();
+        }
 
         foreach (var sensor in hardware.Sensors)
         {
@@ -57,13 +69,20 @@ public sealed class HardwareReader : IDisposable
                 hardware.Name,
                 sensor.SensorType.ToString(),
                 sensor.Name,
-                sensor.Value.Value));
+                sensor.Value.Value,
+                sensor.Index));
         }
 
         foreach (var child in hardware.SubHardware)
         {
-            CollectHardwareReadings(child, readings);
+            CollectHardwareReadings(child, readings, readsMemoryModules);
         }
+    }
+
+    private static bool IsMemoryModule(IHardware hardware)
+    {
+        return hardware.HardwareType == HardwareType.Memory &&
+            hardware.Sensors.Any(sensor => sensor.SensorType == SensorType.Temperature);
     }
 
     public static bool TryCreateSample(string sensorName, string sensorType, double rawValue, out MetricSample? sample)

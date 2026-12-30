@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use crate::hardware::topology::CoreType;
 use crate::session::{
     metric_series::{load_metric_series, MetricFilter, MetricSeriesSet},
     models::{ForegroundActivity, PersistedProcessSample, ReviewTimeRange},
@@ -38,6 +39,7 @@ const MAX_OTHER_INCREASES: usize = 3;
 pub struct CoreActivity {
     pub core_index: u32,
     pub ccd_index: Option<u32>,
+    pub core_type: Option<CoreType>,
     pub bios_offset: Option<i32>,
     pub hardware_error_count: usize,
     pub busy_seconds: f64,
@@ -151,15 +153,18 @@ pub fn load_recording_analysis(
             at_ms >= timestamp_ms(&bounds.start_at_utc) && at_ms <= timestamp_ms(&bounds.end_at_utc)
         })
         .collect::<Vec<_>>();
-    let ccds = load_cpu_cores(conn, session_id)?
+    let topology = load_cpu_cores(conn, session_id)?
         .into_iter()
-        .map(|core| (core.core_index, core.ccd_index))
+        .map(|core| (core.core_index, core))
         .collect::<BTreeMap<_, _>>();
     let offsets = load_tuning_profile(conn, session_id)?.core_offsets;
     let band_edges_mhz = samples.band_edges();
     let mut cores = samples.summarize_cores(&band_edges_mhz);
     for core in &mut cores {
-        core.ccd_index = ccds.get(&core.core_index).copied().flatten();
+        if let Some(known) = topology.get(&core.core_index) {
+            core.ccd_index = known.ccd_index;
+            core.core_type = known.core_type;
+        }
         core.bios_offset = offsets.get(&core.core_index).copied();
         core.hardware_error_count =
             errors.iter().filter(|error| error.core_index == Some(core.core_index)).count();
@@ -271,6 +276,7 @@ impl Samples {
                 let mut activity = CoreActivity {
                     core_index: *core_index,
                     ccd_index: None,
+                    core_type: None,
                     bios_offset: None,
                     hardware_error_count: 0,
                     busy_seconds: 0.0,

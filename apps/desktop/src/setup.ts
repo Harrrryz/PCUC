@@ -12,6 +12,7 @@ export const SETUP_METRICS = [
   "raw.clock.*",
   "gpu.core.temp",
   "cpu.ppt.limit",
+  "cpu.pl1.limit",
 ].join(",");
 
 export type Fix = "driver" | "sdk";
@@ -79,6 +80,12 @@ export function describeSetup(status: SetupStatus, window: ReviewWindow): SetupI
       value: read(["cpu.ppt.limit"], "W"),
       missing: tr("Optional, needs AMD's official component", "可选，要装 AMD 官方组件"),
       fix: "sdk",
+    });
+  } else if (/intel/i.test(status.cpu_name)) {
+    items.push({
+      name: tr("Power limits", "功耗上限"),
+      value: read(["cpu.pl1.limit"], "W"),
+      missing: tr("Not available", "没有读到"),
     });
   }
   return items;

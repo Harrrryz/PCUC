@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    hardware::{topology::CpuCore, whea::HardwareError},
+    hardware::{topology::{CoreType, CpuCore}, whea::HardwareError},
     session::models::PersistedTelemetrySample,
 };
 
@@ -11,10 +11,12 @@ use crate::{
 pub const BOARD_VCORE_KEY: &str = "raw.voltage.vcore";
 pub const CLOCK_LIMIT_KEY: &str = "cpu.clock.limit";
 /// 各项上限：名称、当前值、上限。
-pub const LIMIT_KEYS: [(LimitKind, &str, &str); 4] = [
+pub const LIMIT_KEYS: [(LimitKind, &str, &str); 6] = [
     (LimitKind::Ppt, "cpu.ppt.power", "cpu.ppt.limit"),
     (LimitKind::Tdc, "cpu.tdc.current", "cpu.tdc.limit"),
     (LimitKind::Edc, "cpu.edc.current", "cpu.edc.limit"),
+    (LimitKind::Pl1, "cpu.package.power", "cpu.pl1.limit"),
+    (LimitKind::Pl2, "cpu.package.power", "cpu.pl2.limit"),
     (LimitKind::Temperature, "cpu.package.temp", "cpu.temp.limit"),
 ];
 /// CPU 会在上限附近小幅波动，接近到这个比例就算碰到。
@@ -74,6 +76,7 @@ impl TuningProfile {
 pub struct CoreTuningEntry {
     pub core_index: u32,
     pub ccd_index: Option<u32>,
+    pub core_type: Option<CoreType>,
     pub apic_core_id: Option<u32>,
     pub bios_offset: Option<i32>,
     pub sample_count: usize,
@@ -88,9 +91,9 @@ pub struct CoreTuningEntry {
     pub max_effective_clock_mhz: Option<f64>,
     pub max_temperature_c: Option<f64>,
     pub hardware_error_count: usize,
-    /// 同一 CCD 的核心同时满载时的有效频率。单核负载时频率更高，混在一起无法互相比较。
+    /// 同一组（同一 CCD，或同一种核心）同时满载时的有效频率。单核负载时频率更高，混在一起无法互相比较。
     pub shared_load_clock_mhz: Option<f64>,
-    /// 同时满载时频率明显低于同一 CCD 的中位数；样本不足时为空。
+    /// 同时满载时频率明显低于同一组的中位数；样本不足时为空。
     pub clock_below_peers: Option<bool>,
 }
 
@@ -100,6 +103,10 @@ pub enum LimitKind {
     Ppt,
     Tdc,
     Edc,
+    /// Intel 的持续功耗上限。
+    Pl1,
+    /// Intel 的短时功耗上限。
+    Pl2,
     Temperature,
 }
 
@@ -196,6 +203,7 @@ pub fn build_core_tuning_report(
             let entry = CoreTuningEntry {
                 core_index: core.core_index,
                 ccd_index: core.ccd_index,
+                core_type: core.core_type,
                 apic_core_id: Some(core.apic_core_id),
                 ..CoreTuningEntry::default()
             };
@@ -380,9 +388,9 @@ fn compare_shared_load_clocks(
     cores: &mut [CoreTuningEntry],
     samples: &BTreeMap<u32, BTreeMap<&str, CoreSample>>,
 ) {
-    let mut groups = BTreeMap::<Option<u32>, Vec<&mut CoreTuningEntry>>::new();
+    let mut groups = BTreeMap::<(Option<u32>, Option<CoreType>), Vec<&mut CoreTuningEntry>>::new();
     for core in cores.iter_mut().filter(|core| samples.contains_key(&core.core_index)) {
-        groups.entry(core.ccd_index).or_default().push(core);
+        groups.entry((core.ccd_index, core.core_type)).or_default().push(core);
     }
 
     for group in groups.values_mut().filter(|group| group.len() >= MIN_PEER_CORES) {

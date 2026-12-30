@@ -1,11 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::time::Duration;
-
-use sysinfo::{ProcessRefreshKind, System, UpdateKind};
 
 use crate::events::gpu_usage::{busiest_engine, GpuUsage};
 use crate::events::process_identity::{resolve_process_app_identity, ResolvedProcessAppIdentity};
-use crate::events::window_watcher::visible_window_pids;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProcessSnapshot {
@@ -67,82 +63,6 @@ impl AppIdentityCache {
 fn is_windows_component_label(label: &str) -> bool {
     let label = label.to_ascii_lowercase();
     label.contains("windows") && label.contains("operating system")
-}
-pub fn take_process_snapshot(system: &mut System) -> BTreeMap<u32, ProcessSnapshot> {
-    // 只读需要的内容；磁盘读写等信息要逐个进程查询，很慢。
-    system.refresh_processes_specifics(
-        ProcessRefreshKind::new().with_cpu().with_memory().with_exe(UpdateKind::OnlyIfNotSet),
-    );
-    let mut snapshot = system
-        .processes()
-        .iter()
-        .map(|(pid, process)| {
-            (
-                pid.as_u32(),
-                ProcessSnapshot {
-                    process_name: process.name().to_string(),
-                    start_time: process.start_time(),
-                    exe_path: process
-                        .exe()
-                        .map(|path| path.to_string_lossy().to_string())
-                        .filter(|path| !path.is_empty()),
-                    parent_pid: process.parent().map(|pid| pid.as_u32()),
-                    has_window: None,
-                    cpu_percent: process.cpu_usage() as f64,
-                    rss_bytes: process.memory(),
-                },
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
-    apply_visible_window_hints(&mut snapshot, visible_window_pids().as_ref());
-    snapshot
-}
-
-/// sysinfo 第一次见到进程时占用接近 0，启动时最忙的那一段会漏掉，这里用进程的累计 CPU 时间补上。
-pub fn add_startup_cpu(
-    current: &mut BTreeMap<u32, ProcessSnapshot>,
-    previous: &BTreeMap<u32, ProcessSnapshot>,
-    previous_poll_seconds: u64,
-    elapsed: Duration,
-    cpu_time_of: impl Fn(u32) -> Option<Duration>,
-) {
-    // 第一次扫描时所有进程都是新的，但它们早就启动了。
-    if previous.is_empty() || elapsed.is_zero() {
-        return;
-    }
-    for (pid, process) in current.iter_mut() {
-        let is_known = previous.get(pid).is_some_and(|known| known.start_time == process.start_time);
-        // 启动时间只精确到秒。
-        if is_known || process.start_time < previous_poll_seconds {
-            continue;
-        }
-        if let Some(cpu_time) = cpu_time_of(*pid) {
-            process.cpu_percent = cpu_time.as_secs_f64() / elapsed.as_secs_f64() * 100.0;
-        }
-    }
-}
-
-/// 进程启动以来用掉的 CPU 时间。
-#[cfg(windows)]
-pub fn process_cpu_time(pid: u32) -> Option<Duration> {
-    use windows::Win32::Foundation::{CloseHandle, FILETIME};
-    use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-
-    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
-    unsafe {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let result = GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user);
-        let _ = CloseHandle(handle);
-        result.ok()?;
-    }
-    // FILETIME 的单位是 100 纳秒。
-    let ticks = |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
-    Some(Duration::from_nanos((ticks(kernel) + ticks(user)) * 100))
-}
-
-#[cfg(not(windows))]
-pub fn process_cpu_time(_pid: u32) -> Option<Duration> {
-    None
 }
 
 /// 先按软件合计全部进程，再选出 CPU、内存、显卡占用最高的软件，以及所有打开了窗口的软件。
@@ -258,16 +178,4 @@ fn top_apps(
     let mut ordered = totals.iter().collect::<Vec<_>>();
     ordered.sort_by(|left, right| compare(left.1, right.1));
     ordered.into_iter().take(count).map(|(key, _)| key.clone()).collect()
-}
-fn apply_visible_window_hints(
-    snapshot: &mut BTreeMap<u32, ProcessSnapshot>,
-    visible_window_pids: Option<&BTreeSet<u32>>,
-) {
-    let Some(visible_window_pids) = visible_window_pids else {
-        return;
-    };
-
-    for (pid, process) in snapshot.iter_mut() {
-        process.has_window = Some(visible_window_pids.contains(pid));
-    }
 }

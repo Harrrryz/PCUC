@@ -39,7 +39,7 @@ cd PCUC
 
 ## 支持的硬件
 
-PCUC 针对 AMD Ryzen 桌面 CPU 和 NVIDIA 显卡开发，在 Ryzen 9 9900X + RTX 5070 Ti 上测试过。Intel CPU、笔记本和其他显卡还没有完整支持，只有基本数据。
+PCUC 针对 AMD Ryzen 桌面 CPU 和 NVIDIA 显卡开发，在 Ryzen 9 9900X + RTX 5070 Ti 上测试过。Intel CPU 的支持是实验性的，还没有在真机上测试过。笔记本和其他显卡还没有完整支持，部分数据可能没有。
 
 ## 隐私
 
