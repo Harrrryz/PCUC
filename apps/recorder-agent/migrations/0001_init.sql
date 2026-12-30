@@ -83,6 +83,12 @@ CREATE TABLE IF NOT EXISTS ai_settings (
   api_key BLOB
 );
 
+-- 任务栏上显示哪些数字，JSON 数组；没有这一行时用默认值。
+CREATE TABLE IF NOT EXISTS taskbar_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  items TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS test_tools (
   tool TEXT PRIMARY KEY,
   path TEXT NOT NULL

@@ -54,10 +54,14 @@ function Register-Recorder {
 
     # conhost --headless 让控制台程序在后台运行，不显示窗口。
     $arguments = "--headless `"$PSScriptRoot\recorder-agent.exe`" --db-path `"$dataDir\pcuc.sqlite`""
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $userId
+    # 更新时保留用户在设置里关掉的开机自动运行。
+    $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    if ($existing -and $existing.Triggers -and -not $existing.Triggers[0].Enabled) { $trigger.Enabled = $false }
     $task = @{
         TaskName  = $taskName
         Action    = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument $arguments -WorkingDirectory $PSScriptRoot
-        Trigger   = New-ScheduledTaskTrigger -AtLogOn -User $userId
+        Trigger   = $trigger
         Principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Highest
         Settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
             -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) `

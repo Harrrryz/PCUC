@@ -48,6 +48,8 @@ const responses: Record<string, unknown> = {
   "/live": liveStatus,
   "/status": { runtime: { cpu_name: "Ryzen 9" } },
   "/sessions": [session],
+  "/autostart": { enabled: true },
+  "/taskbar": { items: ["cpu_temperature"] },
   "/ai/settings": { base_url: "https://api.deepseek.com", model: "m", about: "", has_key: true },
   "/stability": stability,
   "/stability/tools": { cinebench: null, corecycler: null },

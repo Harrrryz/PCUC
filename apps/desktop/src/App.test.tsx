@@ -43,6 +43,8 @@ function stubRecorder(overrides: Record<string, unknown> = {}) {
       unassigned_hardware_error_count: 0,
     },
     "/ai/settings": { base_url: "https://api.deepseek.com", model: "deepseek-v4-pro", about: "", has_key: true },
+    "/autostart": { enabled: true },
+    "/taskbar": { items: ["cpu_temperature"] },
     "/stability": stability,
     "/stability/tools": { cinebench: "C:/R23/Cinebench.exe", corecycler: "C:/cc/script-corecycler.ps1" },
     "/sessions": [session],
@@ -116,7 +118,9 @@ describe("App", () => {
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
     await waitFor(() =>
-      expect(fetchMock.mock.calls.some(([url, init]) => init?.method === "DELETE" && url.endsWith("/sessions/s1"))).toBe(true),
+      expect(
+        fetchMock.mock.calls.some(([url, init]) => init?.method === "DELETE" && url.endsWith("/sessions/s1")),
+      ).toBe(true),
     );
   });
 
@@ -141,7 +145,10 @@ describe("App", () => {
   it("checks the hardware first and offers the missing driver", async () => {
     localStorage.clear();
     const setup = { cpu_name: "Ryzen 9", is_amd: true, is_elevated: true, has_pawnio: false, can_install_pawnio: true };
-    const fetchMock = stubRecorder({ "/setup": setup, "/sessions/live/review-window": { ...reviewWindow, metric_series: [] } });
+    const fetchMock = stubRecorder({
+      "/setup": setup,
+      "/sessions/live/review-window": { ...reviewWindow, metric_series: [] },
+    });
     renderApp();
 
     fireEvent.click((await screen.findAllByRole("button", { name: "安装驱动" }))[0]);
@@ -455,6 +462,35 @@ describe("App", () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/stability/stop"))).toBe(true));
   });
 
+  it("turns off starting with Windows", async () => {
+    const fetchMock = stubRecorder();
+    renderApp("/settings");
+    fireEvent.click(await screen.findByRole("radio", { name: "关" }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([url, init]) => init?.method === "PUT" && url.endsWith("/autostart") && init.body === '{"enabled":false}',
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("chooses which numbers the taskbar shows", async () => {
+    const fetchMock = stubRecorder();
+    renderApp("/settings");
+    const saved = () =>
+      fetchMock.mock.calls
+        .filter(([url, init]) => init?.method === "PUT" && url.endsWith("/taskbar"))
+        .map(([, init]) => JSON.parse(init!.body as string));
+
+    expect(await screen.findByRole("checkbox", { name: "CPU 温度" })).toBeChecked();
+    fireEvent.click(screen.getByRole("checkbox", { name: "显卡温度" }));
+    await waitFor(() => expect(saved()).toEqual([{ items: ["cpu_temperature", "gpu_temperature"] }]));
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "CPU 温度" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("checkbox", { name: "CPU 温度" }));
+    await waitFor(() => expect(saved()[1]).toEqual({ items: [] }));
+  });
+
   it("sends people without the test tools to the settings", async () => {
     const fetchMock = stubRecorder({
       "/stability": { ...stability, last_test: { status: "crashed", message: null, crashed_core: 6 } },
@@ -472,7 +508,7 @@ describe("App", () => {
       expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/stability/tools/cinebench/download"))).toBe(true),
     );
     fireEvent.click(screen.getByRole("button", { name: "我已经有了" }));
-    fireEvent.change(screen.getByLabelText("Cinebench R23 的位置"), { target: { value: "\"C:\\R23\"" } });
+    fireEvent.change(screen.getByLabelText("Cinebench R23 的位置"), { target: { value: '"C:\\R23"' } });
     fireEvent.click(screen.getByRole("button", { name: "确定" }));
     await waitFor(() => {
       const [, init] = fetchMock.mock.calls.find(([, options]) => options?.method === "PUT")!;
@@ -483,10 +519,18 @@ describe("App", () => {
   it("chats with the AI and sends the whole history back unchanged", async () => {
     clearChat();
     const lookup = [
-      { role: "assistant", content: "", reasoning_content: "想", tool_calls: [{ id: "c1", function: { name: "get_fans", arguments: "{}" } }] },
+      {
+        role: "assistant",
+        content: "",
+        reasoning_content: "想",
+        tool_calls: [{ id: "c1", function: { name: "get_fans", arguments: "{}" } }],
+      },
       { role: "tool", tool_call_id: "c1", content: "{}" },
     ];
-    const reply = { role: "assistant", content: "**65°C**，平时 55~65，偶尔 50~60，[正常](https://evil.example) ![图](https://evil.example/x.png)" };
+    const reply = {
+      role: "assistant",
+      content: "**65°C**，平时 55~65，偶尔 50~60，[正常](https://evil.example) ![图](https://evil.example/x.png)",
+    };
     const fetchMock = stubRecorder({
       "/ai/chat": [
         { type: "thinking" },
@@ -538,7 +582,10 @@ describe("App", () => {
   it("keeps a failed question so that it can be asked again", async () => {
     clearChat();
     const fetchMock = stubRecorder({
-      "/ai/chat": [{ type: "text", text: "说到一半" }, { type: "error", message: "AI 账户余额不足，请先充值" }],
+      "/ai/chat": [
+        { type: "text", text: "说到一半" },
+        { type: "error", message: "AI 账户余额不足，请先充值" },
+      ],
     });
     renderApp("/ai");
 

@@ -24,6 +24,10 @@
 > [!WARNING]
 > Stability tests put the CPU under heavy load. If an undervolt is unstable, the PC may crash. Save your work first. Passing a test does not prove that the system is stable.
 
+**Show temperatures on the taskbar**
+
+The CPU temperature is shown next to the clock. It turns red within 5°C of the temperature limit, if the CPU reports one. Click it to open PCUC. Under **Settings** you can add CPU power, GPU temperature and GPU power, or turn the numbers off. Windows may hide new icons: click **^** and drag the number onto the taskbar.
+
 ## How it works
 
 ```mermaid
@@ -36,7 +40,7 @@ flowchart LR
     API --> UI["App window<br>Tauri + React"]
 ```
 
-The recorder runs in the background with administrator rights, which reading CPU sensors requires. The app window can be closed without stopping it.
+The recorder runs in the background with administrator rights, which reading CPU sensors requires. The app window can be closed without stopping it. If you turn off **Start with Windows** in **Settings**, it starts when you open PCUC instead.
 
 | Data | How often | Source |
 | --- | --- | --- |

@@ -101,6 +101,9 @@ fn unix_seconds(created: u64) -> u64 {
 }
 
 #[cfg(windows)]
+pub(crate) use windows_impl::query_exe_path;
+
+#[cfg(windows)]
 mod windows_impl {
     use std::ffi::c_void;
 

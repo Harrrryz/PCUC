@@ -673,6 +673,19 @@ summary {
   margin-top: 16px;
 }
 
+.setting-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin-top: 10px;
+}
+
+.setting-choices label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .setting-group {
   margin-top: 24px;
 }

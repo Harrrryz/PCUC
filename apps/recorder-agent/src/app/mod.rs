@@ -72,6 +72,7 @@ use crate::{
         child_processes::end_children_with_this_process,
         logging::{log_error, log_info, log_warn},
     },
+    taskbar::{settings::load_settings as load_taskbar_settings, Taskbar, TaskbarView},
 };
 
 const PROCESS_RESOURCE_TOP_N: usize = 5;
@@ -222,6 +223,9 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
         .inspect_err(|error| log_warn("process", &format!("programs that run very briefly will be missed: {error:#}")))
         .ok();
     let mut foreground_tracker = ForegroundTracker::default();
+    let mut taskbar = Taskbar::start(config.api_port)
+        .inspect_err(|error| log_warn("taskbar", &format!("numbers on the taskbar not available: {error:#}")))
+        .ok();
 
     // 定时器和 Ctrl+C 监听都放在循环外，避免被探针事件反复重置。
     let poll_interval = Duration::from_millis(config.poll_interval_ms.max(1));
@@ -273,6 +277,7 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
                             log_info("probe", &format!("probe sample batch: {}", envelope.samples.len()));
                         }
 
+                        show_on_taskbar(&conn, taskbar.as_mut(), &envelope.samples)?;
                         let was_missing = cpu_temperature_missing;
                         cpu_temperature_missing =
                             expects_cpu_temperature && !has_valid_cpu_temperature(&envelope.samples);
@@ -304,6 +309,7 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
                     }
                     Some(ProbeTaskEvent::Degraded) => {
                         log_warn("probe", "hardware probe degraded");
+                        show_on_taskbar(&conn, taskbar.as_mut(), &[])?;
                         set_hardware_probe_status(&runtime_status, "degraded").await;
                         update_session_probe_status(
                             &conn,
@@ -392,6 +398,17 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
             }
         }
     }
+}
+
+fn show_on_taskbar(
+    conn: &rusqlite::Connection,
+    taskbar: Option<&mut Taskbar>,
+    samples: &[pcuc_contracts::MetricSample],
+) -> anyhow::Result<()> {
+    if let Some(taskbar) = taskbar {
+        taskbar.show(TaskbarView::new(&load_taskbar_settings(conn)?.items, samples));
+    }
+    Ok(())
 }
 
 fn prune_live(conn: &rusqlite::Connection) -> anyhow::Result<()> {

@@ -2,6 +2,7 @@ mod ai;
 mod live;
 mod setup;
 mod stability;
+mod taskbar;
 
 use std::path::PathBuf;
 
@@ -436,12 +437,14 @@ pub fn build_router_with_shutdown(
         .route("/sessions/:session_id/core-tuning", get(core_tuning))
         .route("/sessions/:session_id/hardware-errors", get(hardware_errors))
         .route("/core-tuning/compare", get(core_tuning_comparison))
+        .route("/taskbar", get(taskbar::settings).put(taskbar::update_settings))
         .route("/ai/settings", get(ai::settings).put(ai::update_settings))
         .route("/ai/chat", post(ai::send))
         .route("/setup", get(setup::status))
         .route("/setup/driver", post(setup::install_driver))
         .route("/setup/sdk-page", post(setup::open_sdk_page))
         .route("/setup/recheck", post(setup::recheck))
+        .route("/autostart", get(setup::autostart_status).put(setup::update_autostart))
         .route("/stability", get(stability::status))
         .route("/stability/start", post(stability::start))
         .route("/stability/stop", post(stability::stop))

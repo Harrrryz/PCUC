@@ -1,12 +1,12 @@
 use axum::{extract::State, http::StatusCode, Json};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     api::AppState,
     hardware::drivers::{bundled_pawnio_setup, has_pawnio, install_pawnio, open_ryzen_master_sdk_page},
     probe::{bootstrap::is_amd_cpu, task::restart_probe},
     stability::launcher::is_elevated,
-    support::logging::log_error,
+    support::{autostart, logging::log_error},
 };
 
 /// 错误内容会直接显示在界面上。
@@ -49,7 +49,25 @@ pub async fn recheck() -> StatusCode {
     StatusCode::NO_CONTENT
 }
 
-async fn run_blocking(action: fn() -> anyhow::Result<()>) -> Result<(), Failure> {
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Autostart {
+    /// 不是用安装包装的时候为空。
+    enabled: Option<bool>,
+}
+
+pub async fn autostart_status() -> Result<Json<Autostart>, Failure> {
+    Ok(Json(Autostart { enabled: run_blocking(autostart::is_enabled).await? }))
+}
+
+pub async fn update_autostart(Json(update): Json<Autostart>) -> Result<StatusCode, Failure> {
+    let enabled = update.enabled.ok_or((StatusCode::BAD_REQUEST, String::new()))?;
+    run_blocking(move || autostart::set_enabled(enabled)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn run_blocking<T: Send + 'static>(
+    action: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> Result<T, Failure> {
     tokio::task::spawn_blocking(action).await.map_err(anyhow::Error::from).and_then(|result| result).map_err(|error| {
         log_error("setup", &format!("{error:#}"));
         (StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}"))

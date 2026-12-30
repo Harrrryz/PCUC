@@ -340,6 +340,15 @@ const withBody = (method: "POST" | "PUT", body: unknown): RequestInit => ({
 });
 const send = (path: string, method: "POST" | "PUT", body: unknown) => request<void>(path, withBody(method, body));
 
+export type TaskbarItem = "cpu_temperature" | "cpu_power" | "gpu_temperature" | "gpu_power";
+
+export const loadTaskbarItems = async () => (await request<{ items: TaskbarItem[] }>("/taskbar")).items;
+export const saveTaskbarItems = (items: TaskbarItem[]) => send("/taskbar", "PUT", { items });
+
+/** 不是用安装包装的时候为空。 */
+export const loadAutostart = async () => (await request<{ enabled: boolean | null }>("/autostart")).enabled;
+export const saveAutostart = (enabled: boolean) => send("/autostart", "PUT", { enabled });
+
 export const loadAiSettings = () => request<AiSettings>("/ai/settings");
 export const saveAiSettings = (settings: Omit<AiSettings, "has_key"> & { api_key?: string }) =>
   send("/ai/settings", "PUT", settings);

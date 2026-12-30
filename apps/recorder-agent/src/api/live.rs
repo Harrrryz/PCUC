@@ -32,7 +32,7 @@ pub struct SaveRecentQuery {
 }
 
 /// 保存录制可能需要几秒，放到阻塞线程里执行。
-async fn with_live_database<T: Send + 'static>(
+pub(super) async fn with_live_database<T: Send + 'static>(
     state: AppState,
     action: impl FnOnce(&rusqlite::Connection) -> anyhow::Result<T> + Send + 'static,
 ) -> Result<T, StatusCode> {

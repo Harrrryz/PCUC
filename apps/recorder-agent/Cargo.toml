@@ -28,12 +28,14 @@ tower = { version = "0.5", features = ["util"] }
 windows = { version = "0.58", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
   "Win32_Security",
   "Win32_Security_Cryptography",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
   "Win32_System_Diagnostics_Etw",
   "Win32_System_JobObjects",
+  "Win32_System_LibraryLoader",
   "Win32_System_Performance",
   "Win32_System_Pipes",
   "Win32_System_Power",
@@ -41,6 +43,7 @@ windows = { version = "0.58", features = [
   "Win32_System_StationsAndDesktops",
   "Win32_System_Threading",
   "Win32_System_Time",
+  "Win32_UI_HiDpi",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
@@ -144,6 +147,10 @@ path = "tests/session/usage_profile.rs"
 [[test]]
 name = "stability"
 path = "tests/stability/stability.rs"
+
+[[test]]
+name = "taskbar"
+path = "tests/taskbar/taskbar.rs"
 
 [[test]]
 name = "support_logging"

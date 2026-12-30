@@ -6,6 +6,8 @@ import { formatBytes } from "../format";
 import { Toolbar } from "../Shell";
 import { useTheme, type ThemeChoice } from "../theme";
 import { AiSettingsSection } from "./AiSettings";
+import { AutostartSetting } from "./AutostartSetting";
+import { TaskbarSetting } from "./TaskbarSetting";
 import { TestTools } from "./TestTools";
 import { LANGUAGE, setLanguage, tr, type Language } from "../language";
 
@@ -41,6 +43,8 @@ export function SettingsPage() {
           <span>{tr("Appearance", "外观")}</span>
           <Segmented label={tr("Appearance", "外观")} options={THEME_OPTIONS} value={choice} onChange={setChoice} />
         </div>
+        <AutostartSetting />
+        <TaskbarSetting />
         {live.data && (
           <div className="setting spread">
             <span>
