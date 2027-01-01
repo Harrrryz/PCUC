@@ -439,7 +439,7 @@ fn record_hardware_errors(
 ) -> anyhow::Result<()> {
     let inserted = insert_hardware_errors(conn, session_id, errors)?;
     if inserted > 0 {
-        log_warn("whea", &format!("{inserted} new hardware errors (WHEA)"));
+        log_warn("whea", &format!("{inserted} new hardware or GPU driver errors"));
     }
     Ok(())
 }

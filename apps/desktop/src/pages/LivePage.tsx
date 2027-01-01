@@ -2,12 +2,12 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { loadWindow, toRange, useLiveStatus, type LiveStatus } from "../api";
+import { loadWindow, toRange, useLiveStatus, type Device, type LiveStatus } from "../api";
 import type { VisibleRange } from "../charts/Chart";
-import { CPU_TEMPERATURE_KEYS, type CoreMetric } from "../charts/data";
+import { CPU_TEMPERATURE_KEYS, GPU_PART_KEYS, GPU_TEMPERATURE_KEY, type CoreMetric } from "../charts/data";
 import { LoadError, Message, Segmented } from "../components";
 import { Toolbar } from "../Shell";
-import { TimelineView } from "./TimelineView";
+import { DeviceSwitch, TimelineView } from "./TimelineView";
 import { tr } from "../language";
 
 const LIVE_SESSION = "live";
@@ -57,14 +57,17 @@ function usePace(): Pace {
 const chartMetrics = (coreMetric: CoreMetric) =>
   [
     ...CPU_TEMPERATURE_KEYS,
-    "gpu.core.temp",
+    GPU_TEMPERATURE_KEY,
+    "raw.temperature.gpu_memory_junction",
+    "gpu.core.clock",
     "cpu.ppt.power",
     "cpu.package.power",
     "raw.power.package",
     "gpu.package.power",
     "cpu.effective_clock",
     "raw.load.cpu_total",
-    "gpu.load",
+    // 包含显卡负载。
+    ...GPU_PART_KEYS,
     "cpu.core.*.effective_clock",
     `cpu.core.*.${coreMetric}`,
   ].join(",");
@@ -97,6 +100,7 @@ function LiveView({ status }: { status: LiveStatus }) {
   const [zoom, setZoom] = useState<VisibleRange | null>(null);
   /** 鼠标停在图上时不再刷新，方便看清数值。 */
   const [isHovering, setIsHovering] = useState(false);
+  const [device, setDevice] = useState<Device>("cpu");
   const [coreMetric, setCoreMetric] = useState<CoreMetric>("effective_clock");
   const span = SPANS.find((item) => item.value === spanValue)!;
   const pace = usePace();
@@ -138,6 +142,7 @@ function LiveView({ status }: { status: LiveStatus }) {
             {tr("Back to now", "回到现在")}
           </button>
         )}
+        <DeviceSwitch value={device} onChange={setDevice} />
         <button
           type="button"
           disabled={!hasOlder}
@@ -171,6 +176,7 @@ function LiveView({ status }: { status: LiveStatus }) {
       {window.data && (
         <TimelineView
           sessionId={LIVE_SESSION}
+          device={device}
           full={window.data}
           metrics={metrics}
           isLive

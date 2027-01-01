@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
-import { listSessions, loadWindow, type MetricSummary } from "../api";
+import { listSessions, loadWindow, type Device, type MetricSummary } from "../api";
 import type { VisibleRange } from "../charts/Chart";
 import type { CoreMetric } from "../charts/data";
 import { LoadError, Message, Segmented } from "../components";
@@ -10,7 +10,7 @@ import { formatDateTime, formatDuration, formatNumber, formatUnit } from "../for
 import { Toolbar } from "../Shell";
 import { AnalysisView } from "./AnalysisView";
 import { ExportButtons } from "./ExportButtons";
-import { TimelineView } from "./TimelineView";
+import { DeviceSwitch, TimelineView } from "./TimelineView";
 import { plural, tr } from "../language";
 
 /** 切换录制时重新创建页面，避免沿用上一个录制的缩放。 */
@@ -23,6 +23,7 @@ function Review({ sessionId }: { sessionId: string }) {
   const [tab, setTab] = useState<"analysis" | "timeline" | "metrics">("analysis");
   const [baseId, setBaseId] = useState("");
   const [zoom, setZoom] = useState<VisibleRange | null>(null);
+  const [device, setDevice] = useState<Device>("cpu");
   const [coreMetric, setCoreMetric] = useState<CoreMetric>("effective_clock");
   const sessions = useQuery({ queryKey: ["sessions"], queryFn: listSessions });
   const full = useQuery({ queryKey: ["window", sessionId], queryFn: () => loadWindow(sessionId) });
@@ -57,6 +58,7 @@ function Review({ sessionId }: { sessionId: string }) {
               ))}
           </select>
         )}
+        {tab === "timeline" && <DeviceSwitch value={device} onChange={setDevice} />}
         {tab === "analysis" && <ExportButtons sessionId={sessionId} bounds={{ startMs, endMs }} />}
         <Segmented
           label={tr("Page", "页面")}
@@ -76,6 +78,7 @@ function Review({ sessionId }: { sessionId: string }) {
       {tab === "timeline" && (
         <TimelineView
           sessionId={sessionId}
+          device={device}
           full={window}
           zoom={zoom}
           onZoom={setZoom}

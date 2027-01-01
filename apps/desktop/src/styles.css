@@ -522,6 +522,21 @@ main {
   color: var(--ink);
 }
 
+.gpu-errors {
+  display: grid;
+  gap: 12px;
+  max-height: 210px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.gpu-errors li {
+  display: grid;
+  gap: 2px;
+}
+
 .rise {
   display: grid;
   gap: 2px;
@@ -861,6 +876,10 @@ dialog::backdrop {
 .card {
   min-width: 0;
   padding: 14px 20px 16px;
+}
+
+.card.wide {
+  grid-column: 1 / -1;
 }
 
 .card > p {

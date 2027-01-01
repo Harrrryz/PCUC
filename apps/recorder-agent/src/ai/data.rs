@@ -20,7 +20,7 @@ use crate::{
         fans::load_fan_behavior,
         live::LIVE_SESSION_ID,
         metric_series::{load_metric_series, MetricFilter, MetricSeriesSet},
-        models::ReviewTimeRange,
+        models::{Device, ReviewTimeRange},
         readings::{count_busy_cores, find_first, list_fans, CONTROL_PREFIX, CPU_POWER_KEYS},
         derived::load_derived_signals,
         relations::{compare_related, Dimension, Situation},
@@ -326,7 +326,7 @@ fn usage_profile(conn: &Connection, session_id: &str, range: &ReviewTimeRange) -
         let app = app.to_lowercase();
         !STRESS_PROGRAMS.iter().any(|program| app.contains(program))
     };
-    let busiest = load_app_usage(conn, session_id, range)?.map(|report| report.apps).unwrap_or_default();
+    let busiest = load_app_usage(conn, session_id, range, Device::Cpu)?.map(|report| report.apps).unwrap_or_default();
     let busiest = busiest
         .iter()
         .filter(|app| is_everyday(&app.app))

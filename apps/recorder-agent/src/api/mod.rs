@@ -33,11 +33,12 @@ use crate::{
     db::{open_existing_database, open_existing_database_for_write},
     hardware::whea::HardwareError,
     session::{
+        gpu_errors::{load_gpu_errors, GpuError},
         analysis::{load_recording_analysis, RecordingAnalysis},
         app_usage::{load_app_usage, AppUsageReport},
         band_software::{load_band_software, BandSoftware},
         export::load_session_export,
-        models::{ReviewTimeRange, SessionTimelineResponse},
+        models::{Device, ReviewTimeRange, SessionTimelineResponse},
         metric_series::MetricFilter,
         review::DEFAULT_MAX_POINTS,
         storage::{
@@ -227,13 +228,22 @@ async fn rankings(
     }
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct AppUsageQuery {
+    start_at_utc: Option<String>,
+    end_at_utc: Option<String>,
+    /// 不填表示 CPU。
+    device: Option<Device>,
+}
+
 async fn app_usage(
     Path(session_id): Path<String>,
-    Query(query): Query<ReviewRangeQuery>,
+    Query(query): Query<AppUsageQuery>,
     State(state): State<AppState>,
 ) -> Result<Json<AppUsageReport>, StatusCode> {
     let conn = open_existing_database(&state.db_path).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    load_app_usage(&conn, &session_id, &query.into())
+    let range = ReviewTimeRange { start_at_utc: query.start_at_utc, end_at_utc: query.end_at_utc };
+    load_app_usage(&conn, &session_id, &range, query.device.unwrap_or(Device::Cpu))
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .map(Json)
         .ok_or(StatusCode::NOT_FOUND)
@@ -313,6 +323,17 @@ async fn hardware_errors(
     let conn = open_existing_database(&state.db_path).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     require_session(&conn, &session_id)?;
     load_hardware_errors(&conn, &session_id)
+        .map(Json)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+async fn gpu_errors(
+    Path(session_id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<GpuError>>, StatusCode> {
+    let conn = open_existing_database(&state.db_path).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    require_session(&conn, &session_id)?;
+    load_gpu_errors(&conn, &session_id)
         .map(Json)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
@@ -436,6 +457,7 @@ pub fn build_router_with_shutdown(
         .route("/sessions/:session_id/band-software", get(band_software))
         .route("/sessions/:session_id/core-tuning", get(core_tuning))
         .route("/sessions/:session_id/hardware-errors", get(hardware_errors))
+        .route("/sessions/:session_id/gpu-errors", get(gpu_errors))
         .route("/core-tuning/compare", get(core_tuning_comparison))
         .route("/taskbar", get(taskbar::settings).put(taskbar::update_settings))
         .route("/ai/settings", get(ai::settings).put(ai::update_settings))

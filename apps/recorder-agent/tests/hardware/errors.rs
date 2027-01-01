@@ -79,6 +79,24 @@ fn maps_whea_events_to_cores() {
 }
 
 #[test]
+fn keeps_gpu_driver_errors_apart_from_cpu_errors() {
+    // 编号 19 在 WHEA 里是 CPU 错误，显卡驱动用到同样的编号时不能混淆。
+    let event = |provider: &str, id: u32, level: u32| {
+        format!(
+            "<Event xmlns='x'><System><Provider Name={provider}/><EventID Qualifiers='0'>{id}</EventID><Level>{level}</Level>\
+             <TimeCreated SystemTime='2026-11-28T05:21:27.9477208Z'/><EventRecordID>{id}</EventRecordID></System>\
+             <EventData><Data>\\Device\\Video3</Data></EventData></Event>"
+        )
+    };
+    let xml = event("'nvlddmkm'", 19, 2) + &event("\"Display\"", 4101, 3) + &event("'Microsoft-Windows-WHEA-Logger'", 18, 2);
+
+    let errors = parse_hardware_errors(&xml, &ryzen_9900x());
+
+    assert_eq!(errors.iter().map(|error| error.is_gpu()).collect::<Vec<_>>(), [true, true, false]);
+    assert_eq!((errors[0].event_id, errors[0].core_index), (19, None));
+}
+
+#[test]
 fn ignores_empty_or_malformed_event_output() {
     assert!(parse_hardware_errors("", &ryzen_9900x()).is_empty());
     assert!(parse_hardware_errors("<Event><System></System></Event>", &ryzen_9900x()).is_empty());

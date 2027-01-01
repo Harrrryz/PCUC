@@ -2,6 +2,7 @@ import type {
   AppUsageReport,
   CoreTuningEntry,
   CpuLimitReport,
+  GpuError,
   RecordingAnalysis,
   ReviewWindow,
   StabilityStatus,
@@ -89,9 +90,21 @@ const steamSwitch = {
   ],
 };
 
+export const gpuError: GpuError = {
+  at_utc: at(2),
+  event_ids: [153, 14],
+  foreground_app: "explorer.exe",
+  gpu_app: "game.exe",
+  clock_mhz: 2910,
+  voltage: 0.925,
+  temperature_c: 63.4,
+  power_watts: 241.6,
+};
+
 export const analysis: RecordingAnalysis = {
   sampled_seconds: 7_200,
   hardware_error_count: 0,
+  gpu_errors: [],
   all_core_seconds: 5,
   max_clock_limit_mhz: 5450,
   band_edges_mhz: [5000, 5200, 5400],
@@ -126,6 +139,11 @@ export const reviewWindow: ReviewWindow = {
   metric_series: [
     series("cpu.package.temp", [50, 51, 62, 60]),
     series("gpu.core.temp", [40, 41, 41, 42]),
+    series("raw.temperature.gpu_memory_junction", [50, 52, 54, 56]),
+    series("gpu.core.clock", [400, 2900, 2910, 500]),
+    series("gpu.load", [0, 97, 99, 3]),
+    series("raw.load.gpu_memory", [16, 40, 41, 41]),
+    series("raw.control.gpu_fan_1", [0, 35, 60, 60]),
     series("cpu.effective_clock", [100, 200, 900, 300]),
     series("cpu.core.0.effective_clock", [0, 0, 5200, 100]),
     series("cpu.core.10.effective_clock", [10, 900, 0, 0]),

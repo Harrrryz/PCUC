@@ -14,7 +14,7 @@ import { listSteps } from "./chatSteps";
 import { formatApp, formatDuration, formatSeconds } from "./format";
 import { buildReport, renderHtml, renderText } from "./report";
 import { describeLastTest, describeProgress, describeResult } from "./stability";
-import { analysis, appUsage, at, coreEntry, cpuLimits, liveStatus, reviewWindow, stability } from "./test/fixtures";
+import { analysis, appUsage, at, coreEntry, cpuLimits, gpuError, liveStatus, reviewWindow, stability } from "./test/fixtures";
 import { ThemeProvider } from "./theme";
 import { buildAiReport, describeChange, describeLimits, summarize } from "./tuning";
 
@@ -60,7 +60,8 @@ const sessionResponses: Record<string, unknown> = {
   "review-overview": window_,
   rankings: { groups: [] },
   "app-usage": appUsage,
-  analysis,
+  analysis: { ...analysis, gpu_errors: [gpuError] },
+  "gpu-errors": [gpuError],
   "tuning-profile": report.profile,
   "core-tuning": report,
 };
@@ -121,6 +122,9 @@ describe("English interface", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Probably chrome/ }));
     expect(screen.getByText("Possible causes")).toBeInTheDocument();
     expectEnglish(visibleText());
+    fireEvent.click(screen.getByRole("radiogroup", { name: "Show CPU or GPU" }).querySelector('[role="radio"]:last-child')!);
+    expect(screen.getByText("GPU parts")).toBeInTheDocument();
+    expectEnglish(visibleText());
     fireEvent.click(screen.getByRole("radio", { name: "All metrics" }));
     expectEnglish(visibleText());
   });
@@ -167,7 +171,7 @@ describe("English interface", () => {
       cpuName: "",
       startMs: Date.parse(at(0)),
       endMs: Date.parse(at(4)),
-      analysis,
+      analysis: { ...analysis, gpu_errors: [gpuError] },
       usage: appUsage,
       stability,
     };
@@ -179,6 +183,7 @@ describe("English interface", () => {
     expectEnglish(buildAiReport({ cpuName: "", range, report, change, rises: window_.anomaly_spans }));
     expectEnglish(summarize(report).title + describeLimits(report));
     expectEnglish(describeRise(window_.anomaly_spans[0]));
+    expectEnglish(JSON.stringify(buildPanels(window_, PALETTES.light, "gpu")));
     const panels = buildPanels(window_, PALETTES.light);
     expectEnglish(
       JSON.stringify(buildTimeline(window_, panels, "clock", [], { startMs: 0, endMs: 1 }, PALETTES.light)),

@@ -9,13 +9,17 @@ use recorder_agent::{
     app::runtime_status::RecorderRuntimeStatus,
     config::AppConfig,
     db::open_database,
+    events::process_watcher::AppSample,
+    hardware::whea::HardwareError,
     session::{
+        gpu_errors::GpuError,
+        tuning_storage::insert_hardware_errors,
         analysis::{CurvePoint, RecordingAnalysis},
         app_usage::AppUsageReport,
         band_software::BandSoftware,
         review::logical_processor_count,
         storage::{
-            insert_event, insert_process_sample_with_app_group, insert_session, insert_telemetry_sample,
+            insert_app_sample, insert_event, insert_process_sample_with_app_group, insert_session, insert_telemetry_sample,
             mark_session_ended,
         },
         tuning::LimitKind,
@@ -197,6 +201,91 @@ async fn handles_recordings_without_hardware_data() {
     for path in ["analysis", "app-usage"] {
         assert_eq!(get(&file, &format!("/sessions/missing/{path}")).await.0, StatusCode::NOT_FOUND);
     }
+}
+
+fn gpu_sample(name: &str, pid: u32, gpu_percent: Option<f64>) -> AppSample {
+    AppSample {
+        process_name: name.into(),
+        pid,
+        exe_path: None,
+        parent_pid: None,
+        has_window: None,
+        cpu_percent: 1.0,
+        rss_bytes: 1,
+        sample_reason: "top_gpu".into(),
+        app_group_key: None,
+        app_group_label: None,
+        process_count: None,
+        gpu_percent,
+        gpu_engine: None,
+        gpu_memory_bytes: None,
+    }
+}
+
+#[tokio::test]
+async fn totals_gpu_usage_per_app_over_time() {
+    let file = NamedTempFile::new().unwrap();
+    let conn = open_database(file.path()).unwrap();
+    insert_session(&conn, SESSION, &at(0)).unwrap();
+    // 第 2 秒没有读到显卡占用。
+    for (second, game) in [(0, Some(80.0)), (1, Some(100.0)), (2, None), (3, Some(90.0))] {
+        insert_app_sample(&conn, SESSION, &at(second), &gpu_sample("game.exe", 1, game)).unwrap();
+        insert_app_sample(&conn, SESSION, &at(second), &gpu_sample("dwm.exe", 2, game.map(|_| 3.0))).unwrap();
+    }
+    mark_session_ended(&conn, SESSION, &at(3), "completed").unwrap();
+
+    let (status, body) = get(&file, &format!("/sessions/{SESSION}/app-usage?device=gpu")).await;
+    assert_eq!(status, StatusCode::OK);
+    let report = serde_json::from_slice::<AppUsageReport>(&body).unwrap();
+
+    // 已经是整张卡的百分比，不能再除以 CPU 线程数。
+    assert_eq!((report.apps[0].app.as_str(), report.apps[0].average_percent), ("game.exe", 90.0));
+    assert_eq!(report.apps[0].values, [Some(80.0), Some(100.0), None, Some(90.0)]);
+    assert_eq!((report.apps[1].app.as_str(), report.apps[1].average_percent), ("dwm.exe", 3.0));
+}
+
+#[tokio::test]
+async fn shows_what_the_gpu_was_doing_before_a_driver_error() {
+    let file = NamedTempFile::new().unwrap();
+    seed(&file);
+    let conn = open_database(file.path()).unwrap();
+    for (second, clock) in [(39, 2800.0), (40, 2900.0), (41, 300.0)] {
+        // 和探针一样带小数和时区，这样才能和报错时间直接比较先后。
+        let timestamp = at(second).replace('Z', ".1+00:00");
+        insert_telemetry_sample(&conn, SESSION, &timestamp, "gpu.core.clock", clock, "MHz", "valid").unwrap();
+    }
+    insert_app_sample(&conn, SESSION, &at(39), &gpu_sample("render.exe", 9, Some(90.0))).unwrap();
+    insert_event(&conn, SESSION, &at(45), "ForegroundWindowChanged", "foreground-window", 1, "").unwrap();
+    // 40.5 秒的两条是同一次；50.5 秒的是另一次，那时没有显卡读数。
+    let errors = [(1, "40.5", 153), (2, "40.6", 14), (3, "50.5", 4101)].map(|(record_id, second, event_id)| HardwareError {
+        record_id,
+        timestamp_utc: format!("2026-04-16T20:00:{second}+00:00"),
+        event_id,
+        severity: "error".into(),
+        component: "gpu".into(),
+        error_type: None,
+        apic_id: None,
+        core_index: None,
+    });
+    insert_hardware_errors(&conn, SESSION, &errors).unwrap();
+
+    let (_, body) = get(&file, &format!("/sessions/{SESSION}/gpu-errors")).await;
+    let found = serde_json::from_slice::<Vec<GpuError>>(&body).unwrap();
+
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].event_ids, [153, 14]);
+    assert_eq!(found[0].clock_mhz, Some(2900.0));
+    assert_eq!(found[0].foreground_app.as_deref(), Some("game.exe"));
+    assert_eq!(found[0].gpu_app.as_deref(), Some("render.exe"));
+    assert_eq!((found[1].clock_mhz, &found[1].gpu_app, &found[1].foreground_app), (None, &None, &None));
+
+    // 不能算成 CPU 的错误。
+    let (_, body) = get(&file, &format!("/sessions/{SESSION}/analysis")).await;
+    let analysis = serde_json::from_slice::<RecordingAnalysis>(&body).unwrap();
+    assert_eq!((analysis.hardware_error_count, analysis.gpu_errors), (0, found));
+    let (_, body) = get(&file, &format!("/sessions/{SESSION}/core-tuning")).await;
+    let report = serde_json::from_slice::<serde_json::Value>(&body).unwrap();
+    assert_eq!(report["unassigned_hardware_error_count"], 0);
 }
 
 /// 前 10 秒忙；漏读 6 秒后又忙 4 秒；中断 1 分钟后再忙 5 秒。

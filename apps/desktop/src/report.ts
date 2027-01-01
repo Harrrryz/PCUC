@@ -6,7 +6,16 @@ import { buildCurveChart, MIN_CURVE_POINTS, TEMPERATURE_CURVE, VOLTAGE_CURVE } f
 import { heatStep, PALETTES, readableInk } from "./charts/palette";
 import { escapeHtml } from "./charts/timeline";
 import { assignUsageColors, buildLayers, buildUsageChart, mergeApps } from "./charts/usage";
-import { formatChange, formatCoreGroup, formatDateTime, formatDuration, formatNumber, formatSeconds } from "./format";
+import {
+  describeGpuState,
+  formatApp,
+  formatChange,
+  formatCoreGroup,
+  formatDateTime,
+  formatDuration,
+  formatNumber,
+  formatSeconds,
+} from "./format";
 import { describeResult } from "./stability";
 import { LIMITS } from "./tuning";
 import { CLAUSE_SEPARATOR, tr } from "./language";
@@ -110,6 +119,19 @@ export function buildReport({ cpuName, startMs, endMs, analysis, usage, stabilit
           describeResult(core, tests.get(core.core_index)).label,
         ),
       ]),
+    });
+  }
+  if (analysis.gpu_errors.length > 0) {
+    tables.push({
+      title: tr("GPU driver errors", "显卡驱动报错"),
+      headers: [tr("Time", "时间"), tr("App", "软件"), tr("GPU just before", "报错前的显卡")],
+      rows: analysis.gpu_errors.map((error) =>
+        cells(
+          formatDateTime(Date.parse(error.at_utc)),
+          formatApp(error.gpu_app ?? error.foreground_app ?? "–"),
+          describeGpuState(error),
+        ),
+      ),
     });
   }
   if (apps.length > 0) {

@@ -5,6 +5,7 @@ pub mod live;
 pub mod derived;
 pub mod export;
 pub mod fans;
+pub mod gpu_errors;
 pub mod models;
 pub mod readings;
 pub mod relations;

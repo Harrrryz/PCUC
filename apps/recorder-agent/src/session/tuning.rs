@@ -257,7 +257,7 @@ pub fn build_core_tuning_report(
         cpu_limits: summarize_limits(telemetry, &samples),
         unassigned_hardware_error_count: errors
             .iter()
-            .filter(|error| error.core_index.is_none())
+            .filter(|error| error.core_index.is_none() && !error.is_gpu())
             .count(),
     }
 }

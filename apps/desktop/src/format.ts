@@ -1,3 +1,4 @@
+import type { GpuError } from "./api";
 import { tr } from "./language";
 
 const pad = (value: number) => String(value).padStart(2, "0");
@@ -62,6 +63,19 @@ export function formatNumber(value: number | null | undefined, digits = 0): stri
 export function formatBytes(bytes: number): string {
   const megabytes = bytes / 1024 / 1024;
   return megabytes >= 1024 ? `${formatNumber(megabytes / 1024, 1)} GB` : `${formatNumber(megabytes)} MB`;
+}
+
+export function describeGpuState(error: GpuError): string {
+  const readings = [
+    [error.clock_mhz, 0, "MHz"],
+    [error.voltage, 3, "V"],
+    [error.temperature_c, 0, "°C"],
+    [error.power_watts, 0, "W"],
+  ] as const;
+  const known = readings.filter(([value]) => value !== null);
+  return known.length === 0
+    ? tr("No GPU readings", "没有显卡读数")
+    : known.map(([value, digits, unit]) => `${formatNumber(value, digits)} ${unit}`).join(" · ");
 }
 
 /** 频率可以互相比较的一组核心：同一个 CCD，或同一种核心；不分组时为空。 */

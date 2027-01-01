@@ -1700,7 +1700,7 @@ fn should_include_process_instance_in_app_lane(
     app_like_process_instances.contains(&(process_name.to_string(), pid))
 }
 
-fn is_placeholder_foreground_process_name(process_name: &str) -> bool {
+pub(super) fn is_placeholder_foreground_process_name(process_name: &str) -> bool {
     process_name.trim().eq_ignore_ascii_case("foreground-window")
 }
 

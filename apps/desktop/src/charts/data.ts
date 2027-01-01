@@ -1,5 +1,6 @@
 import type { ForegroundActivity, MetricSeries, ReviewWindow } from "../api";
 import { formatApp } from "../format";
+import { tr } from "../language";
 
 export type Point = [number, number];
 
@@ -54,19 +55,21 @@ export function valueAt(points: Point[], ms: number): number | undefined {
 
 export type CoreMetric = "effective_clock" | "temp" | "power" | "c0_residency";
 
-export interface CoreGrid {
+export interface Grid<Row> {
   startMs: number;
   binMs: number;
-  cores: Array<{ index: number; values: Array<number | null> }>;
+  rows: Array<Row & { values: Array<number | null> }>;
   min: number;
   max: number;
 }
+
+export type CoreGrid = Grid<{ index: number }>;
+export type GpuGrid = Grid<{ label: string }>;
 
 const MAX_BINS = 240;
 /** 采样时间略有抖动时会出现个别空格，用前一格补上；更长的空白表示没有数据。 */
 const MAX_FILLED_BINS = 2;
 
-/** 把每个核心的曲线按时间等分，每格取最高值。格子对齐到固定时刻，实时刷新时已有的格子不会变。 */
 export function buildCoreGrid(
   window: ReviewWindow,
   metric: CoreMetric,
@@ -76,11 +79,39 @@ export function buildCoreGrid(
   const series = window.metric_series
     .map((item) => ({ match: /^cpu\.core\.(\d+)\.(.+)$/.exec(item.key), item }))
     .filter(({ match }) => match?.[2] === metric)
-    .map(({ match, item }) => ({
-      index: Number(match![1]),
-      points: toPoints(item).filter(([ms]) => ms >= rangeStartMs && ms <= endMs),
-    }))
+    .map(({ match, item }) => ({ index: Number(match![1]), points: toPoints(item) }))
     .sort((left, right) => left.index - right.index);
+  return buildGrid(series, rangeStartMs, endMs);
+}
+
+/** 显卡没有可以分开看的核心，改为每行一个部分，都是占用百分比；读不到的不显示。 */
+const GPU_PARTS: Array<[string, string]> = [
+  [tr("Core", "核心"), "gpu.load"],
+  [tr("Mem bus", "显存读写"), "raw.load.gpu_memory_controller"],
+  [tr("VRAM", "显存占用"), "raw.load.gpu_memory"],
+  [tr("Video", "视频"), "raw.load.gpu_video_engine"],
+  [tr("Fan 1", "风扇 1"), "raw.control.gpu_fan_1"],
+  [tr("Fan 2", "风扇 2"), "raw.control.gpu_fan_2"],
+];
+
+export const GPU_PART_KEYS = GPU_PARTS.map(([, key]) => key);
+
+export function buildGpuGrid(window: ReviewWindow, startMs: number, endMs: number): GpuGrid {
+  const rows = GPU_PARTS.map(([label, key]) => ({ label, points: toPoints(findSeries(window, key)) }));
+  const known = rows.filter((row) => row.points.length > 0);
+  return { ...buildGrid(known, startMs, endMs), min: 0, max: 100 };
+}
+
+/** 把每行的曲线按时间等分，每格取最高值。格子对齐到固定时刻，实时刷新时已有的格子不会变。 */
+function buildGrid<Row extends { points: Point[] }>(
+  allRows: Row[],
+  rangeStartMs: number,
+  endMs: number,
+): Grid<Omit<Row, "points">> {
+  const series = allRows.map((row) => ({
+    ...row,
+    points: row.points.filter(([ms]) => ms >= rangeStartMs && ms <= endMs),
+  }));
   const longest = Math.max(1, ...series.map(({ points }) => points.length));
   const binMs = Math.max(1, (endMs - rangeStartMs) / Math.min(MAX_BINS, longest));
   const startMs = Math.floor(rangeStartMs / binMs) * binMs;
@@ -88,7 +119,7 @@ export function buildCoreGrid(
 
   let min = Infinity;
   let max = -Infinity;
-  const cores = series.map(({ index, points }) => {
+  const rows = series.map(({ points, ...row }) => {
     const values = new Array<number | null>(binCount).fill(null);
     for (const [ms, value] of points) {
       const bin = Math.min(binCount - 1, Math.floor((ms - startMs) / binMs));
@@ -104,9 +135,9 @@ export function buildCoreGrid(
         values[bin] = values[lastFilled];
       }
     });
-    return { index, values };
+    return { ...row, values };
   });
-  return { startMs, binMs, cores, min: Number.isFinite(min) ? min : 0, max: Number.isFinite(max) ? max : 0 };
+  return { startMs, binMs, rows, min: Number.isFinite(min) ? min : 0, max: Number.isFinite(max) ? max : 0 };
 }
 
 /** 每个时刻有效频率最高的核心。 */
@@ -114,9 +145,9 @@ export function buildPeakCorePoints(window: ReviewWindow): Point[] {
   const startMs = Date.parse(window.bounds.start_at_utc);
   const endMs = Date.parse(window.bounds.end_at_utc);
   const grid = buildCoreGrid(window, "effective_clock", startMs, endMs);
-  const binCount = grid.cores[0]?.values.length ?? 0;
+  const binCount = grid.rows[0]?.values.length ?? 0;
   return Array.from({ length: binCount }, (_, bin): Point | null => {
-    const values = grid.cores.map((core) => core.values[bin]).filter((value) => value !== null);
+    const values = grid.rows.map((core) => core.values[bin]).filter((value) => value !== null);
     return values.length > 0 ? [grid.startMs + (bin + 0.5) * grid.binMs, Math.max(...values)] : null;
   }).filter((point) => point !== null);
 }

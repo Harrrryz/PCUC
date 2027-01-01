@@ -32,7 +32,7 @@ SQLite 数据库，只读。时间都是 UTC（和当地时间的差见 get_over
 其他表：
 - sessions：每条录制。session_id = 'live' 是最近 24 小时的实时数据，其他是保存的录制。
 - events：event_type 为 ForegroundWindowChanged 时，process_name 是切换到的前台软件；ProcessStarted 和 ProcessExited 是软件启动和退出。
-- hardware_errors：系统报告的硬件错误（WHEA）。
+- hardware_errors：系统报告的硬件错误（WHEA）；component = 'gpu' 的是显卡驱动报错，和 CPU 的设置无关。
 - session_cpu_cores：核心和 CCD 的对应关系；core_type 只有 Intel 混合架构才有，performance 是 P 核，efficient 是 E 核。
 - session_tuning_profiles：profile_json 里的 core_offsets 是当时的 CO 降压值，用 json_extract 读取。
 - stability_tests、stability_core_results：稳定性测试和每个核心的结果，outcome 有 passed、error、low_load、crashed。

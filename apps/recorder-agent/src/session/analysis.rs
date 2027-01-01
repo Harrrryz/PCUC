@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
-use crate::hardware::topology::CoreType;
+use crate::hardware::{topology::CoreType, whea::HardwareError};
 use crate::session::{
+    gpu_errors::{describe_gpu_errors, GpuError},
     metric_series::{load_metric_series, MetricFilter, MetricSeriesSet},
     models::{ForegroundActivity, PersistedProcessSample, ReviewTimeRange},
     readings::CPU_POWER_KEYS,
@@ -99,7 +100,9 @@ pub struct ForegroundApp {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RecordingAnalysis {
     pub sampled_seconds: f64,
+    /// 不含显卡驱动报错。
     pub hardware_error_count: usize,
+    pub gpu_errors: Vec<GpuError>,
     /// 全部核心同时满载的秒数。
     pub all_core_seconds: f64,
     pub max_clock_limit_mhz: Option<f64>,
@@ -146,13 +149,13 @@ pub fn load_recording_analysis(
         switch.other_increases = find_other_increases(app, at_ms, &processes);
     }
 
-    let errors = load_hardware_errors(conn, session_id)?
+    let (gpu_errors, errors) = load_hardware_errors(conn, session_id)?
         .into_iter()
         .filter(|error| {
             let at_ms = timestamp_ms(&error.timestamp_utc);
             at_ms >= timestamp_ms(&bounds.start_at_utc) && at_ms <= timestamp_ms(&bounds.end_at_utc)
         })
-        .collect::<Vec<_>>();
+        .partition::<Vec<_>, _>(HardwareError::is_gpu);
     let topology = load_cpu_cores(conn, session_id)?
         .into_iter()
         .map(|core| (core.core_index, core))
@@ -173,6 +176,7 @@ pub fn load_recording_analysis(
     Ok(Some(RecordingAnalysis {
         sampled_seconds: total(samples.seconds.iter().copied()),
         hardware_error_count: errors.len(),
+        gpu_errors: describe_gpu_errors(conn, session_id, &gpu_errors)?,
         all_core_seconds: samples.all_core_seconds(),
         max_clock_limit_mhz: metrics.find(CLOCK_LIMIT_KEY).and_then(|series| Some(series.points.last()?.1)),
         band_edges_mhz,
@@ -487,6 +491,6 @@ fn maximum(values: impl Iterator<Item = f64>) -> Option<f64> {
     values.reduce(f64::max)
 }
 
-fn utc_text(ms: i64) -> String {
+pub(super) fn utc_text(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms).unwrap_or_default().to_rfc3339()
 }

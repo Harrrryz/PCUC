@@ -6,7 +6,7 @@
 
 **Find out why the PC got hot**
 
-1. Open **Live** and choose a time range of up to 24 hours.
+1. Open **Live**, choose **CPU** or **GPU** at the top, and pick a time range of up to 24 hours.
 2. Point at a triangle on the chart, or click an entry under **Rapid rises**, to see the apps that got busier.
 3. To keep the data, click **Save last 5 min**.
 
@@ -23,6 +23,10 @@
 
 > [!WARNING]
 > Stability tests put the CPU under heavy load. If an undervolt is unstable, the PC may crash. Save your work first. Passing a test does not prove that the system is stable.
+
+**Check whether a GPU overclock or undervolt is stable**
+
+Record while you play. If the GPU driver reports an error, **Live** and **Recordings** list the time, the app that was using the GPU, and the clock, voltage, temperature and power just before it. The driver or the app itself can also cause errors, so a single one doesn't prove that your GPU settings are at fault.
 
 **Show temperatures on the taskbar**
 
@@ -48,7 +52,7 @@ The recorder runs in the background with administrator rights, which reading CPU
 | CPU and memory usage by app, foreground app | 0.5 s | Windows |
 | CPU time of programs too short-lived for the scan | When they exit | Windows process events |
 | GPU usage by app | 2 s | Windows performance counters |
-| Hardware errors (WHEA) | 10 s | Windows event log |
+| Hardware errors (WHEA), GPU driver errors | 10 s | Windows event log |
 
 **How results are decided**
 

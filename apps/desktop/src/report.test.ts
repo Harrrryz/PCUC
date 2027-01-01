@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { renderSvg } from "./charts/renderSvg";
 import { buildReport, renderHtml, renderText, type ReportSource } from "./report";
-import { analysis, appUsage, at, stability } from "./test/fixtures";
+import { analysis, appUsage, at, gpuError, stability } from "./test/fixtures";
 
 const source: ReportSource = {
   cpuName: "Ryzen",
@@ -28,6 +28,12 @@ describe("report", () => {
     expect(text).toContain("| 0（CCD0） | -25 | 5 秒 | 5 分 | 1.0 小时 | – | 5,425 MHz | 0 | 2 分没出错 |");
     // 只有一个点的曲线画不出来。
     expect(report.charts.map((chart) => chart.title)).toEqual(["频率–电压曲线", "CPU 软件占用"]);
+  });
+
+  it("lists GPU driver errors separately from CPU errors", () => {
+    const text = renderText(buildReport({ ...source, analysis: { ...analysis, gpu_errors: [gpuError] } }));
+    expect(text).toContain("| game | 2,910 MHz · 0.925 V · 63 °C · 242 W |");
+    expect(text).toContain("- 硬件错误：0");
   });
 
   it("only shows a score measured during this recording", () => {

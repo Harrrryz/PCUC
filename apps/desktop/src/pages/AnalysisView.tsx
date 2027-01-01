@@ -35,6 +35,7 @@ import { LoadError, Message, Segmented } from "../components";
 import { formatApp, formatChange, formatCoreGroup, formatNumber, formatSeconds, formatShortDate } from "../format";
 import { useTheme } from "../theme";
 import { describeExtraCores, LIMITS } from "../tuning";
+import { GPU_ERRORS_HINT, GPU_ERRORS_TITLE, GpuErrorList } from "./GpuErrors";
 import { BandDialog, type SelectedBand } from "./BandDialog";
 import { CLAUSE_SEPARATOR, plural, tr } from "../language";
 
@@ -75,6 +76,12 @@ export function AnalysisView({
       )}
       {data.cores.length > 0 && <Facts data={data} />}
       <div className="cards">
+        {data.gpu_errors.length > 0 && (
+          <section className="card wide">
+            <h2 title={GPU_ERRORS_HINT}>{GPU_ERRORS_TITLE}</h2>
+            <GpuErrorList errors={data.gpu_errors} />
+          </section>
+        )}
         {data.cores.length > 0 ? (
           <>
             <Card title={tr("Clock distribution by core", "核心频率分布")}>

@@ -16,6 +16,8 @@ export interface Session {
   end_reason: string;
 }
 
+export type Device = "cpu" | "gpu";
+
 export interface TimeRange {
   start_at_utc: string;
   end_at_utc: string;
@@ -157,9 +159,22 @@ export interface ForegroundApp {
   switches: AppSwitch[];
 }
 
+/** 一次显卡驱动报错；读数是报错前一刻的。 */
+export interface GpuError {
+  at_utc: string;
+  event_ids: number[];
+  foreground_app: string | null;
+  gpu_app: string | null;
+  clock_mhz: number | null;
+  voltage: number | null;
+  temperature_c: number | null;
+  power_watts: number | null;
+}
+
 export interface RecordingAnalysis {
   sampled_seconds: number;
   hardware_error_count: number;
+  gpu_errors: GpuError[];
   all_core_seconds: number;
   max_clock_limit_mhz: number | null;
   band_edges_mhz: number[];
@@ -415,13 +430,15 @@ export const loadWindow = (sessionId: string, range?: TimeRange, metrics?: strin
 export const loadRankings = (sessionId: string, range?: TimeRange) =>
   request<{ groups: RankingGroup[] }>(`${sessionPath(sessionId)}/rankings${query({ ...range })}`);
 
-export const loadAppUsage = (sessionId: string, range?: TimeRange) =>
-  request<AppUsageReport>(`${sessionPath(sessionId)}/app-usage${query({ ...range })}`);
+export const loadAppUsage = (sessionId: string, range?: TimeRange, device: Device = "cpu") =>
+  request<AppUsageReport>(`${sessionPath(sessionId)}/app-usage${query({ ...range, device })}`);
 
 export const loadBandSoftware = (sessionId: string, core: number, band: number) =>
   request<BandSoftware>(`${sessionPath(sessionId)}/band-software${query({ core: String(core), band: String(band) })}`);
 
 export const loadAnalysis = (sessionId: string) => request<RecordingAnalysis>(`${sessionPath(sessionId)}/analysis`);
+
+export const loadGpuErrors = (sessionId: string) => request<GpuError[]>(`${sessionPath(sessionId)}/gpu-errors`);
 
 export const loadCoreTuning = (sessionId: string, range?: TimeRange) =>
   request<CoreTuningReport>(`${sessionPath(sessionId)}/core-tuning${query({ ...range })}`);

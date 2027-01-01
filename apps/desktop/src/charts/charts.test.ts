@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { formatApp, formatRange } from "../format";
 import { analysis, appUsage, at, reviewWindow } from "../test/fixtures";
-import { breakAtGaps, buildCoreGrid, buildPeakCorePoints, summarizeApps, valueAt } from "./data";
+import { breakAtGaps, buildCoreGrid, buildGpuGrid, buildPeakCorePoints, summarizeApps, valueAt } from "./data";
 import { describeBands, describeOffsets, summarizeSwitches } from "../analysis";
 import { buildCurveChart } from "./curve";
-import { buildHeatmap } from "./heatmap";
+import { buildGpuHeatmap, buildHeatmap } from "./heatmap";
 import { PALETTES, rampColor, readableInk } from "./palette";
 import { buildPanels, buildTimeline, describeRise } from "./timeline";
 import { assignUsageColors, buildLayers, buildUsageChart, hideApps, mergeApps, type AppLoad } from "./usage";
@@ -16,8 +16,8 @@ describe("chart data", () => {
   it("orders cores numerically and keeps sleeping cores as zero", () => {
     const grid = buildCoreGrid(reviewWindow, "effective_clock", bounds.startMs, bounds.endMs);
 
-    expect(grid.cores.map((core) => core.index)).toEqual([0, 2, 10]);
-    expect(grid.cores[0].values).toEqual([0, 0, 5200, 100]);
+    expect(grid.rows.map((core) => core.index)).toEqual([0, 2, 10]);
+    expect(grid.rows[0].values).toEqual([0, 0, 5200, 100]);
     expect([grid.min, grid.max]).toEqual([0, 5200]);
   });
 
@@ -164,6 +164,25 @@ describe("chart options", () => {
     expect(html).not.toContain("<b>哔哩哔哩");
   });
 
+  it("shows GPU readings the same way as CPU readings", () => {
+    const panels = buildPanels(reviewWindow, PALETTES.light, "gpu");
+    const names = Object.values(panels).map((panel) => panel.lines.map((line) => [line.name, line.points.slice(-1)[0]?.[1]]));
+    expect(names).toEqual([
+      [["核心", 42], ["显存", 56]],
+      [["GPU", undefined]],
+      [["核心", 500]],
+      [["核心", 3], ["显存", 41]],
+    ]);
+
+    // 读不到的部分不占一行；颜色固定按 0 到 100% 深浅，不随数据变化。
+    const grid = buildGpuGrid(reviewWindow, bounds.startMs, bounds.endMs);
+    expect(grid.rows.map((row) => row.label)).toEqual(["核心", "显存占用", "风扇 1"]);
+    expect([grid.min, grid.max]).toEqual([0, 100]);
+    const { option } = buildGpuHeatmap(grid, PALETTES.light);
+    const { formatter } = option.tooltip as { formatter: (params: unknown) => string };
+    expect(formatter({ value: [2, 0, 99, 0] })).toContain("核心<b>99%</b>");
+  });
+
   it("explains the rise when pointing at its marker or highlighted area", () => {
     const panels = buildPanels(reviewWindow, PALETTES.light);
     const option = buildTimeline(reviewWindow, panels, "load", reviewWindow.anomaly_spans, bounds, PALETTES.light);
@@ -191,7 +210,7 @@ describe("chart options", () => {
     const live = { ...reviewWindow, metric_series: [{ ...reviewWindow.metric_series[0], key: "cpu.core.0.effective_clock", points }] };
     const cellsAt = (offsetMs: number) => {
       const grid = buildCoreGrid(live, "effective_clock", start + offsetMs, start + offsetMs + spanMs);
-      return new Map(grid.cores[0].values.map((value, bin) => [grid.startMs + bin * grid.binMs, value]));
+      return new Map(grid.rows[0].values.map((value, bin) => [grid.startMs + bin * grid.binMs, value]));
     };
 
     const before = [...cellsAt(10_000)].slice(1, -1);

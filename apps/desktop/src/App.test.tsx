@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import App from "./App";
 import { clearChat } from "./chat";
-import { analysis, appUsage, at, coreEntry, cpuLimits, liveStatus, reviewWindow, stability } from "./test/fixtures";
+import { analysis, appUsage, at, coreEntry, cpuLimits, gpuError, liveStatus, reviewWindow, stability } from "./test/fixtures";
 import { ThemeProvider } from "./theme";
 
 const session = {
@@ -196,6 +196,50 @@ describe("App", () => {
     });
   });
 
+  it("shows GPU driver errors only when there are any", async () => {
+    stubRecorder({ "/sessions/live/gpu-errors": [{ ...gpuError, gpu_app: null, clock_mhz: null }] });
+    renderApp();
+    expect(await screen.findByText("显卡驱动报错")).toBeInTheDocument();
+    // 不知道谁在用显卡时，显示当时在用的软件；没有的读数不显示。
+    expect(screen.getByText("0.925 V · 63 °C · 242 W")).toBeInTheDocument();
+    cleanup();
+
+    stubRecorder({ "/sessions/s1/analysis": { ...analysis, gpu_errors: [gpuError] } });
+    renderApp("/sessions/s1");
+    expect(await screen.findByText("2,910 MHz · 0.925 V · 63 °C · 242 W")).toBeInTheDocument();
+    cleanup();
+
+    stubRecorder({ "/sessions/s1/gpu-errors": [] });
+    renderApp("/sessions/s1");
+    expect(await screen.findByText("核心频率分布")).toBeInTheDocument();
+    expect(screen.queryByText("显卡驱动报错")).not.toBeInTheDocument();
+  });
+
+  it("switches the live page between CPU and GPU", async () => {
+    const [cpuRise] = reviewWindow.anomaly_spans;
+    const gpuRise = { ...cpuRise, id: "gpu-1", device: "gpu", usage_increases: [{ app: "game.exe", increase_percent: 93 }] };
+    const usage = { ...appUsage, apps: [{ app: "game.exe", average_percent: 90, values: [90, 90, 90, null] }] };
+    const fetchMock = stubRecorder({
+      "/sessions/live/review-window": { ...reviewWindow, anomaly_spans: [cpuRise, gpuRise] },
+      "/sessions/live/app-usage": usage,
+    });
+    renderApp();
+
+    expect(await screen.findByRole("button", { name: /可能是 chrome/ })).toBeInTheDocument();
+    const device = screen.getByRole("radiogroup", { name: "看 CPU 还是显卡" });
+    expect(within(device).getByRole("radio", { name: "CPU" })).toBeChecked();
+    expect(screen.queryByText("可能是 game")).not.toBeInTheDocument();
+
+    fireEvent.click(within(device).getByRole("radio", { name: "显卡" }));
+    expect(screen.getByRole("radio", { name: "显卡温度" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /可能是 game/ })).toBeInTheDocument();
+    expect(screen.queryByText("可能是 chrome")).not.toBeInTheDocument();
+    expect(screen.getByText("显卡各部分")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "核心" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "显卡软件占用" })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => /app-usage.*device=gpu/.test(url))).toBe(true);
+  });
+
   it("explains how to start the recorder when it is offline", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
     renderApp();
@@ -337,7 +381,8 @@ describe("App", () => {
     await openTimeline();
     await screen.findByText("Google Chrome ×29");
 
-    fireEvent.click(screen.getByRole("radio", { name: "显卡" }));
+    const usage = screen.getByRole("radiogroup", { name: "占用类型" });
+    fireEvent.click(within(usage).getByRole("radio", { name: "显卡" }));
     expect(screen.getByText("70.0 %")).toBeInTheDocument();
     expect(screen.getByTitle(/3D 渲染/)).toHaveTextContent("game");
     expect(screen.queryByText("Google Chrome ×29")).not.toBeInTheDocument();

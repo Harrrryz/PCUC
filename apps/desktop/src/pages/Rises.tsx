@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
-import { loadWindow, toRange, type TemperatureRise } from "../api";
+import { loadWindow, toRange, type Device, type TemperatureRise } from "../api";
 import { CPU_TEMPERATURE_KEYS, GPU_TEMPERATURE_KEY } from "../charts/data";
 import { describeIncrease, describeRiseRange, describeRiseSize, DEVICE_NAMES } from "../charts/timeline";
 import { formatApp, formatClock, formatNumber, formatShortDate } from "../format";
@@ -32,13 +32,15 @@ function Degrees({ rise }: { rise: TemperatureRise }) {
 export function RiseList({
   sessionId,
   rises,
-  hasCpuTemperature,
+  device,
+  hasTemperature,
   canShowOnChart,
   onShowOnChart,
 }: {
   sessionId: string;
   rises: TemperatureRise[];
-  hasCpuTemperature: boolean;
+  device: Device;
+  hasTemperature: boolean;
   canShowOnChart: (rise: TemperatureRise) => boolean;
   onShowOnChart: (rise: TemperatureRise) => void;
 }) {
@@ -59,9 +61,12 @@ export function RiseList({
       </div>
       {ordered.length === 0 && (
         <p className="muted">
-          {hasCpuTemperature
+          {hasTemperature
             ? tr("No rapid rises in this period.", "这段时间没有快速升温。")
-            : tr("No CPU temperature data, so this can't be checked.", "没有 CPU 温度数据，无法判断。")}
+            : tr(
+                `No ${DEVICE_NAMES[device]} temperature data, so this can't be checked.`,
+                `没有${device === "cpu" ? " CPU " : "显卡"}温度数据，无法判断。`,
+              )}
         </p>
       )}
       {shown.map((rise) => (

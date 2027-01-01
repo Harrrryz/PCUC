@@ -1,7 +1,7 @@
 import type { CustomSeriesRenderItem } from "echarts";
 import type { EChartsCoreOption } from "echarts/core";
 
-import type { ReviewWindow, TemperatureRise } from "../api";
+import type { Device, ReviewWindow, TemperatureRise } from "../api";
 import { formatApp, formatClock, formatNumber } from "../format";
 import type { VisibleRange } from "./Chart";
 import {
@@ -74,12 +74,52 @@ export interface Panel {
   lines: Line[];
 }
 
-export function buildPanels(window: ReviewWindow, palette: Palette): Record<ChartMetric, Panel> {
+export type Panels = Record<ChartMetric, Panel>;
+
+export function buildPanels(window: ReviewWindow, palette: Palette, device: Device = "cpu"): Panels {
   const line = (name: string, color: string, ...keys: string[]): Line => ({
     name,
     color,
     points: toPoints(findSeries(window, ...keys)),
   });
+  if (device === "gpu") {
+    return {
+      temperature: {
+        title: tr("GPU temperature", "显卡温度"),
+        unit: "°C",
+        digits: 1,
+        fromZero: false,
+        lines: [
+          line(tr("Core", "核心"), palette.gpu, GPU_TEMPERATURE_KEY),
+          line(tr("Memory", "显存"), palette.peakCore, "raw.temperature.gpu_memory_junction"),
+        ],
+      },
+      power: {
+        title: tr("GPU power", "显卡功耗"),
+        unit: "W",
+        digits: 1,
+        fromZero: true,
+        lines: [line("GPU", palette.gpu, "gpu.package.power")],
+      },
+      clock: {
+        title: tr("GPU clock", "显卡频率"),
+        unit: "MHz",
+        digits: 0,
+        fromZero: true,
+        lines: [line(tr("Core", "核心"), palette.gpu, "gpu.core.clock")],
+      },
+      load: {
+        title: tr("GPU load", "显卡负载"),
+        unit: "%",
+        digits: 0,
+        fromZero: true,
+        lines: [
+          line(tr("Core", "核心"), palette.gpu, "gpu.load"),
+          line(tr("VRAM", "显存"), palette.peakCore, "raw.load.gpu_memory"),
+        ],
+      },
+    };
+  }
   return {
     temperature: {
       title: tr("Temperature", "温度"),
@@ -186,7 +226,7 @@ function drawActivity(names: string[], textColor: string): CustomSeriesRenderIte
 
 export function buildTimeline(
   window: ReviewWindow,
-  panels: Record<ChartMetric, Panel>,
+  panels: Panels,
   metric: ChartMetric,
   rises: TemperatureRise[],
   bounds: VisibleRange,

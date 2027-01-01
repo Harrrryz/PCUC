@@ -4,9 +4,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   loadAppUsage,
   loadCoreTuning,
+  loadGpuErrors,
   loadRankings,
   loadWindow,
   toRange,
+  type Device,
   type RankingGroup,
   type ReviewWindow,
   type TemperatureRise,
@@ -14,20 +16,23 @@ import {
 import { Chart, type VisibleRange } from "../charts/Chart";
 import {
   buildCoreGrid,
+  buildGpuGrid,
   CPU_TEMPERATURE_KEYS,
   findSeries,
+  GPU_TEMPERATURE_KEY,
   summarizeApps,
   valueAt,
   type CoreMetric,
 } from "../charts/data";
-import { buildHeatmap, CORE_METRICS } from "../charts/heatmap";
+import { buildGpuHeatmap, buildHeatmap, CORE_METRICS } from "../charts/heatmap";
 import { PALETTES, type Palette } from "../charts/palette";
 import { assignUsageColors, buildLayers, buildUsageChart, hideApps, mergeApps } from "../charts/usage";
-import { buildPanels, buildTimeline, type ChartMetric, type Panel } from "../charts/timeline";
+import { buildPanels, buildTimeline, DEVICE_NAMES, type ChartMetric, type Panels } from "../charts/timeline";
 import { Segmented } from "../components";
 import { formatApp, formatClock, formatCoreGroup, formatDuration, formatNumber, formatRange } from "../format";
 import { useTheme } from "../theme";
 import { UsageLegend, useHiddenApps } from "./AnalysisView";
+import { GPU_ERRORS_HINT, GPU_ERRORS_TITLE, GpuErrorList } from "./GpuErrors";
 import { RiseList } from "./Rises";
 import { tr } from "../language";
 
@@ -36,6 +41,7 @@ const REFETCH_DETAIL_AFTER_MS = 10 * 60_000;
 const RISE_CONTEXT_MS = 20_000;
 /** 排行只看末尾这一小段，不必读取整段的进程数据。 */
 const RANKING_SPAN_MS = 30_000;
+const GPU_ERROR_REFRESH_MS = 60_000;
 const TOPOLOGY_SPAN_MS = 5_000;
 const SETTLE_DELAY_MS = 250;
 const MAX_LISTED_APPS = 6;
@@ -57,8 +63,20 @@ function useSettled(range: VisibleRange): VisibleRange {
   return settled;
 }
 
+export function DeviceSwitch({ value, onChange }: { value: Device; onChange: (device: Device) => void }) {
+  return (
+    <Segmented
+      label={tr("Show CPU or GPU", "看 CPU 还是显卡")}
+      options={(["cpu", "gpu"] as const).map((device) => ({ value: device, label: DEVICE_NAMES[device] }))}
+      value={value}
+      onChange={onChange}
+    />
+  );
+}
+
 export function TimelineView({
   sessionId,
+  device,
   full,
   metrics,
   isLive = false,
@@ -70,6 +88,7 @@ export function TimelineView({
   onCoreMetric,
 }: {
   sessionId: string;
+  device: Device;
   full: ReviewWindow;
   /** 只读取这些指标；不填表示全部。 */
   metrics?: string;
@@ -115,33 +134,43 @@ export function TimelineView({
     staleTime: Infinity,
   });
 
+  // 报错很少，所以不管正在看哪一段都显示全部，免得漏看。
+  const gpuErrors = useQuery({
+    queryKey: ["gpu-errors", sessionId],
+    queryFn: () => loadGpuErrors(sessionId),
+    refetchInterval: isLive ? GPU_ERROR_REFRESH_MS : false,
+  });
+
   const data = needsDetail && detail.data ? detail.data : full;
   const apps = useMemo(() => summarizeApps(full.foreground_activity, settled.startMs, settled.endMs), [full, settled]);
   const usageRange = needsDetail ? settled : bounds;
   const usage = useQuery({
-    queryKey: ["app-usage", sessionId, usageRange.startMs, usageRange.endMs, bounds.startMs],
-    queryFn: async () => ({ report: await loadAppUsage(sessionId, toRange(usageRange)), bounds }),
+    queryKey: ["app-usage", sessionId, device, usageRange.startMs, usageRange.endMs, bounds.startMs],
+    queryFn: async () => ({ report: await loadAppUsage(sessionId, toRange(usageRange), device), device, bounds }),
     placeholderData: keepPreviousData,
     gcTime: USAGE_CACHE_MS,
   });
-  const usageSlots = useRef(new Map<string, number>());
+  const usageSlots = useRef({ cpu: new Map<string, number>(), gpu: new Map<string, number>() });
   const [hiddenApps, toggleApp] = useHiddenApps();
   const usageChart = useMemo(() => {
-    if (!usage.data) {
+    // 刚切换时拿到的还是另一个的数据；旧录制没有显卡占用。
+    if (usage.data?.device !== device || usage.data.report.others.every((value) => value === null)) {
       return null;
     }
     const { report, bounds: axis } = usage.data;
     const merged = mergeApps(report);
-    assignUsageColors(usageSlots.current, merged, palette.apps.length, report.bucket_ms);
-    const layers = buildLayers(report, merged, usageSlots.current, palette);
+    const slots = usageSlots.current[device];
+    assignUsageColors(slots, merged, palette.apps.length, report.bucket_ms);
+    const layers = buildLayers(report, merged, slots, palette);
     const shown = hideApps(merged, layers, hiddenApps);
     return { layers, axis, option: buildUsageChart(report, shown.apps, shown.layers, axis, palette, false) };
-  }, [usage.data, hiddenApps, palette]);
+  }, [usage.data, device, hiddenApps, palette]);
 
-  const panels = useMemo(() => buildPanels(data, palette), [data, palette]);
+  const rises = useMemo(() => full.anomaly_spans.filter((rise) => rise.device === device), [full, device]);
+  const panels = useMemo(() => buildPanels(data, palette, device), [data, palette, device]);
   const option = useMemo(
-    () => buildTimeline(data, panels, chartMetric, full.anomaly_spans, bounds, palette),
-    [data, panels, chartMetric, full, bounds, palette],
+    () => buildTimeline(data, panels, chartMetric, rises, bounds, palette),
+    [data, panels, chartMetric, rises, bounds, palette],
   );
   const grid = useMemo(
     () => buildCoreGrid(data, coreMetric, settled.startMs, settled.endMs),
@@ -152,6 +181,9 @@ export function TimelineView({
     return buildHeatmap(grid, coreMetric, groups, palette);
   }, [grid, coreMetric, topology.data, palette]);
   const { unit, digits, fromZero } = CORE_METRICS[coreMetric];
+  const gpuGrid = useMemo(() => buildGpuGrid(data, settled.startMs, settled.endMs), [data, settled]);
+  const gpuHeatmap = useMemo(() => buildGpuHeatmap(gpuGrid, palette), [gpuGrid, palette]);
+  const usageTitle = device === "cpu" ? tr("CPU usage by app", "CPU 软件占用") : tr("GPU usage by app", "显卡软件占用");
 
   const focusRise = (rise: TemperatureRise) => {
     setChartMetric("temperature");
@@ -214,11 +246,11 @@ export function TimelineView({
         {usageChart && (
           <section className="panel cores">
             <div className="panel-head">
-              <h2>{tr("CPU usage by app", "CPU 软件占用")}</h2>
+              <h2>{usageTitle}</h2>
               <UsageLegend layers={usageChart.layers} hidden={hiddenApps} onToggle={toggleApp} />
             </div>
             <Chart
-              label={tr("CPU usage by app", "CPU 软件占用")}
+              label={usageTitle}
               option={usageChart.option}
               height={USAGE_HEIGHT}
               visible={visible}
@@ -228,7 +260,25 @@ export function TimelineView({
             />
           </section>
         )}
-        {grid.cores.length > 0 && (
+        {device === "gpu" && gpuGrid.rows.length > 0 && (
+          <section className="panel cores">
+            <div className="panel-head">
+              <h2>{tr("GPU parts", "显卡各部分")}</h2>
+              <div className="ramp muted">
+                0
+                <i style={{ background: `linear-gradient(to right, ${palette.ramp.join(", ")})` }} />
+                100 %
+              </div>
+            </div>
+            <Chart
+              label={tr("Each part of the GPU over time", "显卡各部分随时间的变化")}
+              option={gpuHeatmap.option}
+              height={gpuHeatmap.height}
+              onHover={onHover}
+            />
+          </section>
+        )}
+        {device === "cpu" && grid.rows.length > 0 && (
           <section className="panel cores">
             <div className="panel-head">
               <h2>{tr("Cores", "核心")}</h2>
@@ -257,16 +307,25 @@ export function TimelineView({
         )}
       </div>
       <aside>
+        {gpuErrors.data && gpuErrors.data.length > 0 && (
+          <section>
+            <h2 title={GPU_ERRORS_HINT}>{GPU_ERRORS_TITLE}</h2>
+            <GpuErrorList errors={gpuErrors.data} />
+          </section>
+        )}
         <RiseList
           sessionId={sessionId}
-          rises={full.anomaly_spans}
-          hasCpuTemperature={findSeries(full, ...CPU_TEMPERATURE_KEYS) !== undefined}
+          rises={rises}
+          device={device}
+          hasTemperature={
+            findSeries(full, ...(device === "cpu" ? CPU_TEMPERATURE_KEYS : [GPU_TEMPERATURE_KEY])) !== undefined
+          }
           canShowOnChart={(rise) =>
             Date.parse(rise.start_at_utc) >= bounds.startMs && Date.parse(rise.end_at_utc) <= bounds.endMs
           }
           onShowOnChart={focusRise}
         />
-        <Usage groups={rankings.data?.groups ?? []} endMs={settled.endMs} />
+        <Usage key={device} initialGroup={device} groups={rankings.data?.groups ?? []} endMs={settled.endMs} />
       </aside>
     </div>
   );
@@ -293,7 +352,7 @@ function MetricTabs({
   value,
   onChange,
 }: {
-  panels: Record<ChartMetric, Panel>;
+  panels: Panels;
   atMs: number;
   showTime: boolean;
   value: ChartMetric;
@@ -304,7 +363,7 @@ function MetricTabs({
       {(Object.keys(panels) as ChartMetric[]).map((metric) => {
         const { title, unit, lines } = panels[metric];
         const [main, second] = lines;
-        const secondValue = valueAt(second.points, atMs);
+        const secondValue = second && valueAt(second.points, atMs);
         return (
           <button
             key={metric}
@@ -333,8 +392,8 @@ function MetricTabs({
   );
 }
 
-function Usage({ groups, endMs }: { groups: RankingGroup[]; endMs: number }) {
-  const [groupId, setGroupId] = useState("cpu");
+function Usage({ initialGroup, groups, endMs }: { initialGroup: Device; groups: RankingGroup[]; endMs: number }) {
+  const [groupId, setGroupId] = useState<string>(initialGroup);
   const group = groups.find((item) => item.id === groupId);
   const entries = group?.entries ?? [];
   const largest = Math.max(...entries.map((entry) => parseFloat(entry.value_label)), 0);
